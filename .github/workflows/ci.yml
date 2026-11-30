@@ -374,15 +374,24 @@ jobs:
           retention-days: 14
 
   web:
-    name: Browser app and browser tests (A1, A3, A4, A10, A22, A29, A30, A34, A40-A50, A60, R31, a role change in an open list, WCAG)
+    name: Browser app and browser tests, ${{ matrix.browser }} (A1, A3, A4, A10, A22, A29, A30, A34, A40-A50, A60, R31, a role change in an open list, WCAG)
     needs: [stamp, changes]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    # About 2x a normal run (50-60 minutes; up to 75 on a slow runner, where
-    # every test is slower and none is stuck). A stuck test fails at its own
-    # time limit, naming itself, and the whole Playwright run stops at 95
-    # minutes with its report (web/playwright.config.ts).
-    timeout-minutes: 110
+    # One job per browser, side by side, each with its own database (owner,
+    # 2026-12-01: the three in turn on one worker had reached 95 minutes:
+    # chromium 24.5, firefox 34.0, webkit 35.4). The fixture already gives
+    # each browser project its own rows (scripts/e2e.sh), so a database with
+    # one project on it is as each test expects.
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    # A browser's run is 25-36 minutes, longer on a slow runner, where every
+    # test is slower and none is stuck. A stuck test fails at its own time
+    # limit, naming itself, and the Playwright run stops at 55 minutes with
+    # its report (web/playwright.config.ts).
+    timeout-minutes: 70
     # Microsoft's Playwright image, the exact version in web/package-lock.json
     # (by digest): the browsers and their libraries are already installed.
     # There's no Docker in it, so the database is a service container,
@@ -456,13 +465,15 @@ jobs:
       # the failed try's trace.
       - name: Browser tests against a real API and PostGIS
         id: e2e
-        timeout-minutes: 100
-        run: sh scripts/e2e.sh
+        timeout-minutes: 60
+        env:
+          PA_E2E_BROWSER: ${{ matrix.browser }}
+        run: sh scripts/e2e.sh --project="$PA_E2E_BROWSER"
       - name: Upload Playwright report, screenshots and traces
         if: failure() || cancelled() || steps.e2e.outputs.flaky == 'true'
         uses: ./.github/actions/upload
         with:
-          name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: playwright-report-${{ matrix.browser }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             web/playwright-report/
             web/test-results/
