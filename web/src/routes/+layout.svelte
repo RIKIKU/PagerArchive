@@ -285,13 +285,28 @@
 		background: var(--surface-2);
 		padding: var(--space-sm) var(--space-lg);
 	}
-	/* Phones (R81): the search box and the account menu on a row of their own,
-	   below the breadcrumbs. */
+	/* Phones (R81): the search box, the app switcher (R77e) and the account
+	   menu on a row of their own, below the breadcrumbs, and the box's
+	   controls on one row under them all (SearchBox.svelte takes these
+	   columns): the box's column takes what's left, so the header is as high
+	   with the switcher as without it. */
 	@media (max-width: 47.99rem) {
 		:global(header.top > .tools) {
 			flex-basis: 100%;
-			flex-wrap: nowrap;
-			align-items: flex-start;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: start;
+		}
+		:global(header.top > .tools:has(> [data-app-switcher])) {
+			grid-template-columns: minmax(0, 1fr) auto auto;
+		}
+		:global(header.top > .tools > [data-app-switcher]) {
+			grid-column: -3;
+			grid-row: 1;
+		}
+		:global(header.top > .tools > :last-child:not(.search)) {
+			grid-column: -2;
+			grid-row: 1;
 		}
 		/* At the top level the breadcrumbs hide (Crumbs.svelte): so does their
 		   place, or the row's gap stays above the search box. */
