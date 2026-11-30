@@ -378,11 +378,11 @@ jobs:
     needs: [stamp, changes]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    # About 2x a normal run (50-60 minutes; up to 75 on a slow runner, where
-    # every test is slower and none is stuck). A stuck test fails at its own
-    # time limit, naming itself, and the whole Playwright run stops at 95
+    # A normal run is 75-90 minutes, up to about 96 on a slow runner, where
+    # every test is slower and none is stuck. A stuck test fails at its own
+    # time limit, naming itself, and the whole Playwright run stops at 110
     # minutes with its report (web/playwright.config.ts).
-    timeout-minutes: 110
+    timeout-minutes: 125
     # Microsoft's Playwright image, the exact version in web/package-lock.json
     # (by digest): the browsers and their libraries are already installed.
     # There's no Docker in it, so the database is a service container,
