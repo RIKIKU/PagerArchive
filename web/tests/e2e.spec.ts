@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listen, listenChannels, listenHref, listenName } from '../src/lib/listen.ts';
-import { icons } from '../src/lib/icons.ts';
+import { icons as uxIcons } from 'archiveux/components/icons.js';
 
 const URL = process.env.PA_URL ?? 'http://127.0.0.1:18080';
 // userC: a second user, for the print sheet kept per user (M11).
@@ -330,7 +330,7 @@ test('A163 phone search header: the box, then one row of its controls, switcher 
 });
 
 // A171 (R77e, R81): the switcher shows the Listen link's radio icon
-// (ArchiveUx 0.8.0's otherApp.svg); on a phone the icon alone, its name
+// (ArchiveUx 0.8.2's `radio`, named in otherApp.icon); on a phone the icon alone, its name
 // still "Switch to Radio" and its tooltip "Radio", a target's size; on a
 // desktop the icon and the word. A163 holds with it (A163's own run).
 test('A171 the switcher\'s icon: alone on a phone, with the name on a desktop', async ({ browser }, info) => {
@@ -352,9 +352,9 @@ test('A171 the switcher\'s icon: alone on a phone, with the name on a desktop', 
 					const n = el.querySelector('.name')!.getBoundingClientRect();
 					return { w: r.width, h: r.height, nameW: n.width, nameH: n.height, icon: el.querySelector('svg')!.innerHTML, target: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 };
 				});
-				// The radio icon, as the Listen link draws it (its paths, as the browser serialises them).
+				// ArchiveUx's radio, as the Listen link draws it too (its paths, as the browser serialises them).
 				const paths = (svg: string) => [...svg.matchAll(/ d="([^"]*)"/g)].map((m) => m[1]);
-				expect(paths(look.icon), `${where}: the radio icon`).toEqual(paths(icons.fireground));
+				expect(paths(look.icon), `${where}: the radio icon`).toEqual(paths(uxIcons.radio));
 				expect(look.h, `${where}: high enough`).toBeGreaterThanOrEqual(look.target - 0.5);
 				expect(look.w, `${where}: wide enough`).toBeGreaterThanOrEqual(look.target - 0.5);
 				if (width < 768) {
