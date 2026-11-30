@@ -3685,8 +3685,8 @@ test('R77 R81 the version at the foot of the menu', async ({ browser, request },
 	console.log(`R77/R81: ${tag} at the foot of the side menu (open and shrunk) and of More, for the user and the admin; none signed out; axe clean`);
 });
 
-// A125 (R77b; owner, 2026-11-18, 2026-11-19): "New release! Check out the
-// release log", for 8 seconds counted down by a line along its foot, then into the version's tag (More on a phone), which lights
+// A125 (R77b; owner, 2026-11-18, 2026-11-19, 2026-11-30): "New release! Check out the
+// release log", for 12 seconds counted down by a line along its foot, then into the version's tag (More on a phone), which lights
 // up. The server's answer is stood in for a new release, 1.10.0; whether a
 // user is told once is A125's API half (internal/acceptance/a125_test.go).
 const NEW_RELEASE = '1.10.0';
@@ -3770,7 +3770,7 @@ async function counting(page: Page, what: string) {
 /** Held for longer than it would have been shown: still there, its line no shorter. */
 async function heldFor(page: Page, what: string) {
 	const before = await countdownLeft(page);
-	await page.waitForTimeout(8_500);
+	await page.waitForTimeout(12_500);
 	await expect(page.getByTestId('release-notice'), what).toBeVisible();
 	expect(Math.abs((await countdownLeft(page)) - before), `${what}: its line waits too`).toBeLessThan(0.01);
 }
@@ -3811,11 +3811,11 @@ for (const width of [1280, 375]) {
 			expect(await notice.evaluate((n) => !n.contains(document.activeElement)), 'focus not moved to it').toBe(true);
 			await expect(page.getByTestId('release-countdown'), 'a countdown line along its foot').toBeVisible();
 			const shown = await counting(page, 'shown');
-			// After 8 seconds, into the tag (More on a phone).
+			// After 12 seconds, into the tag (More on a phone).
 			const l = await landed;
 			const after = l.at - shownAt;
-			expect(after, 'it stays 8 seconds').toBeGreaterThanOrEqual(7_950);
-			expect(after).toBeLessThan(9_000);
+			expect(after, 'it stays 12 seconds').toBeGreaterThanOrEqual(11_950);
+			expect(after).toBeLessThan(13_000);
 			report.push(`its line at ${shown.toFixed(2)} after a moment`);
 			await landedOn(page, l, target);
 			report.push(`left after ${Math.round(after)} ms into ${target}`);

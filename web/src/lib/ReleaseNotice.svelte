@@ -3,7 +3,7 @@
 	// opens the app after a release is installed. The server says whether to
 	// show it, and records it as told when it does, so a reload, another tab
 	// or another device isn't told again; a build that isn't a release never
-	// is. After 8 seconds, counted down by a line along its foot (longer while
+	// is. After 12 seconds, counted down by a line along its foot (longer while
 	// a pointer or finger or focus is on it; at once on a tap, click or Esc) it
 	// shrinks into what it's about: the version's tag at
 	// the foot of the side menu, or More on a phone, whichever is on screen,
@@ -15,7 +15,10 @@
 	import { menu } from './menu.svelte.ts';
 	import { releaseHref } from './release.ts';
 
-	const HOLD = 8000; // on screen (owner, 2026-11-19: "option A for sure": 8 seconds, was 3)
+	// On screen: 12 seconds (owner, 2026-11-30, from a user's feedback: "the
+	// what's new popup doesn't last long enough so we should increase the time
+	// by a few seconds"); was 8 (2026-11-19: "option A for sure"), was 3.
+	const HOLD = 12000;
 	const AFTER_HOLD = 1000; // the least it stays once the pointer or focus leaves it
 	const FLY = 350; // the shrink into the tag ("quickly")
 	const FADE = 150; // reduced motion: a quick fade
