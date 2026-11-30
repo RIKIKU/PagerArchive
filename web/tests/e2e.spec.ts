@@ -411,6 +411,63 @@ test('A147 a probably-noise page shows the badge with its reason', async ({ page
 	await expect(detail.first()).toContainText('Probably noise');
 });
 
+// A169, R35i: Administration's Discarded noise. One receiver here, so the
+// worker never discards (it needs two others listening): the page is put
+// in quarantine as the worker does, in the database (A165-A168 are the
+// rule's and the quarantine's Go checks). Only Chromium turns the setting
+// on and off, as the browsers share one database.
+test('A169 discarded noise in Administration', async ({ browser, request, page }, info) => {
+	const marker = `DISCARD-${projectN(info)}-${Date.now()}`;
+	await post(request, `096000${projectN(info)}`, `QX7#ZK ${marker} 4R!P`);
+	sql(`WITH m AS (SELECT * FROM messages WHERE text = 'QX7#ZK ${marker} 4R!P'),
+saved AS (
+  INSERT INTO discarded_pages (message_id, client_id, capcode, text, sent_at, listening, discarded_at, remove_after, page, receptions, localities, areas)
+  SELECT m.id, (SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), m.capcode, m.text, m.sent_at,
+         ARRAY['receiver-b', 'receiver-c'], now(), now() + interval '7 days', to_jsonb(m),
+         COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM receptions r WHERE r.message_id = m.id), '[]'), '[]', '[]'
+  FROM m RETURNING message_id)
+DELETE FROM messages WHERE id IN (SELECT message_id FROM saved);`);
+
+	// A user: no link, and the page is refused.
+	await page.goto(`/?q=${marker}`);
+	await expect(page.getByText('No messages match this search.')).toBeVisible();
+	await expect(page.getByTestId('message-list').locator('article')).toHaveCount(0);
+	await page.goto('/admin/noise');
+	await expect(page.getByRole('alert')).toContainText('admins only');
+
+	const admin = await (await signedIn(browser, 'admin')).newPage();
+	await admin.goto('/admin');
+	await admin.getByTestId('admin-screens').getByRole('link', { name: 'Discarded noise' }).click();
+	await expect(admin.getByRole('heading', { level: 1 })).toHaveText('Discarded noise');
+	const row = admin.getByTestId('noise-quarantine').locator('li').filter({ hasText: marker });
+	await expect(row).toHaveCount(1);
+	await expect(row).toContainText(`QX7#ZK ${marker} 4R!P`);
+	await expect(row).toContainText('while receiver-b and receiver-c were listening; matched no format');
+	await expect(row).toContainText('Removed for good');
+
+	if (info.project.name === 'chromium') {
+		const state = admin.getByTestId('noise-state');
+		const setting = admin.getByTestId('noise-setting');
+		if ((await state.textContent())?.includes('On')) await setting.getByRole('button', { name: 'Turn discarding off' }).click();
+		await expect(state).toContainText("Off. It's off until an admin turns it on.");
+		await expect(setting.getByRole('checkbox', { name: 'Also discard pages badged before now' })).not.toBeChecked();
+		await setting.getByRole('button', { name: 'Turn discarding on' }).click();
+		await expect(state).toContainText('On since');
+		await expect(state).toContainText('pages badged before then keep their badge');
+		expect(await axeOf(admin), 'axe: discarding on').toEqual([]);
+		await setting.getByRole('button', { name: 'Turn discarding off' }).click();
+		await expect(state).toContainText('Off.');
+	}
+	expect(await axeOf(admin), 'axe: discarded noise').toEqual([]);
+
+	await row.getByRole('button', { name: /^Restore/ }).click();
+	await expect(row).toHaveCount(0);
+	await expect(admin.getByTestId('noise-setting').getByRole('status')).toContainText('Restored the page');
+	await page.goto(`/?q=${marker}`);
+	await expect(page.getByTestId('message-list').locator('article')).toHaveCount(1);
+	await admin.context().close();
+});
+
 // ADR 0010 §4: a role change closes that person's live connections, and the
 // open list reconnects with the new role's view, without reloading the page.
 test('a demoted admin\'s open list loses admin-only details without a reload', async ({ browser, request }, info) => {
@@ -1362,7 +1419,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		const main = page.getByRole('navigation', { name: 'Main' });
 		await expect(main.getByRole('link', { name: 'Integrations' })).toBeVisible();
 		await expect(main.getByRole('link', { name: 'Admin' })).toHaveCount(0);
-		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/integration-hosts']) {
+		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/noise', '/admin/integration-hosts']) {
 			await page.goto(path);
 			await expect(page.getByRole('alert'), path).toContainText('admins only');
 			await expect(page.locator('main'), path).not.toContainText(aName);
@@ -1377,7 +1434,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		await nav.getByRole('link', { name: 'Admin' }).click();
 		await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
 		const screens = admin.getByTestId('admin-screens');
-		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Integration addresses', 'Large event settings']);
+		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings']);
 		for (const [link, heading] of [
 			['Users', 'Users'],
 			['Aliases', 'Aliases'],
@@ -1389,6 +1446,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 			['Upgrades', 'Upgrades'],
 			['Re-parse', 'Re-parse'],
 			['Retroactive redaction', 'Retroactive redaction'],
+			['Discarded noise', 'Discarded noise'],
 			['Integration addresses', 'Integration addresses'],
 			['Large event settings', 'Large event settings']
 		]) {
