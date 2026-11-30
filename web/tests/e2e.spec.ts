@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listen, listenChannels, listenHref, listenName } from '../src/lib/listen.ts';
+import { icons } from '../src/lib/icons.ts';
 
 const URL = process.env.PA_URL ?? 'http://127.0.0.1:18080';
 // userC: a second user, for the print sheet kept per user (M11).
@@ -326,6 +327,54 @@ test('A163 phone search header: the box, then one row of its controls, switcher 
 		withoutAuthentikIDs();
 	}
 	console.log(`A163 (${info.project.name}): ${report.join('; ')}`);
+});
+
+// A171 (R77e, R81): the switcher shows the Listen link's radio icon
+// (ArchiveUx 0.8.0's otherApp.svg); on a phone the icon alone, its name
+// still "Switch to Radio" and its tooltip "Radio", a target's size; on a
+// desktop the icon and the word. A163 holds with it (A163's own run).
+test('A171 the switcher\'s icon: alone on a phone, with the name on a desktop', async ({ browser }, info) => {
+	test.setTimeout(240_000);
+	const authentik = await groupStandIn([AUTHENTIK_IDS['user@example.test']]);
+	withAuthentikIDs();
+	const api = await combinedApi({ AUTHENTIK_URL: authentik.url });
+	const report: string[] = [];
+	try {
+		for (const width of [320, 375, 1280]) {
+			for (const colorScheme of ['light', 'dark'] as const) {
+				const where = `${width} ${colorScheme}`;
+				const page = await listAt(browser, api.url, 'user', width, colorScheme);
+				const s = page.getByRole('banner').getByRole('link', { name: 'Switch to Radio', exact: true });
+				await expect(s, where).toBeVisible();
+				await expect(s, where).toHaveAttribute('title', 'Radio');
+				const look = await s.evaluate((el) => {
+					const r = el.getBoundingClientRect();
+					const n = el.querySelector('.name')!.getBoundingClientRect();
+					return { w: r.width, h: r.height, nameW: n.width, nameH: n.height, icon: el.querySelector('svg')!.innerHTML, target: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 };
+				});
+				// The radio icon, as the Listen link draws it (its paths, as the browser serialises them).
+				const paths = (svg: string) => [...svg.matchAll(/ d="([^"]*)"/g)].map((m) => m[1]);
+				expect(paths(look.icon), `${where}: the radio icon`).toEqual(paths(icons.fireground));
+				expect(look.h, `${where}: high enough`).toBeGreaterThanOrEqual(look.target - 0.5);
+				expect(look.w, `${where}: wide enough`).toBeGreaterThanOrEqual(look.target - 0.5);
+				if (width < 768) {
+					expect(look.nameW * look.nameH, `${where}: no visible name`).toBeLessThanOrEqual(1);
+				} else {
+					expect(look.nameW, `${where}: the word shown`).toBeGreaterThan(look.target / 2);
+					await expect(s, where).toContainText('Radio');
+				}
+				report.push(`${where}: ${Math.round(look.w)}x${Math.round(look.h)}`);
+				await page.screenshot({ path: info.outputPath(`a171-switcher-${width}-${colorScheme}.png`) });
+				if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a171-${info.project.name}-${width}-${colorScheme}.png`) });
+				await page.context().close();
+			}
+		}
+	} finally {
+		await api.stop();
+		await authentik.stop();
+		withoutAuthentikIDs();
+	}
+	console.log(`A171 (${info.project.name}): ${report.join('; ')}`);
 });
 
 // A164 (R81, R78): the unknown capcodes' table fits a phone; on CI it
