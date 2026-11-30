@@ -207,6 +207,15 @@
       ],
       "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 16, "type": "timeseries", "title": "Pages discarded as probably noise, per hour, by receiver (R35i)",
+      "description": "Pages heard by this receiver alone, matching no format, while two or more others were listening, that the server discarded into its 7-day quarantine (Administration, Discarded noise). Only while an admin has discarding turned on; nothing while it's off. Normal: a few a day. Worry: a burst from one receiver, which is its antenna or dongle, not the network: \"Noise burst from one receiver\" fires past 20 in an hour.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 105},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "sum by (client) (increase(pagerarchive_noise_discarded_total{job=\"pagerarchive\"}[1h]))", "legendFormat": "{{client}}"}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
     }
   ]
 }

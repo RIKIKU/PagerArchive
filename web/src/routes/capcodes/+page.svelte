@@ -70,4 +70,12 @@
 	.more {
 		margin: var(--space-md) 0 0;
 	}
+	/* R81: no sideways scroll on a phone. The four columns' longest words
+	   ("Messages", a time) fit 320 px in every browser in the smaller type:
+	   the dates are a fixed form, so nothing in a row can make it wider. */
+	@media (max-width: 47.99rem) {
+		table {
+			font-size: var(--text-sm);
+		}
+	}
 </style>

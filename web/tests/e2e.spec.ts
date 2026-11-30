@@ -220,63 +220,137 @@ test('R31 phone width keeps date, time and alias visible', async ({ browser, req
 	expect(overflow).toBeLessThanOrEqual(0);
 });
 
-// R81, R33a: on a phone the search box has a row of its own and its
-// controls (Help, the dates, Clear all, Search) share one row under it, in
-// that order, each a target's size, down to 320 px, with or without the
-// breadcrumbs beside it; on a desktop they're all on the box's row. In
-// Chromium the 320 px includes a scrollbar, as a desktop zoomed to 400 % does.
-test('R81 phone search header: the box, then one row of its controls', async ({ browser }) => {
-	for (const [width, path] of [
-		[320, '/?q=HEADERCHECK'],
-		[375, '/?q=HEADERCHECK'],
-		[320, '/capcodes/0100001'],
-		[1280, '/?q=HEADERCHECK']
-	] as const) {
+// A163 (R81, R33a, R77e): on a phone the search box shares the top bar's
+// first row with the app switcher, when it's shown, and the account menu;
+// its controls (Help, the dates, Clear all, Search) share one row under
+// them, in that order, each a target's size, down to 320 px, with or without
+// the breadcrumbs beside it, Search at the top bar's end. The header is as
+// high with the switcher as without it. On a desktop they're all on the
+// box's row. In Chromium the 320 px includes a scrollbar, as a desktop
+// zoomed to 400 % does.
+const HEADER_VIEWS = [
+	[320, '/?q=HEADERCHECK'],
+	[375, '/?q=HEADERCHECK'],
+	[320, '/capcodes/0100001'],
+	[1280, '/?q=HEADERCHECK']
+] as const;
+
+/** The header's checks at width on path of base (this run's API or the
+ *  combined one); gives the header's height. switcher: it's shown. */
+async function phoneHeader(browser: Browser, base: string, width: number, path: string, switcher: boolean): Promise<number> {
+	const where = `${width} ${path}${switcher ? ' with the switcher' : ''}`;
+	const ctx = await signedIn(browser, 'user', { viewport: { width, height: 740 } });
+	await ctx.addCookies([{ name: 'pa_session', value: SESSIONS.user, url: base }]);
+	const page = await ctx.newPage();
+	await page.goto(`${base}${path}`);
+	const form = page.getByRole('search', { name: 'Search messages' });
+	// Clear all shows once the search is set; the page then settles
+	// (its fonts, and its content's scrollbar), so it's measured until
+	// it holds.
+	if (path.includes('?q=')) await expect(form.getByRole('button', { name: 'Clear all', exact: true })).toBeVisible();
+	const radio = page.getByRole('banner').getByRole('link', { name: 'Switch to Radio' });
+	if (switcher) await expect(radio, where).toBeVisible();
+	else await expect(page.locator('[data-app-switcher]'), where).toHaveCount(0);
+	const account = page.getByRole('button', { name: /^Account menu/ });
+	await expect(account).toBeVisible();
+	await page.evaluate(() => document.fonts.ready);
+	const target = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16);
+	const names = ['Search help', 'Dates', 'Clear all', 'Search'];
+	let height = 0;
+	await expect(async () => {
+		const box = await form.locator('.suggest').boundingBox();
+		const tools = await page.locator('header.top .tools').boundingBox();
+		const controls = [];
+		for (const name of names) {
+			// Clear all is hidden, in its place, until something is set.
+			const b = name === 'Clear all' ? form.locator('.clear button') : form.getByRole('button', { name, exact: true });
+			controls.push(await b.boundingBox());
+		}
+		expect(box, where).not.toBeNull();
+		for (const [i, c] of controls.entries()) {
+			expect(c, `${names[i]} at ${where}`).not.toBeNull();
+			expect(Math.abs(c!.y - controls[0]!.y), `${names[i]} on the row at ${where}`).toBeLessThanOrEqual(1);
+			expect(c!.width, `${names[i]} wide enough at ${where}`).toBeGreaterThanOrEqual(target - 0.5);
+			expect(c!.height, `${names[i]} high enough at ${where}`).toBeGreaterThanOrEqual(target - 0.5);
+			if (i > 0) expect(c!.x, `${names[i]} after ${names[i - 1]} at ${where}`).toBeGreaterThan(controls[i - 1]!.x);
+		}
+		const search = controls[3]!;
+		const ab = (await account.boundingBox())!;
+		if (switcher) {
+			const sb = (await radio.boundingBox())!;
+			expect(sb.x, `the switcher after the box at ${where}`).toBeGreaterThanOrEqual(box!.x + box!.width);
+			expect(sb.x + sb.width, `the switcher before the account menu at ${where}`).toBeLessThanOrEqual(ab.x + 1);
+			expect(sb.y, `the switcher on the box's row at ${where}`).toBeLessThan(box!.y + box!.height);
+		}
+		if (width < 768) {
+			expect(ab.y, `the account menu on the box's row at ${where}`).toBeLessThan(box!.y + box!.height);
+			expect(controls[0]!.y, `the controls under the box at ${where}`).toBeGreaterThanOrEqual(box!.y + box!.height);
+			expect(controls[0]!.y, `the controls under the account menu at ${where}`).toBeGreaterThanOrEqual(ab.y + ab.height);
+			expect(Math.abs(controls[0]!.x - box!.x), `Help at the row's start at ${where}`).toBeLessThanOrEqual(1);
+			expect(Math.abs(search.x + search.width - (tools!.x + tools!.width)), `Search at the row's end at ${where}`).toBeLessThanOrEqual(1);
+		} else {
+			expect(Math.abs(search.y - box!.y), `Search on the box row on a desktop ${where}`).toBeLessThanOrEqual(1);
+		}
+		// The header stays inside the screen (what's under it is each
+		// page's own tests' business).
+		const overflow = await page.evaluate(() => {
+			const top = document.querySelector('header.top')!;
+			return Math.max(top.scrollWidth - top.clientWidth, top.getBoundingClientRect().right - document.documentElement.clientWidth);
+		});
+		expect(overflow, `the header fits at ${where}`).toBeLessThanOrEqual(0);
+		height = (await page.locator('header.top').boundingBox())!.height;
+	}).toPass({ timeout: 10_000 });
+	await expect(form.getByRole('button', { name: 'Search', exact: true })).toHaveText('Search');
+	await ctx.close();
+	return height;
+}
+
+test('A163 phone search header: the box, then one row of its controls, switcher or not', async ({ browser }, info) => {
+	test.setTimeout(240_000);
+	const without: number[] = [];
+	for (const [width, path] of HEADER_VIEWS) without.push(await phoneHeader(browser, URL, width, path, false));
+	// The same database with RadioArchive set, and user B in R77f's group.
+	const authentik = await groupStandIn([AUTHENTIK_IDS['user@example.test']]);
+	withAuthentikIDs();
+	const api = await combinedApi({ AUTHENTIK_URL: authentik.url });
+	const report: string[] = [];
+	try {
+		for (const [i, [width, path]] of HEADER_VIEWS.entries()) {
+			const height = await phoneHeader(browser, api.url, width, path, true);
+			expect(Math.abs(height - without[i]), `the header as high with the switcher as without at ${width} ${path}`).toBeLessThanOrEqual(0.5);
+			report.push(`${width} ${path}: ${without[i]} px, ${height} px with the switcher`);
+		}
+	} finally {
+		await api.stop();
+		await authentik.stop();
+		withoutAuthentikIDs();
+	}
+	console.log(`A163 (${info.project.name}): ${report.join('; ')}`);
+});
+
+// A164 (R81, R78): the unknown capcodes' table fits a phone; on CI it
+// scrolled sideways at 320 px in Firefox and WebKit.
+test('A164 the unknown capcodes page has no sideways scroll on a phone', async ({ browser, request }, info) => {
+	const capcodes = ['1234563', '1234564']; // no alias in the fixture
+	for (const c of capcodes) for (let i = 0; i < 7; i++) await post(request, c, `A164 CAPCODES ${c} ${i}`);
+	const report: string[] = [];
+	for (const width of [320, 375]) {
 		const page = await (await signedIn(browser, 'user', { viewport: { width, height: 740 } })).newPage();
-		await page.goto(path);
-		const form = page.getByRole('search', { name: 'Search messages' });
-		// Clear all shows once the search is set; the page then settles
-		// (its fonts, and its content's scrollbar), so it's measured until
-		// it holds.
-		if (path.includes('?q=')) await expect(form.getByRole('button', { name: 'Clear all', exact: true })).toBeVisible();
+		await page.goto('/capcodes');
+		for (const c of capcodes) await expect(page.locator('main table').getByRole('link', { name: c, exact: true })).toBeVisible();
 		await page.evaluate(() => document.fonts.ready);
-		const target = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16);
-		const names = ['Search help', 'Dates', 'Clear all', 'Search'];
-		await expect(async () => {
-			const box = await form.locator('.suggest').boundingBox();
-			const controls = [];
-			for (const name of names) {
-				// Clear all is hidden, in its place, until something is set.
-				const b = name === 'Clear all' ? form.locator('.clear button') : form.getByRole('button', { name, exact: true });
-				controls.push(await b.boundingBox());
-			}
-			expect(box, `${width} ${path}`).not.toBeNull();
-			for (const [i, c] of controls.entries()) {
-				expect(c, `${names[i]} at ${width}`).not.toBeNull();
-				expect(Math.abs(c!.y - controls[0]!.y), `${names[i]} on the row at ${width} ${path}`).toBeLessThanOrEqual(1);
-				expect(c!.width, `${names[i]} wide enough at ${width}`).toBeGreaterThanOrEqual(target - 0.5);
-				expect(c!.height, `${names[i]} high enough at ${width}`).toBeGreaterThanOrEqual(target - 0.5);
-				if (i > 0) expect(c!.x, `${names[i]} after ${names[i - 1]} at ${width}`).toBeGreaterThan(controls[i - 1]!.x);
-			}
-			const search = controls[3]!;
-			if (width < 768) {
-				expect(controls[0]!.y, `the controls under the box at ${width} ${path}`).toBeGreaterThanOrEqual(box!.y + box!.height);
-				expect(Math.abs(controls[0]!.x - box!.x), `Help at the row's start at ${width}`).toBeLessThanOrEqual(1);
-				expect(Math.abs(search.x + search.width - (box!.x + box!.width)), `Search at the row's end at ${width}`).toBeLessThanOrEqual(1);
-			} else {
-				expect(Math.abs(search.y - box!.y), 'Search on the box row on a desktop').toBeLessThanOrEqual(1);
-			}
-			// The header stays inside the screen (what's under it is each
-			// page's own tests' business).
-			const overflow = await page.evaluate(() => {
-				const top = document.querySelector('header.top')!;
-				return Math.max(top.scrollWidth - top.clientWidth, top.getBoundingClientRect().right - document.documentElement.clientWidth);
-			});
-			expect(overflow, `the header fits at ${width} ${path}`).toBeLessThanOrEqual(0);
-		}).toPass({ timeout: 10_000 });
-		await expect(form.getByRole('button', { name: 'Search', exact: true })).toHaveText('Search');
+		const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		expect(await sideways(), `no sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+		const more = page.getByRole('button', { name: 'Show them' });
+		if (await more.count()) {
+			await more.click();
+			await expect(more).toHaveCount(0);
+			expect(await sideways(), `no sideways scroll at ${width}, all listed`).toBeLessThanOrEqual(0);
+		}
+		report.push(`${width} px: ${await page.locator('main table tbody tr').count()} rows, none sideways`);
 		await page.context().close();
 	}
+	console.log(`A164 (${info.project.name}): ${report.join('; ')}`);
 });
 
 // A1 in the browser: the job view lists every call sign's copy.
@@ -335,6 +409,63 @@ test('A147 a probably-noise page shows the badge with its reason', async ({ page
 	await expect(detail.first()).toBeVisible();
 	await expect(detail.first()).toHaveAttribute('title', why);
 	await expect(detail.first()).toContainText('Probably noise');
+});
+
+// A169, R35i: Administration's Discarded noise. One receiver here, so the
+// worker never discards (it needs two others listening): the page is put
+// in quarantine as the worker does, in the database (A165-A168 are the
+// rule's and the quarantine's Go checks). Only Chromium turns the setting
+// on and off, as the browsers share one database.
+test('A169 discarded noise in Administration', async ({ browser, request, page }, info) => {
+	const marker = `DISCARD-${projectN(info)}-${Date.now()}`;
+	await post(request, `096000${projectN(info)}`, `QX7#ZK ${marker} 4R!P`);
+	sql(`WITH m AS (SELECT * FROM messages WHERE text = 'QX7#ZK ${marker} 4R!P'),
+saved AS (
+  INSERT INTO discarded_pages (message_id, client_id, capcode, text, sent_at, listening, discarded_at, remove_after, page, receptions, localities, areas)
+  SELECT m.id, (SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), m.capcode, m.text, m.sent_at,
+         ARRAY['receiver-b', 'receiver-c'], now(), now() + interval '7 days', to_jsonb(m),
+         COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM receptions r WHERE r.message_id = m.id), '[]'), '[]', '[]'
+  FROM m RETURNING message_id)
+DELETE FROM messages WHERE id IN (SELECT message_id FROM saved);`);
+
+	// A user: no link, and the page is refused.
+	await page.goto(`/?q=${marker}`);
+	await expect(page.getByText('No messages match this search.')).toBeVisible();
+	await expect(page.getByTestId('message-list').locator('article')).toHaveCount(0);
+	await page.goto('/admin/noise');
+	await expect(page.getByRole('alert')).toContainText('admins only');
+
+	const admin = await (await signedIn(browser, 'admin')).newPage();
+	await admin.goto('/admin');
+	await admin.getByTestId('admin-screens').getByRole('link', { name: 'Discarded noise' }).click();
+	await expect(admin.getByRole('heading', { level: 1 })).toHaveText('Discarded noise');
+	const row = admin.getByTestId('noise-quarantine').locator('li').filter({ hasText: marker });
+	await expect(row).toHaveCount(1);
+	await expect(row).toContainText(`QX7#ZK ${marker} 4R!P`);
+	await expect(row).toContainText('while receiver-b and receiver-c were listening; matched no format');
+	await expect(row).toContainText('Removed for good');
+
+	if (info.project.name === 'chromium') {
+		const state = admin.getByTestId('noise-state');
+		const setting = admin.getByTestId('noise-setting');
+		if ((await state.textContent())?.includes('On')) await setting.getByRole('button', { name: 'Turn discarding off' }).click();
+		await expect(state).toContainText("Off. It's off until an admin turns it on.");
+		await expect(setting.getByRole('checkbox', { name: 'Also discard pages badged before now' })).not.toBeChecked();
+		await setting.getByRole('button', { name: 'Turn discarding on' }).click();
+		await expect(state).toContainText('On since');
+		await expect(state).toContainText('pages badged before then keep their badge');
+		expect(await axeOf(admin), 'axe: discarding on').toEqual([]);
+		await setting.getByRole('button', { name: 'Turn discarding off' }).click();
+		await expect(state).toContainText('Off.');
+	}
+	expect(await axeOf(admin), 'axe: discarded noise').toEqual([]);
+
+	await row.getByRole('button', { name: /^Restore/ }).click();
+	await expect(row).toHaveCount(0);
+	await expect(admin.getByTestId('noise-setting').getByRole('status')).toContainText('Restored the page');
+	await page.goto(`/?q=${marker}`);
+	await expect(page.getByTestId('message-list').locator('article')).toHaveCount(1);
+	await admin.context().close();
 });
 
 // ADR 0010 §4: a role change closes that person's live connections, and the
@@ -1288,7 +1419,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		const main = page.getByRole('navigation', { name: 'Main' });
 		await expect(main.getByRole('link', { name: 'Integrations' })).toBeVisible();
 		await expect(main.getByRole('link', { name: 'Admin' })).toHaveCount(0);
-		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/integration-hosts']) {
+		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/noise', '/admin/integration-hosts']) {
 			await page.goto(path);
 			await expect(page.getByRole('alert'), path).toContainText('admins only');
 			await expect(page.locator('main'), path).not.toContainText(aName);
@@ -1303,7 +1434,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		await nav.getByRole('link', { name: 'Admin' }).click();
 		await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
 		const screens = admin.getByTestId('admin-screens');
-		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Integration addresses', 'Large event settings']);
+		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings']);
 		for (const [link, heading] of [
 			['Users', 'Users'],
 			['Aliases', 'Aliases'],
@@ -1315,6 +1446,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 			['Upgrades', 'Upgrades'],
 			['Re-parse', 'Re-parse'],
 			['Retroactive redaction', 'Retroactive redaction'],
+			['Discarded noise', 'Discarded noise'],
 			['Integration addresses', 'Integration addresses'],
 			['Large event settings', 'Large event settings']
 		]) {
