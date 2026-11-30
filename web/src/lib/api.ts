@@ -132,6 +132,32 @@ export interface ReparseStatus {
 	waiting: number;
 }
 
+/** R35i: a page discarded as probably noise, in quarantine (admins only). */
+export interface QuarantinedPage {
+	id: number;
+	client_id: string;
+	client_name: string;
+	capcode: string;
+	text: string;
+	sent_at: string;
+	listening: { id: string; name: string }[];
+	discarded_at: string;
+	remove_after: string;
+	why: string;
+}
+
+/** R35i: the setting, the rule's numbers and the quarantine, newest first. */
+export interface NoiseDiscard {
+	discard: boolean;
+	since: string | null;
+	earlier: boolean;
+	hold_minutes: number;
+	keep_days: number;
+	min_listening: number;
+	total: number;
+	pages: QuarantinedPage[];
+}
+
 /** R45a: retroactive redaction, its state and how far it has got (counts and codes only). */
 export interface RedactionStatus {
 	state: 'idle' | 'running' | 'paused' | 'stopped';
@@ -927,6 +953,10 @@ export const api = {
 	/** R45a: retroactive redaction, and an admin's pause, resume, stop and start again. */
 	redaction: () => get<RedactionStatus>('/api/v1/admin/redaction'),
 	redactionAction: (action: 'pause' | 'resume' | 'stop' | 'start') => request<RedactionStatus>('POST', `/api/v1/admin/redaction/${action}`),
+	/** R35i: discarding probably noise, and its quarantine. */
+	noise: () => get<NoiseDiscard>('/api/v1/admin/noise'),
+	setNoise: (discard: boolean, earlier: boolean) => request<NoiseDiscard>('PUT', '/api/v1/admin/noise', { discard, earlier }),
+	restoreNoise: (id: number) => request<{ id: number }>('POST', `/api/v1/admin/noise/${id}/restore`),
 	/** Saves a retention period; a shorter one needs the shown cut-off date
 	 * confirmed, else the reply is the RetentionConfirm to show (R46). */
 	setRetention: async (days: number, confirm_cutoff?: string): Promise<Retention | RetentionConfirm> => {

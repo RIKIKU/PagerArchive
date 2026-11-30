@@ -253,6 +253,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.dedup.write(m, active)
+	s.noiseMetrics(r, m, active)
 
 	// R52: counted in the background (FlagCounts), never by a scrape; left
 	// out until the first count has worked.

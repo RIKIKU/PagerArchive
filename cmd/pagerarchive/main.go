@@ -364,6 +364,10 @@ func serve(stderr io.Writer) error {
 	// Live updates (R32), and the side menu's new-large-event dot (R77c),
 	// which a rebuild that opens an event tells too.
 	hub := live.NewHub()
+	// Discarding probably noise, while an admin has it on (off by default),
+	// and removing its quarantine's pages after 7 days (R35i, ADR 0056).
+	discarder := &noise.Discarder{Store: st, Network: net, Log: log, Now: time.Now, Changed: hub.PublishChange}
+	go discarder.Run(ctx, time.Minute)
 	worker := &reparse.Worker{
 		Store: st, Network: net, Agencies: set.Agencies, Streets: ix, Geo: geocoder,
 		ProfileHash: hash, LegacyProfileHash: legacyHash, Log: log, Poll: time.Minute, Tracer: tracer,
@@ -532,6 +536,7 @@ func serve(stderr io.Writer) error {
 		Nightly:               job,
 		Reparse:               &worker.Progress,
 		Redaction:             redactor,
+		Noise:                 discarder,
 		BackupStatusFile:      os.Getenv("BACKUP_STATUS_FILE"),
 		BackupRequestFile:     os.Getenv("BACKUP_REQUEST_FILE"),
 		AutoUpgradeStatusFile: os.Getenv("AUTO_UPGRADE_STATUS_FILE"),
