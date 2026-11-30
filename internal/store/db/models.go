@@ -123,6 +123,21 @@ type Delivery struct {
 	EventID       *int64
 }
 
+type DiscardedPage struct {
+	MessageID   int64
+	ClientID    string
+	Capcode     string
+	Text        string
+	SentAt      time.Time
+	Listening   []string
+	DiscardedAt time.Time
+	RemoveAfter time.Time
+	Page        []byte
+	Receptions  []byte
+	Localities  []byte
+	Areas       []byte
+}
+
 type ImportReception struct {
 	MessageID  int64
 	ReceivedAt time.Time
@@ -246,6 +261,12 @@ type MessageArea struct {
 type MessageLocality struct {
 	MessageID int64
 	Locality  string
+}
+
+type NoiseKept struct {
+	MessageID int64
+	KeptAt    time.Time
+	KeptBy    *int64
 }
 
 type Reception struct {

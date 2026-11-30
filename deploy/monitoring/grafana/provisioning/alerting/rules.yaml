@@ -101,6 +101,51 @@ groups:
             says why (docs/client.md, "Automatic upgrades"). Otherwise upgrade
             it by hand to the release the server runs.
 
+      # R35i (owner, 2026-11-25; ADR 0056): while an admin has discarding
+      # probably noise on, a burst of pages heard by one receiver alone,
+      # with others listening, is that receiver's antenna or dongle. One
+      # alert per client; it clears an hour after the burst stops. Nothing
+      # fires while discarding is off: nothing is discarded.
+      - uid: pa-noise-burst
+        title: Noise burst from one receiver
+        condition: burst
+        data:
+          - refId: discarded
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: discarded
+              instant: true
+              range: false
+              expr: sum by (client) (increase(pagerarchive_noise_discarded_total{job="pagerarchive"}[1h]))
+          - refId: burst
+            datasourceUid: __expr__
+            model:
+              refId: burst
+              type: threshold
+              expression: discarded
+              conditions:
+                - evaluator:
+                    type: gt
+                    # THE THRESHOLD SETTING: pages one receiver may have
+                    # discarded as noise in an hour before it alerts.
+                    # Change it here and restart Grafana.
+                    params: [20]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Receiver {{ $labels.client }} had {{ $values.discarded.Value }} pages discarded as noise in the last hour"
+          description: >-
+            Pages heard by this receiver alone, matching no format, while two
+            or more other receivers were listening. A burst from one receiver
+            is its antenna, cable or dongle (moved, detuned, or near
+            interference), not the network. The "Clients" dashboard shows it
+            beside the others; Administration, Discarded noise, lists the
+            pages for 7 days, and can restore any that were real.
+
       # R86a: the last backup failed, or the last good one is more than 36 hours
       # old. The API works that out, as Administration shows the same thing.
       # It clears after the next good backup. While the API is down there's no

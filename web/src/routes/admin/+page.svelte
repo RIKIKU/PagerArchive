@@ -1,6 +1,6 @@
 <script lang="ts">
 	// R44b: the Administration start page links to every admin screen.
-	import { api, type AdminAreaLayer, type AutoUpgradeStatus, type BackupStatus, type ClientStatus, type Meta, type RedactionStatus, type ReparseStatus } from '#lib/api.ts';
+	import { api, type AdminAreaLayer, type AutoUpgradeStatus, type BackupStatus, type ClientStatus, type Meta, type NoiseDiscard, type RedactionStatus, type ReparseStatus } from '#lib/api.ts';
 	import BackupAlert from '#lib/BackupAlert.svelte';
 	import GroupPage from '#lib/GroupPage.svelte';
 	import { groups } from '#lib/nav.ts';
@@ -39,6 +39,12 @@
 		.redaction()
 		.then((r) => (redaction = r))
 		.catch(() => {});
+	// R35i: discarding probably noise: off, or what the quarantine holds.
+	let noise: NoiseDiscard | undefined = $state();
+	api
+		.noise()
+		.then((n) => (noise = n))
+		.catch(() => {});
 	// R64: templates whose names differ from another's only in letter case.
 	let sameName = $state(0);
 	api
@@ -74,6 +80,9 @@
 			>{/if}
 		{#if e.href === '/admin/redaction' && redaction && redaction.state !== 'idle'}<span class="tag" class:off={redaction.state === 'running'} data-testid="redaction-tag"
 				>{redaction.state === 'running' ? `running, ${redaction.percent} %` : redaction.state}</span
+			>{/if}
+		{#if e.href === '/admin/noise' && noise}<span class="tag" class:off={!noise.discard || noise.total === 0} data-testid="noise-tag"
+				>{noise.discard ? `${noise.total} in quarantine` : 'off'}</span
 			>{/if}
 		{#if e.href === '/admin/requests' && waiting.count > 0}<span class="tag" data-testid="waiting-tag">{waiting.count} waiting</span>{/if}
 	{/snippet}

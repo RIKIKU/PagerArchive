@@ -27,6 +27,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/events"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/longjob"
+	"github.com/RIKIKU/PagerArchive/internal/noise"
 	"github.com/RIKIKU/PagerArchive/internal/pipeline"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
@@ -512,6 +513,11 @@ func (w *Worker) walk(ctx context.Context, r db.RedactionRun) (n int64, finished
 		if c.ID != r.ID || c.Epoch != r.Epoch || longjob.StateOf(c.State) != longjob.Running {
 			changed = true
 			return nil
+		}
+		// P1: the pages discarded as probably noise, in quarantine (R35i),
+		// before the rules count as applied.
+		if _, err := noise.RedactQuarantine(ctx, q, w.Network); err != nil {
+			return err
 		}
 		if err := q.SetSetting(ctx, db.SetSettingParams{Key: hashKey, Value: r.RulesHash}); err != nil {
 			return err
