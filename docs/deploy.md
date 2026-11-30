@@ -311,6 +311,26 @@ RadioArchive, the live radio listening and archive, can run beside PagerArchive,
 
 With it set, a page that names fireground channels shows one "Listen" link under its text, linking to `<RADIOARCHIVE_URL>/?fireground=41&fireground=7` in a new tab, where the radio listens to them all with one tap (R92g: at most 10 channels a link). The network profile's `fireground_channel_pattern` finds the channels (an RE2 pattern; a group named `number` holds the number, else the whole match does; numbers that aren't all digits give no link). Adding or changing the pattern re-parses every page in the background, as any profile change does (R23a). Without a pattern no page has fireground channels, whatever `RADIOARCHIVE_URL` says. A layer of areas can also give each area a dispatch channel (`dispatch_channel`, such as `"5{name:02}"` for district 08 on channel 508, or `dispatch_channels` by name; see [profiles.md](profiles.md#areas)): a located page's Listen link then carries 508 before its fireground channels, and a job's view has one Listen link under its area tags for the whole job, with no re-parse. While RadioArchive is in its soft launch, the link shows only to the people who see the app switcher (its Authentik group, or everyone once that's on; R77f).
 
+**Only live channels** (R92g, ADR 0057). The Listen link carries only the channels the radio has live now, so a page whose channels are all quiet has no link. The API asks the radio for them, from server to server, at `<radio>/api/v1/fireground/available` (public, no token) as it starts and every 2 minutes, in the background: no page waits for it. By default it asks at `RADIOARCHIVE_URL`, the public address; where the API can reach the radio more directly, set **`RADIOARCHIVE_INTERNAL_URL`** in `.env` to that address and recreate `api`. On one host with the radio in its own compose project, put the API on a Docker network the radio is on too, in `compose.override.yaml` (keep `default` in the list, as in [Your own changes](#your-own-changes)), and name the radio's service there, such as:
+
+```yaml
+# compose.override.yaml
+services:
+  api:
+    networks: [default, radio]
+networks:
+  radio:
+    external: true
+    name: radioarchive_default
+```
+
+```sh
+# .env
+RADIOARCHIVE_INTERNAL_URL=http://radioarchive:8080
+```
+
+A value that isn't an absolute `http` or `https` URL stops the API at start with an error naming it; without `RADIOARCHIVE_URL` it does nothing. If the radio can't be reached, or answers badly, links use the last list it gave; until it has given one, they carry every channel, as before (the radio itself says which it can't offer). The API logs a WARN when asking starts failing, `/metrics` has `pagerarchive_live_channels_*`, and the monitoring stack alerts **Live channels stale** after 15 minutes ([Monitoring](monitoring.md#alerts-and-where-they-go)).
+
 ### Signing in beside the radio
 
 The two apps share PagerArchive's Authentik (the radio's OIDC client is a blueprint in [`deploy/authentik/blueprints.d/`](#a-companion-app)), so one sign-in does for both (SPEC.md R92b-R92e, ADR 0052):

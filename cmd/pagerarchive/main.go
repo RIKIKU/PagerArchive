@@ -40,6 +40,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
+	"github.com/RIKIKU/PagerArchive/internal/livechannels"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
 	"github.com/RIKIKU/PagerArchive/internal/noise"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
@@ -114,6 +115,9 @@ serve reads its settings from the environment:
   MAP_ATTRIBUTION         the extract's credit line (default: the one in the extract's metadata)
   RADIOARCHIVE_URL        RadioArchive's public URL: fireground links (R92a) and the app switcher
                           (R77e; default: none, PagerArchive stands alone)
+  RADIOARCHIVE_INTERNAL_URL  the radio's address from this server, such as
+                          http://radioarchive:8080, where it asks which channels are live
+                          (R92g; default RADIOARCHIVE_URL)
   RADIOARCHIVE_NAME       the name the switcher shows (default Radio)
   RADIOARCHIVE_GROUP      the Authentik group whose members see the switcher, the one
                           RadioArchive's gate admits (R77f; default radioarchive-preview)
@@ -390,6 +394,13 @@ func serve(stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	live, err := liveChannelsClient(radio, os.Getenv("RADIOARCHIVE_INTERNAL_URL"), log)
+	if err != nil {
+		return err
+	}
+	if live != nil {
+		go live.Run(ctx)
+	}
 	dir := &authentik.Client{URL: auth.authentikURL, Token: auth.apiToken, HTTP: auth.http}
 	acc := &accounts.Service{
 		Store: st, Dir: dir, AllowedDomains: auth.domains, InitialAdmin: auth.initialAdmin,
@@ -544,6 +555,7 @@ func serve(stderr io.Writer) error {
 		MapTiles:              mapTiles,
 		MapAttribution:        os.Getenv("MAP_ATTRIBUTION"),
 		RadioArchiveURL:       radio,
+		LiveChannels:          live,
 		LookCookieDomain:      lookDomain,
 		Areas:                 areaLayers,
 		Integrations:          integ,
@@ -811,15 +823,35 @@ var cookieDomainRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-
 // PagerArchive, an absolute http(s) URL with a host, without its trailing
 // slash. Empty: it stands alone.
 func radioArchiveURL(v string) (string, error) {
+	return radioURL("RADIOARCHIVE_URL", v, "https://radio.example.com")
+}
+
+// radioURL reads a setting naming the radio as RADIOARCHIVE_URL is read.
+func radioURL(name, v, example string) (string, error) {
 	v = strings.TrimRight(strings.TrimSpace(v), "/")
 	if v == "" {
 		return "", nil
 	}
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("RADIOARCHIVE_URL must be an absolute http(s) URL, such as https://radio.example.com")
+		return "", fmt.Errorf("%s must be an absolute http(s) URL, such as %s", name, example)
 	}
 	return v, nil
+}
+
+// liveChannelsClient is the client that asks the radio which channels it
+// has live (R92g, ADR 0057): at RADIOARCHIVE_INTERNAL_URL when that's set,
+// else at RADIOARCHIVE_URL (radio, already read). Standalone (no radio)
+// there's none, so nothing is ever asked.
+func liveChannelsClient(radio, internal string, log *slog.Logger) (*livechannels.Client, error) {
+	in, err := radioURL("RADIOARCHIVE_INTERNAL_URL", internal, "http://radioarchive:8080")
+	if err != nil || radio == "" {
+		return nil, err
+	}
+	if in == "" {
+		in = radio
+	}
+	return &livechannels.Client{URL: in, Log: log}, nil
 }
 
 // switcherGroup reads RADIOARCHIVE_GROUP (R77f): the Authentik group whose

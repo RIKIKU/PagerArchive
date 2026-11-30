@@ -27,9 +27,12 @@ function channel(v: number | string): number | undefined {
 /**
  * The channels of one Listen link: dispatch then fireground, each in the
  * order given, each kept once (a fireground number that's also a dispatch
- * channel is the dispatch one), at most MAX_CHANNELS. Undefined for none.
+ * channel is the dispatch one), only those on the radio's list of live
+ * channels when there is one (live: undefined or null is no list, so every
+ * channel, failing open; R92g), at most MAX_CHANNELS of those. Undefined
+ * for none.
  */
-export function listen(dispatch: readonly (number | string)[], fireground: readonly (number | string)[]): Listen | undefined {
+export function listen(dispatch: readonly (number | string)[], fireground: readonly (number | string)[], live?: ReadonlySet<number> | null): Listen | undefined {
 	const seen = new Set<number>();
 	const out: Listen = { dispatch: [], fireground: [], channels: [] };
 	for (const [list, into] of [
@@ -38,7 +41,7 @@ export function listen(dispatch: readonly (number | string)[], fireground: reado
 	] as const) {
 		for (const v of list) {
 			const n = channel(v);
-			if (n === undefined || seen.has(n) || seen.size >= MAX_CHANNELS) continue;
+			if (n === undefined || seen.has(n) || seen.size >= MAX_CHANNELS || (live && !live.has(n))) continue;
 			seen.add(n);
 			into.push(n);
 			out.channels.push(n);

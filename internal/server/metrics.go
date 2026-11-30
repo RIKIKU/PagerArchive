@@ -356,6 +356,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	s.autoUpgradeMetrics(m)
 	s.reparseMetrics(m)
 	s.redactionMetrics(m)
+	s.liveChannelsMetrics(m)
 
 	s.loadMetrics(m)
 

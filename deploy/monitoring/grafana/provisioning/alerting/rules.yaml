@@ -270,6 +270,51 @@ groups:
             It clears within the hour, or at once if you restart the API
             (`docker compose restart api`). docs/deploy.md, "Upgrading".
 
+      # R92g, ADR 0057: beside RadioArchive, the API asks the radio which
+      # channels it has live every 2 minutes, so Listen links carry only
+      # those. Its last good list is more than 15 minutes old (or, before
+      # one, the API has been asking for 15 minutes): links fall back on that
+      # old list, or carry every channel. The series exists only with
+      # RADIOARCHIVE_URL set, so a standalone PagerArchive raises nothing; no
+      # series (the API down) is "API unreachable"'s job.
+      - uid: pa-live-channels-stale
+        title: Live channels stale
+        condition: stale
+        data:
+          - refId: age
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: age
+              instant: true
+              range: false
+              expr: max(pagerarchive_live_channels_age_seconds{job="pagerarchive"})
+          - refId: stale
+            datasourceUid: __expr__
+            model:
+              refId: stale
+              type: threshold
+              expression: age
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [900]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "PagerArchive hasn't had the radio's list of live channels for more than 15 minutes"
+          description: >-
+            Listen links use the last list the radio gave (or, with none yet,
+            carry every channel), so they may offer channels that aren't live,
+            or leave out ones that are. Check the radio is up and that the API
+            can reach it at RADIOARCHIVE_INTERNAL_URL (else RADIOARCHIVE_URL):
+            `pagerarchive_live_channels_fetch_failures_total` says why
+            (unreachable, status or invalid), and the API's log has a WARN.
+            docs/deploy.md, "Beside RadioArchive".
+
       # R74a: a client running the radio has had no audio from rtl_fm for 2
       # minutes. The client deliberately runs rtl_fm with squelch (-l) off,
       # so a working dongle always gives audio, hiss on a quiet channel

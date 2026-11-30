@@ -26,6 +26,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
+	"github.com/RIKIKU/PagerArchive/internal/livechannels"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
 	"github.com/RIKIKU/PagerArchive/internal/noise"
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
@@ -93,6 +94,9 @@ type Server struct {
 	// RadioArchiveURL is the radio beside it (R92), without a trailing slash;
 	// "" when it stands alone, and nothing links to the radio.
 	RadioArchiveURL string
+	// LiveChannels asks the radio which channels it has live (R92g, ADR
+	// 0057); nil standalone.
+	LiveChannels *livechannels.Client
 	// LookCookieDomain is the parent domain of the look cookie the apps
 	// share (R92b, LOOK_COOKIE_DOMAIN); "" when there's none, and the look
 	// is the account's alone.
@@ -465,9 +469,11 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/noise/{id}/restore": s.adminOnly(s.restoreNoise),
 		"GET /api/v1/stream":                    s.stream,
 		"GET /api/v1/me":                        s.getMe,
-		"DELETE /api/v1/me":                     s.deleteMe,
-		"PATCH /api/v1/me":                      s.patchMe,
-		"POST /api/v1/me/release-seen":          s.releaseSeen,
+		// R92g: the radio's live channels, for those who see the Listen link.
+		"GET /api/v1/radio/live-channels": s.getLiveChannels,
+		"DELETE /api/v1/me":               s.deleteMe,
+		"PATCH /api/v1/me":                s.patchMe,
+		"POST /api/v1/me/release-seen":    s.releaseSeen,
 		// R77c: the new-large-event dot.
 		"GET /api/v1/me/new-large-event":           s.getNewLargeEvent,
 		"GET /api/v1/me/new-large-event/stream":    s.newLargeEventStream,

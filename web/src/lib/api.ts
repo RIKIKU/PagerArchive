@@ -866,11 +866,16 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const get = <T>(path: string) => request<T>('GET', path);
 
+/** R92g: the radio's live channels; channels null: no good list yet (every channel is linked). */
+export type LiveChannels = { channels: number[] | null; as_of?: string };
+
 let metaPromise: Promise<Meta> | undefined;
 let mePromise: Promise<Me> | undefined;
 
 export const api = {
 	meta: () => (metaPromise ??= get<Meta>('/api/v1/meta')),
+	// R92g: the radio's last good list of live channels (null before one), for those who see the Listen link.
+	liveChannels: () => get<LiveChannels>('/api/v1/radio/live-channels'),
 	// Meta again, e.g. after a live connection reconnects (a role change ends it).
 	refreshMeta: () => {
 		metaPromise = undefined;

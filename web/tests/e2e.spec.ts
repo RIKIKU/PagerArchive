@@ -7883,6 +7883,278 @@ test('A161 one Listen link, for those who see the switcher', async ({ browser, r
 	console.log(`A161 (${info.project.name}): ${report.join('; ')}; none for userC, whose API numbers are the same`);
 });
 
+// A172 (R92g): the Listen link carries only the channels on the radio's
+// list of live channels, chosen before the 10 are counted; no list is every
+// channel (failing open).
+test('A172 unit: only live channels in the Listen link', () => {
+	const radio = 'https://radio.example.test';
+	const link = (d: number[], f: number[], live?: number[] | null) => {
+		const l = listen(d, f, live == null ? live : new Set(live));
+		return l && { href: listenHref(radio, l), which: listenChannels(l) };
+	};
+	expect(link([508], [540, 7], [508, 7])).toEqual({
+		href: `${radio}/?fireground=508&fireground=7`,
+		which: 'dispatch 508, fireground 7'
+	});
+	expect(link([508], [540, 7], [540])).toEqual({
+		href: `${radio}/?fireground=540`,
+		which: 'fireground 540'
+	});
+	expect(link([508], [540, 7], [999])).toBeUndefined();
+	expect(link([508], [540, 7], [])).toBeUndefined();
+	// No list: every channel, as A161.
+	for (const none of [undefined, null]) expect(link([508], [540, 7], none)?.href).toBe(`${radio}/?fireground=508&fireground=540&fireground=7`);
+	// Of 12 channels with the first two not live, the next 10.
+	const twelve = link([501, 502], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+	expect(twelve?.href).toBe(`${radio}/?${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `fireground=${n}`).join('&')}`);
+});
+
+/**
+ * A stand-in for the radio's live channels (R92g): GET
+ * /api/v1/fireground/available answers state.channels, with max-age=5 so
+ * the API asks again every 5 s; state.channels undefined answers 503 (not
+ * answering), and state.status another error. hits counts its asks.
+ */
+async function radioStandIn() {
+	const http = await import('node:http');
+	const state: { channels?: number[]; status?: number; hits: number } = {
+		hits: 0
+	};
+	const srv = http.createServer((req, res) => {
+		if (req.url !== '/api/v1/fireground/available') {
+			res.writeHead(404);
+			res.end();
+			return;
+		}
+		state.hits++;
+		if (state.status || !state.channels) {
+			res.writeHead(state.status ?? 503);
+			res.end('radio stand-in: not now');
+			return;
+		}
+		res.writeHead(200, {
+			'content-type': 'application/json',
+			'cache-control': 'public, max-age=5'
+		});
+		res.end(
+			JSON.stringify({
+				channels: state.channels,
+				as_of: new Date().toISOString()
+			})
+		);
+	});
+	await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+	const port = (srv.address() as { port: number }).port;
+	return {
+		url: `http://127.0.0.1:${port}`,
+		state,
+		stop: () => new Promise<void>((r) => srv.close(() => r()))
+	};
+}
+
+// A172, A173 (R92g; owner, 2026-11-30): against an API with RADIOARCHIVE_URL
+// set and RADIOARCHIVE_INTERNAL_URL at a stand-in radio, the switcher shown
+// to everyone. Not answering since the API started: every channel (A173).
+// Listing 501 and 7: only those, in the list, the detail view and the job's
+// view, at 1,280 and 375 px, light and dark (A172). Listing 999 only: no
+// Listen link anywhere, the text unchanged (A172). Listing 501 and 7, then
+// answering 500: still 501 and 7 (A173). The route is 403 once the switcher
+// is shown to no one.
+test('A172 A173 only live channels, failing open, against a stand-in radio', async ({ browser, request }, info) => {
+	test.setTimeout(300_000);
+	const job = uniqueJob();
+	const text = `@@${job} HSF1 SMOKE FROM ROOF FGND 041 FGND 7 @ 3 FICTION ST, MADEUPTON #STN1`;
+	const id = await postId(request, '0100001', text);
+	await postId(request, '0100002', `@@${job} HSF1 SMOKE FROM ROOF FGND 7 FGND 9 @ 5 EXAMPLE ST, MADEUPTON #STN2`);
+	const radio = await radioStandIn();
+	const authentik = await groupStandIn([]);
+	sql(`INSERT INTO settings (key, value) VALUES ('switcher_everyone', 'true') ON CONFLICT (key) DO UPDATE SET value = 'true';`);
+	const api = await combinedApi({
+		AUTHENTIK_URL: authentik.url,
+		RADIOARCHIVE_INTERNAL_URL: radio.url
+	});
+	const base = api.url;
+	const report: string[] = [];
+	const liveList = async () => {
+		const res = await request.get(`${base}/api/v1/radio/live-channels`, {
+			headers: asRole('user')
+		});
+		return {
+			status: res.status(),
+			body:
+				res.status() === 200
+					? ((await res.json()) as {
+							channels: number[] | null;
+							as_of?: string;
+						})
+					: undefined
+		};
+	};
+	/** Waits until the API's list is want (the API asks every 5 s after a good answer, 30 s after a failure). */
+	const until = async (want: number[] | null) => {
+		await expect
+			.poll(async () => (await liveList()).body?.channels ?? null, {
+				timeout: 45_000,
+				intervals: [500]
+			})
+			.toEqual(want);
+	};
+	/** role's context at width, signed in to the combined API, the radio's page stood in. */
+	const at = async (width: number, colorScheme: 'light' | 'dark' = 'light') => {
+		const ctx = await signedIn(browser, 'user', {
+			viewport: { width, height: width < 768 ? 740 : 900 },
+			colorScheme,
+			hasTouch: width < 768
+		});
+		await ctx.addCookies([{ name: 'pa_session', value: SESSIONS.user, url: base }]);
+		await ctx.route(`${RADIO}/**`, (r) =>
+			r.fulfill({
+				contentType: 'text/html',
+				body: '<title>Radio</title><p>Radio</p>'
+			})
+		);
+		return ctx;
+	};
+	/** The page's links in the list, the detail view and the job's view (undefined: none). */
+	const links = async (page: Page) => {
+		const out: Record<string, string | undefined> = {};
+		/** Opens path, waits for the page's read of the list and what's drawn from it, then the link's href. */
+		const read = async (path: string, ready: () => Promise<void>, link: () => Locator) => {
+			const listed = page.waitForResponse((r) => r.url().endsWith('/api/v1/radio/live-channels'));
+			await page.goto(`${base}${path}`);
+			await listed;
+			await ready();
+			// The links show as soon as the list is in: a moment for them to draw.
+			await page.waitForTimeout(500);
+			return (await link().count()) ? ((await link().getAttribute('href')) ?? '') : undefined;
+		};
+		const row = page.getByTestId('message-list').locator('article').filter({ hasText: 'FGND 041' });
+		out.list = await read(
+			`/?job=${job}`,
+			() => expect(row.locator('p.text')).toHaveText(text.slice(2)),
+			() => row.getByTestId('listen')
+		);
+		out.detail = await read(
+			`/messages/${id}`,
+			() => expect(page.locator('article.detail p.text')).toHaveText(text.slice(2)),
+			() => page.locator('article.detail').getByTestId('listen')
+		);
+		out.job = await read(
+			`/jobs/${job}`,
+			() => expect(page.getByTestId('job-areas').getByRole('listitem')).toHaveText(['Zone A', 'Zone B', 'Region North']),
+			() => page.getByTestId('job-listen')
+		);
+		return out;
+	};
+	try {
+		// A173: the radio not answering since the API started: every channel.
+		await until(null);
+		expect((await liveList()).body, 'no good answer yet').toEqual({
+			channels: null
+		});
+		{
+			const ctx = await at(1280);
+			const page = await ctx.newPage();
+			expect(await links(page), 'not answering: every channel').toEqual({
+				list: `${RADIO}/?fireground=501&fireground=41&fireground=7`,
+				detail: `${RADIO}/?fireground=501&fireground=41&fireground=7`,
+				job: `${RADIO}/?fireground=501&fireground=502&fireground=41&fireground=7&fireground=9`
+			});
+			await ctx.close();
+			report.push('not answering: every channel');
+		}
+
+		// A172: 501 and 7 live.
+		radio.state.channels = [501, 7];
+		await until([501, 7]);
+		expect((await liveList()).body?.as_of, 'as_of passed on').toMatch(/^\d{4}-\d\d-\d\dT/);
+		const some = `${RADIO}/?fireground=501&fireground=7`;
+		for (const width of [1280, 375]) {
+			for (const colorScheme of ['light', 'dark'] as const) {
+				const ctx = await at(width, colorScheme);
+				const page = await ctx.newPage();
+				expect(await links(page), `${width} ${colorScheme}: 501 and 7 live`).toEqual({ list: some, detail: some, job: some });
+				await page.goto(`${base}/?job=${job}`);
+				const link = page.getByTestId('message-list').locator('article').filter({ hasText: 'FGND 041' }).getByTestId('listen');
+				await expect(link.locator('.which')).toHaveText('dispatch 501, fireground 7');
+				await expect(link).toHaveAccessibleName('Listen on RadioArchive: dispatch 501, fireground 7 (opens in a new tab)');
+				expect(
+					await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+					`${width} ${colorScheme}: no sideways scroll`
+				).toBeLessThanOrEqual(0);
+				await page.screenshot({
+					path: info.outputPath(`a172-some-live-list-${width}-${colorScheme}.png`)
+				});
+				await page.goto(`${base}/jobs/${job}`);
+				await expect(page.getByTestId('job-listen').locator('.which')).toHaveText('dispatch 501, fireground 7');
+				await page.screenshot({
+					path: info.outputPath(`a172-some-live-job-${width}-${colorScheme}.png`)
+				});
+				await ctx.close();
+			}
+		}
+		report.push('501 and 7 live: list, detail and job carry 501 and 7');
+
+		// A172: none of its channels live: no link anywhere, the text unchanged.
+		radio.state.channels = [999];
+		await until([999]);
+		for (const width of [1280, 375]) {
+			for (const colorScheme of ['light', 'dark'] as const) {
+				const ctx = await at(width, colorScheme);
+				const page = await ctx.newPage();
+				expect(await links(page), `${width} ${colorScheme}: none live`).toEqual({ list: undefined, detail: undefined, job: undefined });
+				await page.goto(`${base}/?job=${job}`);
+				await expect(page.getByTestId('message-list').locator('article').filter({ hasText: 'FGND 041' }).locator('p.text')).toHaveText(text.slice(2));
+				await expect(page.getByRole('link', { name: /Listen on RadioArchive/ })).toHaveCount(0);
+				await page.screenshot({
+					path: info.outputPath(`a172-none-live-list-${width}-${colorScheme}.png`)
+				});
+				await ctx.close();
+			}
+		}
+		report.push('none live: no link');
+
+		// A173: a good answer, then 500s: the last good list is kept.
+		radio.state.channels = [501, 7];
+		await until([501, 7]);
+		radio.state.status = 500;
+		const hits = radio.state.hits;
+		await expect.poll(() => radio.state.hits, { timeout: 15_000 }).toBeGreaterThan(hits);
+		expect((await liveList()).body?.channels, 'after 500s: the last good list').toEqual([501, 7]);
+		{
+			const ctx = await at(1280);
+			const page = await ctx.newPage();
+			expect(await links(page), 'after 500s').toEqual({
+				list: some,
+				detail: some,
+				job: some
+			});
+			await ctx.close();
+		}
+		report.push(`answering 500 (${radio.state.hits - hits} asks): 501 and 7 kept`);
+
+		// Only for those who see the switcher.
+		resetSwitcher();
+		await expect.poll(async () => (await liveList()).status, { timeout: 30_000 }).toBe(403);
+		report.push('switcher shown to no one: 403');
+	} finally {
+		resetSwitcher();
+		await api.stop();
+		await radio.stop();
+		await authentik.stop();
+	}
+	console.log(`A172 A173 (${info.project.name}): ${report.join('; ')}`);
+});
+
+// A174 (R92, R92g): standalone (the run's API has no RADIOARCHIVE_URL), the
+// route is 404; A135 and A161 hold unchanged (their own tests).
+test('A174 standalone: no live channels route', async ({ request }) => {
+	const res = await request.get(`${URL}/api/v1/radio/live-channels`, {
+		headers: asRole('user')
+	});
+	expect(res.status()).toBe(404);
+});
+
 // A148 (R92b): beside RadioArchive with LOOK_COOKIE_DOMAIN set, the shared
 // look cookie decides the first paint, over the account's look, and the page
 // never switches when the account loads; the sign-in page follows it too; a
