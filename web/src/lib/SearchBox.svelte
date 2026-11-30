@@ -126,48 +126,50 @@
 		listLabel="Search suggestions"
 		describedby={problem ? `${uid}-problem` : undefined}
 	/>
-	<!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the help, and hides the tooltip: WCAG 1.4.13) -->
-	<div class="help" bind:this={helpWrap} onkeydown={helpKey}>
-		<span class="has-tip" class:tip-off={helpTipOff || help} onpointerleave={() => (helpTipOff = false)} onfocusout={() => (helpTipOff = false)}>
-		<button type="button" class="ghost icon-button" aria-label="Search help" aria-expanded={help} aria-controls="{uid}-help" onclick={() => (help = !help)}
-			><Icon name="help" /></button
-		>
-		<span class="tooltip" aria-hidden="true">Search help</span>
-		</span>
-		<div class="panel" id="{uid}-help" hidden={!help}>
-			<p>
-				Type words to find pages containing every one of them; words in quotes, such as "check hoses", must be together, in that order.
-				Filters narrow the search: a filter is a key and a value. A value with spaces goes in quotes; in quotes it must match exactly, and
-				without them it matches any value containing it. The same key twice means either value.
-			</p>
-			<ul class="keys">
-				{#each keysFor(admin) as k (k)}
-					<li>
-						<span class="key">{#if k === 'flag'}<span class="who">Flags (admins only)</span>{/if}<code>{examples[k].example}</code></span>
-						<span class="what">{examples[k].what}</span>
-					</li>
-				{/each}
-			</ul>
-			<p>
-				Keyboard: <kbd>Alt</kbd>+<kbd>J</kbd> (<kbd>Option</kbd>+<kbd>J</kbd> on a Mac) goes to the date scrubber beside a list of messages, and
-				<kbd>Escape</kbd> comes back to the list.
-			</p>
+	<div class="controls">
+		<!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the help, and hides the tooltip: WCAG 1.4.13) -->
+		<div class="help" bind:this={helpWrap} onkeydown={helpKey}>
+			<span class="has-tip" class:tip-off={helpTipOff || help} onpointerleave={() => (helpTipOff = false)} onfocusout={() => (helpTipOff = false)}>
+			<button type="button" class="ghost icon-button" aria-label="Search help" aria-expanded={help} aria-controls="{uid}-help" onclick={() => (help = !help)}
+				><Icon name="help" /></button
+			>
+			<span class="tooltip" aria-hidden="true">Search help</span>
+			</span>
+			<div class="panel" id="{uid}-help" hidden={!help}>
+				<p>
+					Type words to find pages containing every one of them; words in quotes, such as "check hoses", must be together, in that order.
+					Filters narrow the search: a filter is a key and a value. A value with spaces goes in quotes; in quotes it must match exactly, and
+					without them it matches any value containing it. The same key twice means either value.
+				</p>
+				<ul class="keys">
+					{#each keysFor(admin) as k (k)}
+						<li>
+							<span class="key">{#if k === 'flag'}<span class="who">Flags (admins only)</span>{/if}<code>{examples[k].example}</code></span>
+							<span class="what">{examples[k].what}</span>
+						</li>
+					{/each}
+				</ul>
+				<p>
+					Keyboard: <kbd>Alt</kbd>+<kbd>J</kbd> (<kbd>Option</kbd>+<kbd>J</kbd> on a Mac) goes to the date scrubber beside a list of messages, and
+					<kbd>Escape</kbd> comes back to the list.
+				</p>
+			</div>
 		</div>
+		<DateRange {from} {to} {timeZone} {firstPage} {lastPage} onchange={(f, t) => run({ from: f, to: t })} />
+		<!-- svelte-ignore a11y_no_static_element_interactions (Escape hides the tooltip: WCAG 1.4.13) -->
+		<div
+			class="has-tip clear"
+			class:hidden={!set}
+			class:tip-off={clearTipOff}
+			onkeydown={(e) => e.key === 'Escape' && (clearTipOff = true)}
+			onpointerleave={() => (clearTipOff = false)}
+			onfocusout={() => (clearTipOff = false)}
+		>
+			<button type="button" class="ghost icon-button" aria-label="Clear all" onclick={clearAll}><Icon name="clear" /></button>
+			<span class="tooltip" aria-hidden="true">Clear all</span>
+		</div>
+		<button type="submit" class="go"><Icon name="search" />Search</button>
 	</div>
-	<DateRange {from} {to} {timeZone} {firstPage} {lastPage} onchange={(f, t) => run({ from: f, to: t })} />
-	<!-- svelte-ignore a11y_no_static_element_interactions (Escape hides the tooltip: WCAG 1.4.13) -->
-	<div
-		class="has-tip clear"
-		class:hidden={!set}
-		class:tip-off={clearTipOff}
-		onkeydown={(e) => e.key === 'Escape' && (clearTipOff = true)}
-		onpointerleave={() => (clearTipOff = false)}
-		onfocusout={() => (clearTipOff = false)}
-	>
-		<button type="button" class="ghost icon-button" aria-label="Clear all" onclick={clearAll}><Icon name="clear" /></button>
-		<span class="tooltip" aria-hidden="true">Clear all</span>
-	</div>
-	<button type="submit" class="go"><Icon name="search" />Search</button>
 	{#if problem}<p class="problem" id="{uid}-problem" role="alert">{problem}</p>{/if}
 </form>
 
@@ -182,6 +184,11 @@
 	}
 	.search > :global(.suggest) {
 		flex: 1 1 var(--field-wide);
+	}
+	/* On a desktop the controls are the form's own items, on the box's row;
+	   the group is for phones. */
+	.controls {
+		display: contents;
 	}
 	.help .panel {
 		position: absolute;
@@ -248,19 +255,42 @@
 		color: var(--danger-text);
 		font-size: var(--text-sm);
 	}
-	/* Phones: the box has a row of its own, and its controls share one row
-	   under it, Help, the dates and Clear all at its start and Search at its
-	   end, down to 320 px (a desktop browser's scrollbar too, as zoomed to
-	   400 %). So they fit: the dates are an icon's width until
-	   a range is chosen (then its text shows, and the row wraps), and
-	   Search is its word, the box already showing the icon. */
+	/* Phones: the box shares its row with what follows it in the top bar
+	   (the app switcher, R77e, and the account menu), and its controls share
+	   one row under all of them, as wide as the top bar: Help, the dates and
+	   Clear all at its start and Search at its end, down to 320 px (a desktop
+	   browser's scrollbar too, as zoomed to 400 %), switcher or not. The top
+	   bar's tools are a grid there (+layout.svelte) and the form takes its
+	   columns (subgrid), so the row under the box reaches under the switcher
+	   and the account menu. So they fit: the dates are an icon's width until
+	   a range is chosen (then its text shows, and the row wraps), and Search
+	   is its word, the box already showing the icon. */
 	@media (max-width: 47.99rem) {
 		.search {
+			display: grid;
+			grid-column: 1 / -1;
+			grid-row: 1;
+			grid-template-columns: subgrid;
+			column-gap: normal;
+			row-gap: var(--space-sm);
 			width: 100%;
-			column-gap: var(--space-2xs);
 		}
 		.search > :global(.suggest) {
-			flex-basis: 100%;
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.controls {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			grid-column: 1 / -1;
+			grid-row: 2;
+			column-gap: var(--space-2xs);
+			row-gap: var(--space-sm);
+			min-width: 0;
+		}
+		.problem {
+			grid-column: 1 / -1;
 		}
 		.search :global(.when:not(.set)) {
 			width: var(--target);
