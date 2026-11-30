@@ -199,6 +199,19 @@ stack_wait_ready
 # A117: the new release's blueprint (its sign-out flow) applied to the
 # existing install before the checks sign out.
 stack_wait_flow pagerarchive-sign-out || status=1
+# A170: the provider the previous release made now posts its back-channel
+# logout to the API's own name, as the new blueprint says.
+want=$(sed -n 's/^ *logout_uri: \(http:\/\/pagerarchive-api:.*\)$/\1/p' deploy/authentik/blueprints/pagerarchive.yaml)
+_start=$(date +%s)
+until [ -n "$want" ] && [ "$(stack_compose exec -T db psql -X -At -U postgres -d authentik -c "SELECT logout_uri FROM authentik_providers_oauth2_oauth2provider WHERE client_id = 'pagerarchive'" | tr -d '\r')" = "$want" ]; do
+	if [ $(($(date +%s) - _start)) -gt 300 ]; then
+		echo "FAIL: after the upgrade, PagerArchive's provider's logout_uri isn't ${want:-the blueprint's} after 300 s" >&2
+		status=1
+		break
+	fi
+	sleep 3
+done
+echo "--- A170: after the upgrade, PagerArchive's provider posts back-channel logout to $want"
 
 got=$(stack_compose exec -T api /usr/local/bin/pagerarchive version)
 echo "--- running: $got"

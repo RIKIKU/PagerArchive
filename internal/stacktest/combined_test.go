@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -525,6 +526,54 @@ func TestA151BackChannelIntoPagerArchive(t *testing.T) {
 		t.Fatal("disabled in Authentik by the other app: PagerArchive's session still works after 30 s")
 	}
 	t.Logf("A151: disabled in Authentik by the other app: PagerArchive's session ended %v later", time.Since(start).Round(100*time.Millisecond))
+}
+
+// A170 (R92d): Authentik is also on the companion's network, where another
+// service is named `api` (deploy/test/companion.yaml), and its back-channel
+// logout still reaches PagerArchive's API, by its own name, and none of it
+// the other `api`.
+func TestA170BackChannelPastAnotherAPI(t *testing.T) {
+	s := setup(t, "combined")
+	r := s.receiver(t)
+	o := s.owner(t)
+
+	const backchannel = "/auth/backchannel-logout"
+	if got := authentikSQL(t, "SELECT logout_uri FROM authentik_providers_oauth2_oauth2provider WHERE client_id = 'pagerarchive'"); got != "http://pagerarchive-api:8080"+backchannel {
+		t.Fatalf("PagerArchive's provider has logout_uri %q", got)
+	}
+	resolve := `import socket, sys; print(" ".join(sorted(socket.gethostbyname_ex(sys.argv[1])[2])))`
+	other := composeExec(t, "authentik-worker", "python3", "-c", resolve, "logout-receiver")
+	api := composeExec(t, "authentik-worker", "python3", "-c", resolve, "api")
+	own := composeExec(t, "authentik-worker", "python3", "-c", resolve, "pagerarchive-api")
+	if own == "" || slices.ContainsFunc(strings.Fields(own), func(ip string) bool { return slices.Contains(strings.Fields(other), ip) }) {
+		t.Fatalf("pagerarchive-api resolves to %s in Authentik's worker, the other app's api (%s) among them", own, other)
+	}
+	t.Logf("A170: in Authentik's worker, api is %s (the other app's is %s) and pagerarchive-api %s", api, other, own)
+
+	before := 0
+	for _, p := range r.posts(t) {
+		if p.Path == backchannel {
+			before++
+		}
+	}
+	v := s.inviteAndEnrol(t, o, "a170@example.com")
+	start := time.Now()
+	akShell(t, `from authentik.core.models import AuthenticatedSession; AuthenticatedSession.objects.filter(user__username="a170@example.com").delete()`)
+	if !v.sessionEnds(30 * time.Second) {
+		t.Fatal("a session revoked in Authentik beside another api: PagerArchive's session still works after 30 s")
+	}
+	t.Logf("A170: a session revoked in Authentik: PagerArchive's session ended %v later", time.Since(start).Round(100*time.Millisecond))
+	time.Sleep(3 * time.Second) // any stray post to the other api lands
+	after := 0
+	for _, p := range r.posts(t) {
+		if p.Path == backchannel {
+			after++
+		}
+	}
+	if after != before {
+		t.Errorf("the other app's api got %d of PagerArchive's logout tokens", after-before)
+	}
+	t.Log("A170: the other app's api got none")
 }
 
 // A152 (R92e): enrolment puts the user in Authentik's pagerarchive-users

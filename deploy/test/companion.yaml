@@ -1,14 +1,27 @@
 # Test overlay: a made-up companion app beside PagerArchive (SPEC.md R92d,
-# A150-A151), never in a deployment. Two more OIDC clients in Authentik
+# A150-A151, A170), never in a deployment. Two more OIDC clients in Authentik
 # (deploy/test/companion-blueprint.yaml), whose back-channel logout URLs are
 # a tiny receiver that keeps what Authentik posts, for the stack checks to
 # read (deploy/test/logout-receiver.py). Used by scripts/stack-checks.sh:
 #   docker compose -f compose.yaml -f deploy/test/compose.yaml -f deploy/test/companion.yaml ...
+#
+# A170: the companion is on a network of its own, which Authentik's server
+# and worker also join, as a real one's compose.override.yaml would have
+# them do. On it, the receiver is also named `api` (and answers on 8080 too),
+# so a bare `api` is ambiguous to Authentik, as another app's `api` service
+# would make it. PagerArchive's back-channel logout must still reach
+# PagerArchive's API, and none of it the receiver.
 services:
   authentik-server:
+    networks:
+      default:
+      companion:
     volumes:
       - ./deploy/test/companion-blueprint.yaml:/blueprints/test-companion/companion.yaml:ro
   authentik-worker:
+    networks:
+      default:
+      companion:
     volumes:
       - ./deploy/test/companion-blueprint.yaml:/blueprints/test-companion/companion.yaml:ro
   logout-receiver:
@@ -17,7 +30,13 @@ services:
     entrypoint: ["python3", "/logout-receiver.py"]
     healthcheck:
       disable: true
+    networks:
+      companion:
+        aliases: [api]
     volumes:
       - ./deploy/test/logout-receiver.py:/logout-receiver.py:ro
     ports:
       - "${LOGOUT_RECEIVER_BIND:-127.0.0.1:8026}:8026"
+
+networks:
+  companion:
