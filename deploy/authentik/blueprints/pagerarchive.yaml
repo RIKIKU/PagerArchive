@@ -890,7 +890,9 @@ entries:
       # to clients holding an unexpired access token from that session, so
       # the access token lasts as long as the app's session (R40, 30 days).
       # The app never keeps or sends it on: it signs in with the ID token.
-      logout_uri: http://api:8080/auth/backchannel-logout
+      # The API's own name, not `api`: Authentik may also be on a companion
+      # app's network, where `api` can be another app's (A170).
+      logout_uri: http://pagerarchive-api:8080/auth/backchannel-logout
       logout_method: backchannel
       sub_mode: user_id
       grant_types: [authorization_code]
