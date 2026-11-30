@@ -177,10 +177,11 @@
 	// An album's page keeps the Albums group open, listed yet or not.
 	const opened = $derived(path.startsWith('/albums/') ? { ...menuState.open, albums: true } : menuState.open);
 	// R77e, R77f: the switcher, when RadioArchive is set and the server says
-	// this user sees it. Its icon is the Listen link's radio (R92g): the icon
-	// and the name on a desktop, the icon alone on a phone (ArchiveUx 0.8.0).
+	// this user sees it. Its icon is the Listen link's radio (R92g), ArchiveUx's
+	// own `radio` (0.8.2) by name: the icon and the name on a desktop, the icon
+	// alone on a phone (ArchiveUx 0.8.0).
 	const otherApp = $derived(
-		meta?.radioarchive_url && me?.show_switcher ? { name: meta.radioarchive_name ?? 'Radio', href: meta.radioarchive_url, svg: icons.fireground } : null
+		meta?.radioarchive_url && me?.show_switcher ? { name: meta.radioarchive_name ?? 'Radio', href: meta.radioarchive_url, icon: 'radio' } : null
 	);
 </script>
 
