@@ -27,6 +27,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
+	"github.com/RIKIKU/PagerArchive/internal/noise"
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
 	"github.com/RIKIKU/PagerArchive/internal/reports"
@@ -73,6 +74,9 @@ type Server struct {
 	// Redaction is retroactive redaction (P1, R45a): its status and an
 	// admin's controls, and its progress on /metrics; nil has none.
 	Redaction *redaction.Worker
+	// Noise is discarding probably noise and its quarantine (R35i); nil
+	// leaves its routes 404 and its metrics out.
+	Noise *noise.Discarder
 	// BackupStatusFile is where the backup service says how it went ("" for a
 	// stack without one), and Started when this API started (R86a).
 	BackupStatusFile string
@@ -455,11 +459,15 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/redaction/resume": s.adminOnly(s.resumeRedaction),
 		"POST /api/v1/admin/redaction/stop":   s.adminOnly(s.stopRedaction),
 		"POST /api/v1/admin/redaction/start":  s.adminOnly(s.startRedaction),
-		"GET /api/v1/stream":                  s.stream,
-		"GET /api/v1/me":                      s.getMe,
-		"DELETE /api/v1/me":                   s.deleteMe,
-		"PATCH /api/v1/me":                    s.patchMe,
-		"POST /api/v1/me/release-seen":        s.releaseSeen,
+		// Discarding probably noise, and its quarantine (R35i, ADR 0056).
+		"GET /api/v1/admin/noise":               s.adminOnly(s.getNoise),
+		"PUT /api/v1/admin/noise":               s.adminOnly(s.putNoise),
+		"POST /api/v1/admin/noise/{id}/restore": s.adminOnly(s.restoreNoise),
+		"GET /api/v1/stream":                    s.stream,
+		"GET /api/v1/me":                        s.getMe,
+		"DELETE /api/v1/me":                     s.deleteMe,
+		"PATCH /api/v1/me":                      s.patchMe,
+		"POST /api/v1/me/release-seen":          s.releaseSeen,
 		// R77c: the new-large-event dot.
 		"GET /api/v1/me/new-large-event":           s.getNewLargeEvent,
 		"GET /api/v1/me/new-large-event/stream":    s.newLargeEventStream,

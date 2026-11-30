@@ -1935,3 +1935,104 @@ FROM (SELECT d2.integration_id, d2.message_id, lem.event_id
          OR (d2.event_id IS NULL AND i.large_events AND d2.message_id = ANY(sqlc.arg(pages)::bigint[]))) h
 WHERE d.integration_id = h.integration_id AND d.message_id = h.message_id
   AND d.event_id IS DISTINCT FROM h.event_id;
+
+-- name: NoiseCandidates :many
+-- R35i: the marked pages sent after the walk's place (from_at, from_id) and
+-- before settled (10 minutes ago), oldest first, with what the decision
+-- reads: the receiver that heard it, how many did, the other receivers
+-- listening then (each has a copy of some page within 10 minutes either
+-- side of its sent time), and whether anything has used it. By the partial
+-- index: the archive's other pages are never read.
+SELECT m.id, m.capcode, m.sent_at, m.probably_noise,
+       COALESCE((SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), '')::text AS client_id,
+       (SELECT count(DISTINCT r.client_id) FROM receptions r WHERE r.message_id = m.id)::int AS clients,
+       ARRAY(SELECT c.id FROM clients c
+             WHERE NOT EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = c.id)
+               AND EXISTS (SELECT 1 FROM receptions r2
+                           WHERE r2.client_id = c.id
+                             AND r2.received_at BETWEEN m.sent_at - interval '10 minutes' AND m.sent_at + interval '10 minutes')
+             ORDER BY c.id)::text[] AS listening,
+       EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id) AS delivered,
+       EXISTS (SELECT 1 FROM large_event_messages e WHERE e.message_id = m.id) AS in_event,
+       EXISTS (SELECT 1 FROM album_messages a WHERE a.message_id = m.id) AS in_album,
+       EXISTS (SELECT 1 FROM noise_kept k WHERE k.message_id = m.id) AS kept
+FROM messages m
+WHERE m.probably_noise
+  AND (m.sent_at, m.id) > (sqlc.arg(from_at)::timestamptz, sqlc.arg(from_id)::bigint)
+  AND m.sent_at < sqlc.arg(settled)::timestamptz
+ORDER BY m.sent_at, m.id
+LIMIT sqlc.arg(batch)::int;
+
+-- name: DiscardPage :execrows
+-- R35i: moves page id into the quarantine, with its copies, derived
+-- locality and areas, as they are, and deletes it. Taken under its
+-- capcode's lock (LockCapcode), so no copy joins it meanwhile, and it
+-- checks again what the decision read: still marked, heard by one client
+-- only and no import, and nothing has used it.
+WITH m AS (
+    SELECT * FROM messages
+    WHERE messages.id = sqlc.arg(id)::bigint AND messages.probably_noise
+      AND (SELECT count(DISTINCT r.client_id) FROM receptions r WHERE r.message_id = messages.id) = 1
+      AND NOT EXISTS (SELECT 1 FROM import_receptions i WHERE i.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM large_event_messages e WHERE e.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM album_messages a WHERE a.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM noise_kept k WHERE k.message_id = messages.id)
+    FOR UPDATE
+), saved AS (
+    INSERT INTO discarded_pages (message_id, client_id, capcode, text, sent_at, listening,
+                                 discarded_at, remove_after, page, receptions, localities, areas)
+    SELECT m.id, (SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), m.capcode, m.text, m.sent_at,
+           sqlc.arg(listening)::text[], sqlc.arg(discarded_at)::timestamptz, sqlc.arg(remove_after)::timestamptz,
+           to_jsonb(m),
+           COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM receptions r WHERE r.message_id = m.id), '[]'::jsonb),
+           COALESCE((SELECT jsonb_agg(to_jsonb(l)) FROM message_localities l WHERE l.message_id = m.id), '[]'::jsonb),
+           COALESCE((SELECT jsonb_agg(to_jsonb(a)) FROM message_areas a WHERE a.message_id = m.id), '[]'::jsonb)
+    FROM m
+    RETURNING message_id
+)
+DELETE FROM messages WHERE messages.id IN (SELECT message_id FROM saved);
+
+-- name: ListDiscarded :many
+-- R35i: the quarantine, newest first, as Administration lists it.
+SELECT d.message_id, d.client_id, COALESCE(c.name, d.client_id)::text AS client_name, d.capcode, d.text,
+       d.sent_at, d.listening, d.discarded_at, d.remove_after
+FROM discarded_pages d LEFT JOIN clients c ON c.id = d.client_id
+ORDER BY d.discarded_at DESC, d.message_id DESC
+LIMIT sqlc.arg(max)::int;
+
+-- name: CountDiscarded :one
+SELECT count(*)::bigint FROM discarded_pages;
+
+-- name: RemoveExpiredDiscarded :execrows
+-- R35i: a batch of the quarantine's pages past their 7 days, removed for good.
+DELETE FROM discarded_pages
+WHERE message_id IN (SELECT message_id FROM discarded_pages
+                     WHERE remove_after <= sqlc.arg(now)::timestamptz
+                     ORDER BY remove_after LIMIT sqlc.arg(batch)::int);
+
+-- name: RestoreDiscarded :one
+-- R35i: puts page id back exactly as it was; false when it isn't in quarantine.
+SELECT restore_discarded_page(sqlc.arg(id)::bigint)::boolean AS restored;
+
+-- name: KeepNoise :exec
+-- R35i (4): a page an admin restored is never discarded again.
+INSERT INTO noise_kept (message_id, kept_at, kept_by) VALUES (sqlc.arg(id), sqlc.arg(kept_at), sqlc.narg(kept_by))
+ON CONFLICT (message_id) DO NOTHING;
+
+-- name: DiscardedForRedaction :many
+-- P1, R45a: the quarantine's texts, for changed redaction rules.
+SELECT message_id, capcode, text, receptions FROM discarded_pages ORDER BY message_id FOR UPDATE;
+
+-- name: DiscardedOneForRedaction :many
+-- P1: one quarantined page's texts, locked, before it's restored.
+SELECT message_id, capcode, text, receptions FROM discarded_pages WHERE message_id = sqlc.arg(id)::bigint FOR UPDATE;
+
+-- name: RedactDiscarded :exec
+-- P1, R45a: a quarantined page's new text and dedup hash, in the list's
+-- column and in the row restore puts back, and its copies' own texts.
+UPDATE discarded_pages
+SET text = sqlc.arg(text)::text,
+    page = jsonb_set(jsonb_set(page, '{text}', to_jsonb(sqlc.arg(text)::text)), '{dedup_key}', to_jsonb(sqlc.arg(dedup_key)::bytea)),
+    receptions = sqlc.arg(receptions)::jsonb
+WHERE message_id = sqlc.arg(id)::bigint;

@@ -1394,6 +1394,17 @@ func (q *Queries) CountActiveAdmins(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countDiscarded = `-- name: CountDiscarded :one
+SELECT count(*)::bigint FROM discarded_pages
+`
+
+func (q *Queries) CountDiscarded(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countDiscarded)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countFlagged = `-- name: CountFlagged :one
 
 SELECT (SELECT count(*) FROM messages WHERE parse_failed)::bigint AS parse_failed,
@@ -2578,6 +2589,131 @@ func (q *Queries) DirectoryPeople(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, subject)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const discardPage = `-- name: DiscardPage :execrows
+WITH m AS (
+    SELECT id, capcode, text, priority, heartbeat, sent_at, dedup_key, format, job_number, event_type, description, address, locality, grid_ref, call_sign, units, extra, parse_failed, address_unsplit, function, baud, created_at, alias_id, location_mismatch, location, location_source, lon, lat, large_event_field, call_signs, fireground_channels, probably_noise FROM messages
+    WHERE messages.id = $1::bigint AND messages.probably_noise
+      AND (SELECT count(DISTINCT r.client_id) FROM receptions r WHERE r.message_id = messages.id) = 1
+      AND NOT EXISTS (SELECT 1 FROM import_receptions i WHERE i.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM large_event_messages e WHERE e.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM album_messages a WHERE a.message_id = messages.id)
+      AND NOT EXISTS (SELECT 1 FROM noise_kept k WHERE k.message_id = messages.id)
+    FOR UPDATE
+), saved AS (
+    INSERT INTO discarded_pages (message_id, client_id, capcode, text, sent_at, listening,
+                                 discarded_at, remove_after, page, receptions, localities, areas)
+    SELECT m.id, (SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), m.capcode, m.text, m.sent_at,
+           $2::text[], $3::timestamptz, $4::timestamptz,
+           to_jsonb(m),
+           COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM receptions r WHERE r.message_id = m.id), '[]'::jsonb),
+           COALESCE((SELECT jsonb_agg(to_jsonb(l)) FROM message_localities l WHERE l.message_id = m.id), '[]'::jsonb),
+           COALESCE((SELECT jsonb_agg(to_jsonb(a)) FROM message_areas a WHERE a.message_id = m.id), '[]'::jsonb)
+    FROM m
+    RETURNING message_id
+)
+DELETE FROM messages WHERE messages.id IN (SELECT message_id FROM saved)
+`
+
+type DiscardPageParams struct {
+	ID          int64
+	Listening   []string
+	DiscardedAt time.Time
+	RemoveAfter time.Time
+}
+
+// R35i: moves page id into the quarantine, with its copies, derived
+// locality and areas, as they are, and deletes it. Taken under its
+// capcode's lock (LockCapcode), so no copy joins it meanwhile, and it
+// checks again what the decision read: still marked, heard by one client
+// only and no import, and nothing has used it.
+func (q *Queries) DiscardPage(ctx context.Context, arg DiscardPageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discardPage,
+		arg.ID,
+		arg.Listening,
+		arg.DiscardedAt,
+		arg.RemoveAfter,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discardedForRedaction = `-- name: DiscardedForRedaction :many
+SELECT message_id, capcode, text, receptions FROM discarded_pages ORDER BY message_id FOR UPDATE
+`
+
+type DiscardedForRedactionRow struct {
+	MessageID  int64
+	Capcode    string
+	Text       string
+	Receptions []byte
+}
+
+// P1, R45a: the quarantine's texts, for changed redaction rules.
+func (q *Queries) DiscardedForRedaction(ctx context.Context) ([]DiscardedForRedactionRow, error) {
+	rows, err := q.db.Query(ctx, discardedForRedaction)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiscardedForRedactionRow
+	for rows.Next() {
+		var i DiscardedForRedactionRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.Capcode,
+			&i.Text,
+			&i.Receptions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const discardedOneForRedaction = `-- name: DiscardedOneForRedaction :many
+SELECT message_id, capcode, text, receptions FROM discarded_pages WHERE message_id = $1::bigint FOR UPDATE
+`
+
+type DiscardedOneForRedactionRow struct {
+	MessageID  int64
+	Capcode    string
+	Text       string
+	Receptions []byte
+}
+
+// P1: one quarantined page's texts, locked, before it's restored.
+func (q *Queries) DiscardedOneForRedaction(ctx context.Context, id int64) ([]DiscardedOneForRedactionRow, error) {
+	rows, err := q.db.Query(ctx, discardedOneForRedaction, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiscardedOneForRedactionRow
+	for rows.Next() {
+		var i DiscardedOneForRedactionRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.Capcode,
+			&i.Text,
+			&i.Receptions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -3822,6 +3958,23 @@ func (q *Queries) KeepEarliestSentAt(ctx context.Context, arg KeepEarliestSentAt
 	return err
 }
 
+const keepNoise = `-- name: KeepNoise :exec
+INSERT INTO noise_kept (message_id, kept_at, kept_by) VALUES ($1, $2, $3)
+ON CONFLICT (message_id) DO NOTHING
+`
+
+type KeepNoiseParams struct {
+	ID     int64
+	KeptAt time.Time
+	KeptBy *int64
+}
+
+// R35i (4): a page an admin restored is never discarded again.
+func (q *Queries) KeepNoise(ctx context.Context, arg KeepNoiseParams) error {
+	_, err := q.db.Exec(ctx, keepNoise, arg.ID, arg.KeptAt, arg.KeptBy)
+	return err
+}
+
 const largeEventByID = `-- name: LargeEventByID :one
 SELECT id, first_at, last_at, created_at, opened_at FROM large_events WHERE id = $1
 `
@@ -4220,6 +4373,57 @@ func (q *Queries) ListClients(ctx context.Context) ([]ListClientsRow, error) {
 			&i.BehindSince,
 			&i.AutoUpgrade,
 			&i.AutoUpgradeAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDiscarded = `-- name: ListDiscarded :many
+SELECT d.message_id, d.client_id, COALESCE(c.name, d.client_id)::text AS client_name, d.capcode, d.text,
+       d.sent_at, d.listening, d.discarded_at, d.remove_after
+FROM discarded_pages d LEFT JOIN clients c ON c.id = d.client_id
+ORDER BY d.discarded_at DESC, d.message_id DESC
+LIMIT $1::int
+`
+
+type ListDiscardedRow struct {
+	MessageID   int64
+	ClientID    string
+	ClientName  string
+	Capcode     string
+	Text        string
+	SentAt      time.Time
+	Listening   []string
+	DiscardedAt time.Time
+	RemoveAfter time.Time
+}
+
+// R35i: the quarantine, newest first, as Administration lists it.
+func (q *Queries) ListDiscarded(ctx context.Context, max int32) ([]ListDiscardedRow, error) {
+	rows, err := q.db.Query(ctx, listDiscarded, max)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDiscardedRow
+	for rows.Next() {
+		var i ListDiscardedRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.ClientID,
+			&i.ClientName,
+			&i.Capcode,
+			&i.Text,
+			&i.SentAt,
+			&i.Listening,
+			&i.DiscardedAt,
+			&i.RemoveAfter,
 		); err != nil {
 			return nil, err
 		}
@@ -5352,6 +5556,92 @@ func (q *Queries) NextDeliveryDue(ctx context.Context) (time.Time, error) {
 	return column_1, err
 }
 
+const noiseCandidates = `-- name: NoiseCandidates :many
+SELECT m.id, m.capcode, m.sent_at, m.probably_noise,
+       COALESCE((SELECT min(r.client_id) FROM receptions r WHERE r.message_id = m.id), '')::text AS client_id,
+       (SELECT count(DISTINCT r.client_id) FROM receptions r WHERE r.message_id = m.id)::int AS clients,
+       ARRAY(SELECT c.id FROM clients c
+             WHERE NOT EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = c.id)
+               AND EXISTS (SELECT 1 FROM receptions r2
+                           WHERE r2.client_id = c.id
+                             AND r2.received_at BETWEEN m.sent_at - interval '10 minutes' AND m.sent_at + interval '10 minutes')
+             ORDER BY c.id)::text[] AS listening,
+       EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id) AS delivered,
+       EXISTS (SELECT 1 FROM large_event_messages e WHERE e.message_id = m.id) AS in_event,
+       EXISTS (SELECT 1 FROM album_messages a WHERE a.message_id = m.id) AS in_album,
+       EXISTS (SELECT 1 FROM noise_kept k WHERE k.message_id = m.id) AS kept
+FROM messages m
+WHERE m.probably_noise
+  AND (m.sent_at, m.id) > ($1::timestamptz, $2::bigint)
+  AND m.sent_at < $3::timestamptz
+ORDER BY m.sent_at, m.id
+LIMIT $4::int
+`
+
+type NoiseCandidatesParams struct {
+	FromAt  time.Time
+	FromID  int64
+	Settled time.Time
+	Batch   int32
+}
+
+type NoiseCandidatesRow struct {
+	ID            int64
+	Capcode       string
+	SentAt        time.Time
+	ProbablyNoise bool
+	ClientID      string
+	Clients       int32
+	Listening     []string
+	Delivered     bool
+	InEvent       bool
+	InAlbum       bool
+	Kept          bool
+}
+
+// R35i: the marked pages sent after the walk's place (from_at, from_id) and
+// before settled (10 minutes ago), oldest first, with what the decision
+// reads: the receiver that heard it, how many did, the other receivers
+// listening then (each has a copy of some page within 10 minutes either
+// side of its sent time), and whether anything has used it. By the partial
+// index: the archive's other pages are never read.
+func (q *Queries) NoiseCandidates(ctx context.Context, arg NoiseCandidatesParams) ([]NoiseCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, noiseCandidates,
+		arg.FromAt,
+		arg.FromID,
+		arg.Settled,
+		arg.Batch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoiseCandidatesRow
+	for rows.Next() {
+		var i NoiseCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Capcode,
+			&i.SentAt,
+			&i.ProbablyNoise,
+			&i.ClientID,
+			&i.Clients,
+			&i.Listening,
+			&i.Delivered,
+			&i.InEvent,
+			&i.InAlbum,
+			&i.Kept,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const notifyRedaction = `-- name: NotifyRedaction :exec
 SELECT pg_notify('pagerarchive_redaction', '')
 `
@@ -5664,6 +5954,33 @@ func (q *Queries) ReceptionsForMessages(ctx context.Context, ids []int64) ([]Rec
 		return nil, err
 	}
 	return items, nil
+}
+
+const redactDiscarded = `-- name: RedactDiscarded :exec
+UPDATE discarded_pages
+SET text = $1::text,
+    page = jsonb_set(jsonb_set(page, '{text}', to_jsonb($1::text)), '{dedup_key}', to_jsonb($2::bytea)),
+    receptions = $3::jsonb
+WHERE message_id = $4::bigint
+`
+
+type RedactDiscardedParams struct {
+	Text       string
+	DedupKey   []byte
+	Receptions []byte
+	ID         int64
+}
+
+// P1, R45a: a quarantined page's new text and dedup hash, in the list's
+// column and in the row restore puts back, and its copies' own texts.
+func (q *Queries) RedactDiscarded(ctx context.Context, arg RedactDiscardedParams) error {
+	_, err := q.db.Exec(ctx, redactDiscarded,
+		arg.Text,
+		arg.DedupKey,
+		arg.Receptions,
+		arg.ID,
+	)
+	return err
 }
 
 const redactImportVariant = `-- name: RedactImportVariant :exec
@@ -6039,6 +6356,27 @@ func (q *Queries) RelinkUser(ctx context.Context, arg RelinkUserParams) error {
 	return err
 }
 
+const removeExpiredDiscarded = `-- name: RemoveExpiredDiscarded :execrows
+DELETE FROM discarded_pages
+WHERE message_id IN (SELECT message_id FROM discarded_pages
+                     WHERE remove_after <= $1::timestamptz
+                     ORDER BY remove_after LIMIT $2::int)
+`
+
+type RemoveExpiredDiscardedParams struct {
+	Now   time.Time
+	Batch int32
+}
+
+// R35i: a batch of the quarantine's pages past their 7 days, removed for good.
+func (q *Queries) RemoveExpiredDiscarded(ctx context.Context, arg RemoveExpiredDiscardedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeExpiredDiscarded, arg.Now, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeFromAlbum = `-- name: RemoveFromAlbum :execrows
 DELETE FROM album_messages am
 USING albums a
@@ -6217,6 +6555,18 @@ func (q *Queries) RestartReparseRun(ctx context.Context, arg RestartReparseRunPa
 		arg.ID,
 	)
 	return err
+}
+
+const restoreDiscarded = `-- name: RestoreDiscarded :one
+SELECT restore_discarded_page($1::bigint)::boolean AS restored
+`
+
+// R35i: puts page id back exactly as it was; false when it isn't in quarantine.
+func (q *Queries) RestoreDiscarded(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, restoreDiscarded, id)
+	var restored bool
+	err := row.Scan(&restored)
+	return restored, err
 }
 
 const resumeIntegration = `-- name: ResumeIntegration :execrows
