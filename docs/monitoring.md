@@ -273,7 +273,7 @@ A client reading `multimon-ng` output on stdin has no radio of its own, so it re
 
 ## Alerts, and where they go
 
-Eleven alert rules come provisioned (`grafana/provisioning/alerting/rules.yaml`), in the **PagerArchive** folder of **Alerting → Alert rules**:
+Thirteen alert rules come provisioned (`grafana/provisioning/alerting/rules.yaml`), in the **PagerArchive** folder of **Alerting → Alert rules**:
 
 | Rule | Fires when | Clears when |
 |---|---|---|
@@ -289,6 +289,7 @@ Eleven alert rules come provisioned (`grafana/provisioning/alerting/rules.yaml`)
 | **Authentik down** | Alloy's scrape of Authentik's server or worker has failed for a minute: it has stopped, or isn't on the `monitoring-authentik` network (R89a; [Authentik](#authentik)). One alert per part (`instance`: `server` or `worker`). The server down means nobody can sign in; the worker down, that no email goes out | the scrape works again |
 | **Failed sign-ins** | more than 10 sign-ins failed in the last 5 minutes, any account, any reason (R89b): more than mistyping explains | the 5 minutes before hold 10 or fewer |
 | **Authentik tasks failing** | one of Authentik's worker tasks failed in the last 5 minutes, such as sending a code or an invitation (R89b) | 5 minutes after the last failure |
+| **Live channels stale** | beside RadioArchive (`RADIOARCHIVE_URL` set), PagerArchive has had no good list of the channels the radio has live for more than 15 minutes, or, before a first one, has been asking for 15 minutes (R92g): `pagerarchive_live_channels_age_seconds` is over 900. Listen links then use the last list (or carry every channel). `pagerarchive_live_channels_fetch_failures_total{reason}` says why (`unreachable`, `status` or `invalid`), and the API logs a WARN ([Beside RadioArchive](deploy.md#beside-radioarchive)). Standalone, there is no series, and nothing is raised | the radio gives a good list again |
 
 ![A firing alert](monitoring/alert-firing.png)
 

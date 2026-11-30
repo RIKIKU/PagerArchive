@@ -163,6 +163,10 @@ services:
       MAP_ATTRIBUTION: ${MAP_ATTRIBUTION:-}
       # The radio beside it (SPEC.md R92): unset, PagerArchive stands alone.
       RADIOARCHIVE_URL: ${RADIOARCHIVE_URL:-}
+      # Where the API asks the radio which channels are live (R92g), from
+      # server to server, such as http://radioarchive:8080 on a network both
+      # are on (docs/deploy.md): unset, at RADIOARCHIVE_URL.
+      RADIOARCHIVE_INTERNAL_URL: ${RADIOARCHIVE_INTERNAL_URL:-}
       # The name the app switcher shows (R77e; default Radio).
       RADIOARCHIVE_NAME: ${RADIOARCHIVE_NAME:-}
       # The Authentik group whose members see the switcher, the one the

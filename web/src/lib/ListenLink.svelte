@@ -10,9 +10,12 @@
 	// A job's view passes its channels itself (dispatch, fireground), with
 	// no message. Its icon is ArchiveUx's radio (0.8.2), the one the app
 	// switcher shows too (R77e).
+	// Only the channels the radio has live, when it has said (R92g:
+	// liveChannels.svelte.ts); before it has, every channel.
 	import { Icon } from 'archiveux/components';
 	import { api, type Message } from './api.ts';
 	import { listen, listenChannels, listenHref, listenName } from './listen.ts';
+	import { live, refreshLiveChannels } from './liveChannels.svelte.ts';
 
 	// spaced: room below, before what follows it (the detail view's Add to album).
 	let {
@@ -25,11 +28,17 @@
 
 	let radio: string | undefined = $state();
 	Promise.all([api.meta(), api.me()])
-		.then(([x, me]) => (radio = (me.show_switcher && x.radioarchive_url) || undefined))
+		.then(async ([x, me]) => {
+			const r = (me.show_switcher && x.radioarchive_url) || undefined;
+			// R92g: the live channels first, so a link never shows a channel
+			// and then drops it (on a failure: every channel).
+			if (r) await refreshLiveChannels();
+			radio = r;
+		})
 		.catch(() => {});
 
 	const l = $derived(
-		listen(dispatch ?? (m?.areas ?? []).flatMap((a) => (a.dispatch_channel != null ? [a.dispatch_channel] : [])), fireground ?? m?.fireground_channels ?? [])
+		listen(dispatch ?? (m?.areas ?? []).flatMap((a) => (a.dispatch_channel != null ? [a.dispatch_channel] : [])), fireground ?? m?.fireground_channels ?? [], live.set)
 	);
 </script>
 

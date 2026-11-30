@@ -312,6 +312,36 @@ func TestRadioArchiveURL(t *testing.T) {
 	}
 }
 
+// A174 (R92, R92g): RADIOARCHIVE_INTERNAL_URL is read as RADIOARCHIVE_URL
+// is; without RADIOARCHIVE_URL there's no client, so nothing is asked; set
+// alone, the client asks RADIOARCHIVE_URL.
+func TestA174LiveChannelsClient(t *testing.T) {
+	for _, tc := range []struct{ radio, internal, want string }{
+		{"", "", ""},
+		{"", "http://radioarchive:8080", ""},
+		{"https://radio.example.com", "", "https://radio.example.com"},
+		{"https://radio.example.com", "  ", "https://radio.example.com"},
+		{"https://radio.example.com", "http://radioarchive:8080/", "http://radioarchive:8080"},
+	} {
+		c, err := liveChannelsClient(tc.radio, tc.internal, nil)
+		got := ""
+		if c != nil {
+			got = c.URL
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("liveChannelsClient(%q, %q) = %q, %v; want %q", tc.radio, tc.internal, got, err, tc.want)
+		}
+	}
+	for _, in := range []string{"radioarchive:8080", "/radio", "ftp://radioarchive", "http://", "http://u:p@radioarchive:8080", "http://radioarchive:8080/?x=1", "http://radioarchive:8080/#a"} {
+		for _, radio := range []string{"", "https://radio.example.com"} {
+			if _, err := liveChannelsClient(radio, in, nil); err == nil || !strings.Contains(err.Error(), "RADIOARCHIVE_INTERNAL_URL") {
+				t.Errorf("liveChannelsClient(%q, %q): %v, want an error naming the setting", radio, in, err)
+			}
+		}
+	}
+	t.Log("A174: no client without RADIOARCHIVE_URL; RADIOARCHIVE_INTERNAL_URL read as RADIOARCHIVE_URL is")
+}
+
 // R77f: RADIOARCHIVE_GROUP names the switcher's group, radioarchive-preview
 // unless set.
 func TestSwitcherGroup(t *testing.T) {

@@ -56,7 +56,9 @@ var serviceReads = map[string]serviceAccess{
 	// Its own account: who invited it (its owner) is hidden.
 	"GET /api/v1/me": serviceAllowed,
 	// R77c: its own new-large-event dot, about events, which it may read.
-	"GET /api/v1/me/new-large-event":        serviceAllowed,
+	"GET /api/v1/me/new-large-event": serviceAllowed,
+	// R92g: always 403 to a service account, which never sees the switcher.
+	"GET /api/v1/radio/live-channels":       serviceAllowed,
 	"GET /api/v1/me/new-large-event/stream": serviceAllowed,
 	// Pages and what's derived from them: no people (flags are booleans;
 	// receive times name receiving clients, not people).
