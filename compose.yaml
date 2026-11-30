@@ -41,7 +41,7 @@ x-authentik: &authentik
   # so a release's new files take effect (R84a, ADR 0019). A test checks it
   # and prints the right value.
   labels:
-    pagerarchive.config: "85687bec100c8ac5"
+    pagerarchive.config: "7eab5b2c3f6008d8"
   environment:
     AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in .env}
     AUTHENTIK_POSTGRESQL__HOST: db
@@ -201,6 +201,12 @@ services:
       - ${AUTO_UPGRADE_STATUS_DIR:-/dev/null}:/auto-upgrade:ro
     ports:
       - "${API_BIND:-127.0.0.1:8080}:8080"
+    # A name of its own, besides `api` (R92d): Authentik reaches the API by
+    # it, and Authentik can also be on a companion app's network, where
+    # another `api` may be.
+    networks:
+      default:
+        aliases: [pagerarchive-api]
     depends_on:
       db:
         condition: service_healthy
