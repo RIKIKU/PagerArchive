@@ -54,8 +54,6 @@ const icons = {
 	look: 'palette',
 	// R35i: pages discarded as probably noise, in quarantine.
 	noise: 'wave-sine',
-	// R92a: a page's fireground channel, linking to the radio.
-	fireground: 'radio',
 	location: 'map-pin',
 	list: 'list',
 	warning: 'alert-triangle',

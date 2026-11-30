@@ -8,11 +8,12 @@
 	// user sees the app switcher (R77f's soft launch: me's show_switcher).
 	// One of the row's links (R35d): it sits above the row's stretched link.
 	// A job's view passes its channels itself (dispatch, fireground), with
-	// no message.
+	// no message. Its icon is ArchiveUx's radio (0.8.2), the one the app
+	// switcher shows too (R77e).
 	// Only the channels the radio has live, when it has said (R92g:
 	// liveChannels.svelte.ts); before it has, every channel.
+	import { Icon } from 'archiveux/components';
 	import { api, type Message } from './api.ts';
-	import Icon from './Icon.svelte';
 	import { listen, listenChannels, listenHref, listenName } from './listen.ts';
 	import { live, refreshLiveChannels } from './liveChannels.svelte.ts';
 
@@ -44,7 +45,7 @@
 {#if radio && l}
 	<p class="listen" class:spaced>
 		<a href={listenHref(radio, l)} target="_blank" rel="noopener" aria-label={listenName(l)} title={listenChannels(l)} data-testid={testid}
-			><Icon name="fireground" /><span class="label">Listen</span><span class="which">{listenChannels(l)}</span></a
+			><Icon name="radio" /><span class="label">Listen</span><span class="which">{listenChannels(l)}</span></a
 		>
 	</p>
 {/if}
