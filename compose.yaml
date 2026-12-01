@@ -44,7 +44,9 @@ x-authentik: &authentik
     pagerarchive.config: "7eab5b2c3f6008d8"
   environment:
     AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in .env}
-    AUTHENTIK_POSTGRESQL__HOST: db
+    # The database's own name, besides `db` (R92d): Authentik can also be on
+    # a companion app's network, where another `db` may be.
+    AUTHENTIK_POSTGRESQL__HOST: pagerarchive-db
     AUTHENTIK_POSTGRESQL__NAME: authentik
     AUTHENTIK_POSTGRESQL__USER: authentik
     AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD:?set AUTHENTIK_DB_PASSWORD in .env}
@@ -124,6 +126,12 @@ services:
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
       interval: 5s
       retries: 30
+    # A name of its own, besides `db` (R92d), as the API's pagerarchive-api:
+    # Authentik finds its database by it, and Authentik can also be on a
+    # companion app's network, where another `db` may be.
+    networks:
+      default:
+        aliases: [pagerarchive-db]
 
   authentik-server:
     <<: *authentik
