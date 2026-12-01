@@ -111,6 +111,13 @@
       matchPackageNames: ["typescript"],
       allowedVersions: "<7",
     },
+    // axe-core 4.14 checks label-content-name-mismatch (WCAG 2.5.3) by
+    // default, and the nav links and the app switcher (ArchiveUx) fail it
+    // (#141). It stays below 4.14 until they're fixed; lift this with them.
+    {
+      matchPackageNames: ["@axe-core/playwright"],
+      allowedVersions: "<4.14",
+    },
     // Renovate's own image may have no release dates either.
     {
       matchPackageNames: ["ghcr.io/renovatebot/renovate"],
