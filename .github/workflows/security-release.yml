@@ -36,14 +36,14 @@ jobs:
   release:
     name: Start the Release workflow, 30 minutes after the last security merge
     if: github.event.pull_request.merged == true && contains(github.event.pull_request.labels.*.name, 'security')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
       actions: write
       contents: read
     steps:
       # For scripts/ci/retry.sh (ADR 0025).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Wait 30 minutes for another security merge
         env:
           PR: ${{ github.event.pull_request.html_url }}

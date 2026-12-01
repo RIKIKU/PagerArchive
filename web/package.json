@@ -14,22 +14,22 @@
   },
   "dependencies": {
     "@protomaps/basemaps": "^5.7.2",
-    "maplibre-gl": "^6.14.0",
+    "maplibre-gl": "^6.20.0",
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
-    "@playwright/test": "^1.64.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.2",
     "@sveltejs/adapter-static": "^4.0.0",
-    "@sveltejs/kit": "^3.0.1",
-    "@tabler/icons": "3.50.0",
+    "@sveltejs/kit": "^3.4.1",
+    "@tabler/icons": "3.53.0",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^26.6.5",
     "archiveux": "github:RIKIKU/ArchiveUx#v0.8.2",
-    "pdfjs-dist": "^6.4.299",
-    "svelte": "^5.57.2",
+    "pdfjs-dist": "^6.5.438",
+    "svelte": "^5.59.2",
     "svelte-check": "^4.7.6",
-    "typescript": "^6.0.3",
-    "vite": "^8.3.4"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
   }
 }
