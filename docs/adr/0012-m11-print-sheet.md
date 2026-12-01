@@ -164,7 +164,7 @@ Two requests on this branch, separate from the print sheet.
 
 ### B. Faster CI
 
-**Browser tests in Playwright's image.** The browser job runs in `mcr.microsoft.com/playwright:v1.64.0-noble`, pinned by its index digest `sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f`, the exact version in `web/package-lock.json`, checked by a step (`npx playwright --version`). It has the browsers and their libraries, and Node 24.21.0. It has no Docker, which `scripts/e2e.sh` used for PostGIS and the tests used for `psql`, so:
+**Browser tests in Playwright's image.** The browser job runs in `mcr.microsoft.com/playwright:v1.64.0-noble`, pinned by its index digest `sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f`, the exact version in `web/package-lock.json`, checked by a step (`npx playwright --version`; since 2026-12-02, that every browser `npx playwright install --dry-run` names is already in the image, so the step names no version for Renovate to miss). It has the browsers and their libraries, and Node 24.21.0. It has no Docker, which `scripts/e2e.sh` used for PostGIS and the tests used for `psql`, so:
 
 - PostGIS (`postgis/postgis:18-3.6`, as before) is a service container, `postgres` on the job's network. `e2e.sh` takes its URL in `PA_E2E_DATABASE_URL` and applies the three logging settings it otherwise starts its container with (`ALTER SYSTEM`, then a reload). Without the variable, `e2e.sh` runs its own container as before.
 - `psql` comes from Ubuntu's `postgresql-client` (16.15), installed in the job; the tests' direct database changes (A50's join, A60's deleted message, the demoted admin) go through one helper, `sql()`, using `psql` with the URL or `docker exec` as before.
