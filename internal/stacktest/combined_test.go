@@ -549,6 +549,17 @@ func TestA170BackChannelPastAnotherAPI(t *testing.T) {
 		t.Fatalf("pagerarchive-api resolves to %s in Authentik's worker, the other app's api (%s) among them", own, other)
 	}
 	t.Logf("A170: in Authentik's worker, api is %s (the other app's is %s) and pagerarchive-api %s", api, other, own)
+	// Its database too: the receiver is also `db` there, so Authentik finds
+	// its own as pagerarchive-db (compose.yaml's AUTHENTIK_POSTGRESQL__HOST).
+	db := composeExec(t, "authentik-worker", "python3", "-c", resolve, "db")
+	ownDB := composeExec(t, "authentik-worker", "python3", "-c", resolve, "pagerarchive-db")
+	if ownDB == "" || slices.ContainsFunc(strings.Fields(ownDB), func(ip string) bool { return slices.Contains(strings.Fields(other), ip) }) {
+		t.Fatalf("pagerarchive-db resolves to %s in Authentik's worker, the other app's db (%s) among them", ownDB, other)
+	}
+	if host := composeExec(t, "authentik-worker", "printenv", "AUTHENTIK_POSTGRESQL__HOST"); host != "pagerarchive-db" {
+		t.Fatalf("Authentik finds its database as %q, not pagerarchive-db", host)
+	}
+	t.Logf("A170: in Authentik's worker, db is %s and pagerarchive-db %s", db, ownDB)
 
 	before := 0
 	for _, p := range r.posts(t) {

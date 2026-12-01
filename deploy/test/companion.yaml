@@ -7,10 +7,11 @@
 #
 # A170: the companion is on a network of its own, which Authentik's server
 # and worker also join, as a real one's compose.override.yaml would have
-# them do. On it, the receiver is also named `api` (and answers on 8080 too),
-# so a bare `api` is ambiguous to Authentik, as another app's `api` service
-# would make it. PagerArchive's back-channel logout must still reach
-# PagerArchive's API, and none of it the receiver.
+# them do. On it, the receiver is also named `api` (and answers on 8080 too)
+# and `db`, so a bare `api` or `db` is ambiguous to Authentik, as another
+# app's services would make them. PagerArchive's back-channel logout must
+# still reach PagerArchive's API, and none of it the receiver; Authentik
+# finds its database as pagerarchive-db, never the receiver.
 services:
   authentik-server:
     networks:
@@ -32,7 +33,7 @@ services:
       disable: true
     networks:
       companion:
-        aliases: [api]
+        aliases: [api, db]
     volumes:
       - ./deploy/test/logout-receiver.py:/logout-receiver.py:ro
     ports:
