@@ -99,6 +99,17 @@
     {
       matchPackageNames: ["@playwright/test", "mcr.microsoft.com/playwright"],
       minimumReleaseAge: null,
+      // An exact version, as the image's is: a caret let a lockfile written
+      // for a patch take the next minor (#140: 1.65.2 against the 1.64.1
+      // image), whose browsers the image hasn't got.
+      rangeStrategy: "pin",
+    },
+    // TypeScript stays below 7 until svelte-check accepts it: its peer range
+    // (4.7.9, 2026-12-02) is ^5 || ^6, so npm ci refuses 7 and the lockfile
+    // can't be written (#141). Lift this when svelte-check's range has 7.
+    {
+      matchPackageNames: ["typescript"],
+      allowedVersions: "<7",
     },
     // Renovate's own image may have no release dates either.
     {
