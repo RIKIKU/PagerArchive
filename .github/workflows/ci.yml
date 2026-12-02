@@ -88,7 +88,7 @@ jobs:
   # run, main on a push to main, sha on a manual run, none on a pull request.
   stamp:
     name: The build's version
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     # pull-requests: which merged pull requests are labelled feature, for the
     # next version (release-version.sh --dev, ADR 0024).
@@ -101,7 +101,7 @@ jobs:
       mode: ${{ steps.version.outputs.mode }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Work out the version
@@ -144,7 +144,7 @@ jobs:
   # the job's summary.
   changes:
     name: What the change affects
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       test: ${{ steps.changes.outputs.test }}
@@ -163,7 +163,7 @@ jobs:
       govulncheck: ${{ steps.changes.outputs.govulncheck }}
       versions: ${{ steps.changes.outputs.versions }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: The checks the changed files affect
@@ -189,10 +189,10 @@ jobs:
     name: Versions are left to the release, and the module's is raised
     needs: changes
     if: needs.changes.outputs.versions == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Unstamped, and the module's version against the previous release
@@ -214,7 +214,7 @@ jobs:
     name: Tests, golden tables and acceptance checks
     needs: [stamp, changes]
     if: needs.changes.outputs.test == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     services:
       postgres:
@@ -232,12 +232,12 @@ jobs:
       PAGERARCHIVE_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
       PAGERARCHIVE_REQUIRE_DB: "1"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -292,7 +292,7 @@ jobs:
     name: Search speed (A75)
     needs: [stamp, changes]
     if: needs.changes.outputs.search == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 55
     services:
       postgres:
@@ -311,12 +311,12 @@ jobs:
       PAGERARCHIVE_REQUIRE_DB: "1"
       PAGERARCHIVE_A75: "1"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Disk before
@@ -342,15 +342,15 @@ jobs:
     name: Importing messages (A76)
     needs: [stamp, changes]
     if: needs.changes.outputs.import == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 85
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Pull the images (retried)
@@ -377,7 +377,7 @@ jobs:
     name: Browser app and browser tests, ${{ matrix.browser }} (A1, A3, A4, A10, A22, A29, A30, A34, A40-A50, A60, R31, a role change in an open list, WCAG)
     needs: [stamp, changes]
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # One job per browser, side by side, each with its own database (owner,
     # 2026-12-01: the three in turn on one worker had reached 95 minutes:
     # chromium 24.5, firefox 34.0, webkit 35.4). The fixture already gives
@@ -397,7 +397,7 @@ jobs:
     # There's no Docker in it, so the database is a service container,
     # started with the settings scripts/e2e.sh gives its own (ADR 0012).
     container:
-      image: mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
+      image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
       options: --ipc=host
     services:
       postgres:
@@ -414,17 +414,17 @@ jobs:
       # Firefox won't start as root with a home folder owned by someone else.
       HOME: /root
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       # The container runs as root and the checkout is the runner's: git (and
@@ -513,7 +513,7 @@ jobs:
       # did (ADR 0019). It's read when pwsh starts, so it's set here, not in the test.
       POWERSHELL_TELEMETRY_OPTOUT: "1"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install PowerShell ${{ matrix.pwsh }} and the test modules
         shell: pwsh
         run: |
@@ -564,17 +564,17 @@ jobs:
             title: the PowerShell module (A20, A21, A51-A56, A58, A59) with a SecretStore vault
           - part: none
             title: the PowerShell module (A20, A21, A51-A56, A58, A59) with no vault
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       PA_STACK_PART: ${{ matrix.part }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Install PowerShell 7.6.0 (the module's minimum) and the test modules
@@ -594,20 +594,20 @@ jobs:
     name: Section 11 steps 2 and 3 in a browser, on the compose stack
     needs: [stamp, changes]
     if: needs.changes.outputs.stack-e2e == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install dependencies
@@ -651,17 +651,17 @@ jobs:
     name: Upgrade from the latest release (A77, A90, A155)
     needs: [stamp, changes]
     if: needs.changes.outputs.upgrade == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: Get the release tags
@@ -699,17 +699,17 @@ jobs:
     name: Install with no checkout (A78)
     needs: [stamp, changes]
     if: needs.changes.outputs.install == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install dependencies
@@ -748,20 +748,20 @@ jobs:
     name: Backups (A80)
     needs: [stamp, changes]
     if: needs.changes.outputs.backups == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Install dependencies
@@ -813,7 +813,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
@@ -828,7 +828,7 @@ jobs:
         run: |
           docker run --rm pagerarchive-client:ci --version | tee client-version.txt
           test "$(cat client-version.txt)" = "pagerarchive-client $PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: A153, the client recovers its radio by itself (client image, stand-in rtl_fm)
@@ -876,15 +876,15 @@ jobs:
           # stays within the budget too.
           - telemetry: "on"
             flag: "-t"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       # Full stack with Authentik, a made-up dataset of real size, 20 viewers,
@@ -911,15 +911,15 @@ jobs:
     name: Example monitoring stack (A78's install, A65, A67, A80's alert, A115)
     needs: [stamp, changes]
     if: needs.changes.outputs.monitoring == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       # Loki refuses every write above 90% disk use, and the runner's disk
@@ -951,15 +951,15 @@ jobs:
     name: Known vulnerabilities the code calls (govulncheck)
     needs: [stamp, changes]
     if: needs.changes.outputs.govulncheck == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: govulncheck v1.9.0, failing only for a vulnerability the code calls that has a fix
@@ -976,7 +976,7 @@ jobs:
     name: All checks passed
     needs: [stamp, changes, versions, test, search, import, web, powershell, stack, stack-e2e, upgrade, install, backups, images, budget, monitoring, govulncheck]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1042,7 +1042,7 @@ jobs:
     # job runs them all, and a skipped need would skip this job too.
     needs: [stamp, changes, versions, test, search, import, web, stack, stack-e2e, upgrade, install, backups, images, budget, monitoring, powershell, govulncheck]
     if: needs.stamp.outputs.mode == 'release' || needs.stamp.outputs.mode == 'dry-run'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     # id-token and attestations: the binaries' attestation (SPEC.md 12.1).
     permissions:
@@ -1059,7 +1059,7 @@ jobs:
       module_version: ${{ steps.plan.outputs.module_version }}
       dry_run: ${{ needs.stamp.outputs.mode == 'dry-run' }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Stamp the build's version
@@ -1073,7 +1073,7 @@ jobs:
         run: |
           sh scripts/ci/retry.sh git fetch --force --tags origin
           sh scripts/ci/release-plan.sh "$GITHUB_SHA" "$PA_VERSION"
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       # For a Raspberry Pi without Docker (docs/client.md).
@@ -1162,7 +1162,7 @@ jobs:
     name: Publish server image (amd64)
     needs: [stamp, changes, test, search, import, web, stack, stack-e2e, upgrade, install, backups, images, budget, monitoring, powershell, govulncheck, versions, release]
     if: ${{ !failure() && !cancelled() && needs.changes.outputs.images == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # id-token and attestations: a release's image is attested (SPEC.md 12.1).
     permissions:
@@ -1175,7 +1175,7 @@ jobs:
       RELEASE: ${{ needs.stamp.outputs.mode == 'release' || needs.stamp.outputs.mode == 'dry-run' }}
       MAIN: ${{ needs.stamp.outputs.mode == 'main' }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
@@ -1247,7 +1247,7 @@ jobs:
     env:
       PUBLISH: ${{ needs.stamp.outputs.publish }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
@@ -1293,7 +1293,7 @@ jobs:
     name: Publish client image (amd64 + arm64)
     needs: [stamp, changes, publish-client, release]
     if: ${{ !failure() && !cancelled() && needs.stamp.outputs.publish == 'true' && needs.changes.outputs.images == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # id-token and attestations: a release's image is attested (SPEC.md 12.1).
     permissions:
@@ -1306,7 +1306,7 @@ jobs:
       MAIN: ${{ needs.stamp.outputs.mode == 'main' }}
     steps:
       # The checkout is for scripts/ci's retries (ADR 0025).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         env:
           PA_VERSION: ${{ needs.stamp.outputs.version }}
@@ -1400,7 +1400,7 @@ jobs:
     name: Attach the install and upgrade files, and make it the latest release
     needs: [release, publish-server, publish-client-manifest]
     if: ${{ !failure() && !cancelled() && needs.release.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # id-token and attestations: the files' attestation (SPEC.md 12.1).
     permissions:
@@ -1414,7 +1414,7 @@ jobs:
       PA_VERSION: ${{ needs.release.outputs.version }}
       DRY_RUN: ${{ needs.release.outputs.dry_run }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stamp the build's version
         run: sh scripts/ci/stamp-version.sh "$PA_VERSION"
       # No docker login in this job: this is what anyone pulling sees.
@@ -1461,7 +1461,7 @@ jobs:
     name: Publish the PowerShell module to the PowerShell Gallery
     needs: [stamp, release]
     if: needs.release.outputs.module == 'publish' && needs.stamp.outputs.mode == 'release'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
@@ -1473,7 +1473,7 @@ jobs:
             echo "::error::The PSGALLERY_API_KEY secret isn't set, so PagerArchive $MODULE_VERSION can't be published: set the secret (Settings, Secrets and variables, Actions), then re-run this job."
             exit 1
           fi
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check the manifest and publish its version
         shell: pwsh
         run: |

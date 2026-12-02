@@ -43,7 +43,7 @@ concurrency:
 jobs:
   renovate:
     name: Renovate (base images, libraries, third-party images)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - name: The app's secrets are set
@@ -60,7 +60,7 @@ jobs:
         with:
           client-id: ${{ vars.MAINTENANCE_APP_CLIENT_ID }}
           private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # R85 (ADR 0032): renovate.json5 holds every base image update, as
@@ -69,9 +69,9 @@ jobs:
       - name: The base images that are 3 days old
         id: hold
         run: echo "rules=$(sh scripts/ci/base-image-hold.sh)" >>"$GITHUB_OUTPUT"
-      - uses: renovatebot/github-action@1c0cf989c02653fba0efe7ca5772338860ca71dc # v46.3.12
+      - uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
         with:
-          renovate-version: 44.222.4
+          renovate-version: 44.264.1
           token: ${{ steps.app.outputs.token }}
         env:
           RENOVATE_PACKAGE_RULES: ${{ steps.hold.outputs.rules }}
