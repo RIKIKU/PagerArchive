@@ -1114,8 +1114,13 @@ for (const width of [375, 1280]) {
 test('R35f full-screen map without the Fullscreen API', async ({ browser, request }, info) => {
 	await post(request, '0100001', `@@${uniqueJob()} HSF1 SMOKE FROM ROOF @ 12 FICTION ST, MADEUPTON #STN1`);
 	const ctx = await signedIn(browser, 'user', { viewport: { width: 1280, height: 900 } });
+	// WebKit in Playwright 1.65 still has requestFullscreen after it's
+	// deleted, so the document also says full screen isn't enabled, which the
+	// map checks first (checked on cld01: false in all three, and deleting
+	// leaves a function in WebKit only).
 	await ctx.addInitScript(() => {
 		delete (Element.prototype as Partial<Element>).requestFullscreen;
+		Object.defineProperty(Document.prototype, 'fullscreenEnabled', { get: () => false, configurable: true });
 	});
 	const page = await ctx.newPage();
 	await page.goto('/map?q=SMOKE');

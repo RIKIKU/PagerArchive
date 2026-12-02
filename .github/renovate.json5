@@ -103,6 +103,9 @@
       // for a patch take the next minor (#140: 1.65.2 against the 1.64.1
       // image), whose browsers the image hasn't got.
       rangeStrategy: "pin",
+      // 1.65's Firefox crashes in every axe check ("Page crashed", #141, on
+      // both tries): held below 1.65 until that's looked into (backlog).
+      allowedVersions: "<1.65",
     },
     // TypeScript stays below 7 until svelte-check accepts it: its peer range
     // (4.7.9, 2026-12-02) is ^5 || ^6, so npm ci refuses 7 and the lockfile
