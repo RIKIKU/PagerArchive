@@ -336,7 +336,18 @@ Grafana is most of it, and varies most between runs. Plan on about 1 GB, more wh
 
 **Why Alloy's number varies so much** (50 MiB in one run, 270 to 410 in another): Alloy is a single 543 MiB program, and Docker counts the parts of it the kernel has read and cached as memory of the first container that read them. Alloy's own memory was 48 MiB of its 278. That cache isn't Alloy growing, and the kernel gives it back when the machine needs it. To see the split, read `anon` (the program's own) and `active_file` (cache) in the container's `memory.stat` (`/sys/fs/cgroup/system.slice/docker-<container ID>.scope/memory.stat` on most Linux machines).
 
-The stack isn't counted in PagerArchive's resource budget (like Authentik). On disk, traces and logs are kept 7 days (`tempo/tempo.yaml`'s `block_retention`, `loki/loki.yaml`'s `retention_period`) and metrics 30 days (`METRICS_RETENTION` in `.env`). At hobby scale (about a page a minute) that's well under a gigabyte.
+The stack isn't counted in PagerArchive's resource budget (like Authentik). On disk, traces are kept 7 days (`tempo/tempo.yaml`'s `block_retention`), logs for `LOGS_RETENTION` and metrics for `METRICS_RETENTION`, both in the stack's `.env` (defaults `168h`, 7 days, and `30d`). At hobby scale (about a page a minute) that's well under a gigabyte.
+
+**How long logs are kept.** `LOGS_RETENTION` is a number and a unit, `h`, `d`, `w` or `y`: `2160h` and `90d` are both 90 days. A bare number (`90`) stops Loki from starting, and `docker compose logs loki` says why. Unset, or left out of an `.env` from before the setting, it's `168h`. Loki's compactor deletes logs older than that, checking every 15 minutes and deleting 2 hours after it marks them. Change it, then `docker compose up -d`, which recreates Loki with the new value. To see the value Loki is using (it writes durations its own way: `168h` as `1w`, `2160h` as `90d`):
+
+```sh
+docker compose exec grafana wget -qO- http://loki:3100/config |
+  awk '/^limits_config:/ { on = 1; next } /^[^ ]/ { on = 0 } on && $1 == "retention_period:"'
+```
+
+(Loki's image has no shell or `wget`; Grafana's, on the same internal network, has. Loki's own `/config?mode=diff` fails in Loki 3.7.)
+
+Logs' disk grows about in step with how long they're kept. On a production install, Loki held **8.6 MB for 7 days** of PagerArchive's logs, about 1.2 MB a day, so 90 days is roughly 110 MB. A companion app sending its own logs ([below](#a-companion-apps-otlp)) adds its own share, at its own volume.
 
 ## The OTEL settings
 
@@ -396,6 +407,46 @@ prometheus.scrape "companion" {
 After changing a file in `include/alloy.d/` or `include/alerts.d/`, restart that service: `docker compose restart alloy` or `docker compose restart grafana`. Their logs list each included file (`include: ...`) as they start. A file Alloy can't read stops Alloy, as a broken `config.alloy` would: `docker compose logs alloy` says where.
 
 The folders come empty in the release's archive, so a new install has them, and an upgrade, by hand or automatic, never writes, replaces or deletes anything in them; nor does a rollback. Each is mounted read-only. Files there must be readable by Grafana's and Alloy's users: `chmod -R a+rX include` after copying them in.
+
+### A companion app's OTLP
+
+A companion app that sends its own OTLP (traces, logs or metrics) gets **its own receiver and its own allowlist**, in its own file in `include/alloy.d/`. It never sends to PagerArchive's receiver (port 4318), and never adds to PagerArchive's allowlist in `alloy/config.alloy`: that allowlist is PagerArchive's own (ADR 0013 §3), and only what PagerArchive itself is allowed to send is on it. The companion's file says which of its own attributes may be kept, and an upgrade of this stack leaves it alone.
+
+Its receiver listens on a port of its own, which needn't be published: the companion reaches it on the `monitoring` network, as `alloy:<port>`. Its components' names start with the app's name, since they share one configuration with the stack's. A minimal example for logs, for a made-up app named `companion` that sends to `http://alloy:4319`:
+
+```alloy
+// companion's own OTLP, on its own port (unpublished; on the monitoring network).
+otelcol.receiver.otlp "companion" {
+  http {
+    endpoint = "0.0.0.0:4319"
+  }
+  output {
+    logs = [otelcol.processor.transform.companion_allowlist.input]
+  }
+}
+
+// companion's allowlist: only these resource and log attributes are kept.
+otelcol.processor.transform "companion_allowlist" {
+  error_mode = "ignore"
+  log_statements {
+    context    = "resource"
+    statements = [
+      `keep_keys(resource.attributes, ["service.name", "service.version", "service.instance.id"])`,
+    ]
+  }
+  log_statements {
+    context    = "log"
+    statements = [
+      `keep_keys(log.attributes, ["companion.job_id", "companion.outcome"])`,
+    ]
+  }
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+```
+
+Its logs go to the stack's Loki, kept for `LOGS_RETENTION` like PagerArchive's. Loki turns the dots in an attribute's name into underscores (`companion.job_id` is `companion_job_id` in a query) and keeps service.name as the `service_name` label: `{service_name="companion"}`. Traces or metrics need their own `trace_statements` or `metric_statements` and outputs (`otelcol.exporter.otlphttp.tempo.input`, `otelcol.exporter.prometheus.default.input`). The stack's check (A145) loads a file like this and sends it a record with one allowed and two other attributes: only the allowed one reaches Loki.
 
 ## Upgrading the stack
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# A65, A67, A80's alert, A83's alert, A90's Grafana part, A113, A115, A119, A122's Grafana part, A123's and A124's stack parts, and A145 against the example
+# A65, A67, A80's alert, A83's alert, A90's Grafana part, A113, A115, A119, A122's Grafana part, A123's and A124's stack parts, A145 and A175 against the example
 # monitoring stack itself (deploy/monitoring): the API, its database, Authentik
 # and the backup services from the compose file at the top, joined to the
 # stack's `monitoring` and `monitoring-authentik` networks by the override
@@ -129,10 +129,38 @@ GRAFANA_ROOT_URL=http://127.0.0.1:13001
 AUTO_UPGRADE_STATUS_DIR=$AUTOUP
 VARS
 fill_env "$MONDIR/.env" "$MONROOT/vars"
+# A175: first as an .env from before LOGS_RETENTION was a setting, without
+# it: Loki keeps its default. (The example's value is that default: a unit
+# check, TestA175RetentionExampleIsTheDefault.)
+sed -i '/^LOGS_RETENTION=/d' "$MONDIR/.env"
 chmod -R a+rX "$MONROOT"
 listing "$MONROOT" >"$MONROOT.before"
 mon_up
 status=0
+
+# in_grafana <command...>: run it in the stack's Grafana container, on its
+# internal network, where Loki and Alloy are. Loki's image has no shell, and
+# nothing of theirs is published; Grafana's image has busybox's wget.
+in_grafana() { docker exec "$P-mon-grafana-1" "$@"; }
+# a175 <want> <why>: Loki's /config says it keeps logs for <want>, as Loki
+# writes a duration (168h is 1w, 2160h is 90d): limits_config's
+# retention_period, which the compactor deletes by.
+a175() {
+	i=0
+	until got=$(in_grafana wget -qO- http://loki:3100/config 2>/dev/null |
+		awk '/^limits_config:/ { on = 1; next } /^[^ ]/ { on = 0 } on && $1 == "retention_period:" { print $2 }') && [ -n "$got" ]; do
+		i=$((i + 1))
+		[ $i -lt 60 ] || break
+		sleep 2
+	done
+	if [ "$got" = "$1" ]; then
+		echo "--- A175: Loki's /config: limits_config.retention_period: $got ($2)"
+	else
+		echo "FAIL: A175: Loki keeps logs for '$got', want $1 ($2)" >&2
+		status=1
+	fi
+}
+a175 1w "LOGS_RETENTION unset: the default, 168h"
 
 # The stack first, as the docs say: PagerArchive's override needs its network.
 echo "--- PagerArchive joins the stack's network through the docs' override"
@@ -197,6 +225,36 @@ prometheus.scrape "a145_made_up_companion" {
   scrape_interval = "15s"
   forward_to      = [prometheus.remote_write.prometheus.receiver]
 }
+
+// A145: the companion's own OTLP (docs/monitoring.md, "A companion app's
+// OTLP"): its own receiver and allowlist, out to the stack's Loki exporter.
+otelcol.receiver.otlp "a145_companion" {
+  http {
+    endpoint = "0.0.0.0:4319"
+  }
+  output {
+    logs = [otelcol.processor.transform.a145_companion_allowlist.input]
+  }
+}
+
+otelcol.processor.transform "a145_companion_allowlist" {
+  error_mode = "ignore"
+  log_statements {
+    context    = "resource"
+    statements = [
+      `keep_keys(resource.attributes, ["service.name"])`,
+    ]
+  }
+  log_statements {
+    context    = "log"
+    statements = [
+      `keep_keys(log.attributes, ["companion.job_id"])`,
+    ]
+  }
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
 ALLOY
 cat >"$MONDIR/include/alerts.d/a145.yaml" <<'YAML'
 # A145: a made-up companion's alert rule, which never fires.
@@ -240,9 +298,11 @@ cat >"$MONROOT/vars" <<VARS
 ALLOY_OTLP_BIND=127.0.0.1:14319
 PA_ALERT_WEBHOOK_URL=http://host.docker.internal:$WEBHOOK_PORT/alert
 PROMETHEUS_TEST_BIND=127.0.0.1:19090
+LOGS_RETENTION=2160h
 VARS
 fill_env "$MONDIR/.env" "$MONROOT/vars"
 mon_up
+a175 90d "LOGS_RETENTION=2160h"
 
 echo "--- A145: the include folders' files load with the stack's own (R76a)"
 grafana_get() { curl -sf -u "admin:$GRAFANA_ADMIN_PASSWORD" "http://127.0.0.1:13001$1"; }
@@ -262,7 +322,30 @@ until curl -sf 'http://127.0.0.1:19090/api/v1/query?query=up%7Bjob%3D%22a145-mad
 	[ $i -lt 60 ] || { echo "FAIL: include/alloy.d's scrape reached no Prometheus after 120 s" >&2; mon logs --tail 20 alloy >&2; status=1; break; }
 	sleep 2
 done
-echo "--- A145: its dashboard in A145 companion, its rule, and its Alloy scrape in Prometheus, beside the stack's own"
+echo "--- A145: the companion's own OTLP receiver keeps only its allowlist's attributes"
+now=$(date +%s)000000000
+record='{"resourceLogs":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"a145-companion"}},{"key":"companion.build","value":{"stringValue":"not-kept"}}]},"scopeLogs":[{"logRecords":[{"timeUnixNano":"'$now'","severityText":"INFO","body":{"stringValue":"a145 companion record"},"attributes":[{"key":"companion.job_id","value":{"stringValue":"job-42"}},{"key":"companion.caller","value":{"stringValue":"not-kept"}}]}]}]}]}'
+i=0
+until in_grafana wget -qO- --header 'Content-Type: application/json' --post-data "$record" http://alloy:4319/v1/logs >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ $i -lt 30 ] || { echo "FAIL: A145: the companion's OTLP port 4319 took nothing after 60 s" >&2; mon logs --tail 20 alloy >&2; status=1; break; }
+	sleep 2
+done
+i=0
+until stream=$(in_grafana wget -qO- 'http://loki:3100/loki/api/v1/query_range?since=1h&query=%7Bservice_name%3D%22a145-companion%22%7D' 2>/dev/null) &&
+	printf '%s' "$stream" | grep -q 'a145 companion record'; do
+	i=$((i + 1))
+	[ $i -lt 30 ] || { echo "FAIL: A145: the companion's record isn't in Loki after 60 s" >&2; status=1; break; }
+	sleep 2
+done
+printf '%s\n' "$stream" | grep -o '"stream":{[^}]*}' | head -1
+printf '%s' "$stream" | grep -q '"companion_job_id":"job-42"' ||
+	{ echo "FAIL: A145: the companion's allowed attribute companion.job_id isn't in Loki" >&2; status=1; }
+if printf '%s' "$stream" | grep -q 'not-kept'; then
+	echo "FAIL: A145: an attribute the companion's allowlist doesn't name reached Loki" >&2
+	status=1
+fi
+echo "--- A145: its dashboard in A145 companion, its rule, its Alloy scrape in Prometheus and its OTLP in Loki, beside the stack's own"
 mon logs --no-color alloy grafana | grep 'include: ' || true
 
 # Loki refuses every write above 90% disk use (its WAL's disk_full_threshold),

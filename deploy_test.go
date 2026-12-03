@@ -474,6 +474,39 @@ func TestReleaseAttestsWhatItPublishes(t *testing.T) {
 	}
 }
 
+// A175 (R76): the monitoring stack's .env.example gives each retention the
+// value the stack uses when it's unset, so an install from the example and an
+// older .env without the setting keep logs and metrics alike. The stack's check
+// (monitoring-checks.sh) reads the value back from Loki's /config.
+func TestA175RetentionExampleIsTheDefault(t *testing.T) {
+	c, err := os.ReadFile("deploy/monitoring/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := os.ReadFile("deploy/monitoring/.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"LOGS_RETENTION", "METRICS_RETENTION"} {
+		def := regexp.MustCompile(`\$\{` + key + `:-([0-9a-z]+)\}`).FindSubmatch(c)
+		if def == nil {
+			t.Errorf("deploy/monitoring/compose.yaml doesn't use ${%s:-<default>}", key)
+			continue
+		}
+		ex := regexp.MustCompile(`(?m)^` + key + `=(\S+)$`).FindSubmatch(e)
+		if ex == nil {
+			t.Errorf("deploy/monitoring/.env.example has no %s", key)
+			continue
+		}
+		if string(ex[1]) != string(def[1]) {
+			t.Errorf("%s: .env.example says %s, compose.yaml's default is %s", key, ex[1], def[1])
+		}
+	}
+	if !bytes.Contains(c, []byte("-store.retention=${LOGS_RETENTION:-")) {
+		t.Error("compose.yaml doesn't pass LOGS_RETENTION to Loki as -store.retention")
+	}
+}
+
 // R84b: filling in .env is enough: every setting a stack insists on is in its
 // example, and the docs no longer send anyone to a checkout.
 func TestR84bInstallIsTheFilesAndEnv(t *testing.T) {
