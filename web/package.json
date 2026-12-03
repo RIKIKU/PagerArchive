@@ -18,14 +18,14 @@
     "pmtiles": "^4.5.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "~4.13.0",
+    "@axe-core/playwright": "~4.14.1",
     "@playwright/test": "1.64.1",
     "@sveltejs/adapter-static": "^4.0.1",
     "@sveltejs/kit": "^3.4.1",
     "@tabler/icons": "3.53.0",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^26.6.11",
-    "archiveux": "github:RIKIKU/ArchiveUx#v0.8.2",
+    "archiveux": "github:RIKIKU/ArchiveUx#v0.8.3",
     "pdfjs-dist": "^6.5.438",
     "svelte": "^5.59.2",
     "svelte-check": "^4.7.8",

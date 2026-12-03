@@ -109,6 +109,15 @@
 
 	// The months and the years (the title's button switches to them).
 	const monthShort = format({ month: 'short' });
+	// A month's cell shows "Jan", so its name starts with that word, then
+	// says it in full: "Jan, January 2026"; "May 2026" where the two are the
+	// same (label in name, WCAG 2.5.3).
+	const monthLabel = (y: number, m: number) => {
+		const d = new Date(Date.UTC(y, m, 1));
+		const shown = monthShort.format(d);
+		const full = monthName.format(d);
+		return full.startsWith(`${shown} `) ? full : `${shown}, ${full}`;
+	};
 	const yearsFrom = $derived(view.y - (((view.y % 12) + 12) % 12));
 	const years = $derived(Array.from({ length: 12 }, (_, i) => yearsFrom + i));
 	const thisMonth = $derived(today.slice(0, 7));
@@ -313,7 +322,7 @@
 									class:picked={monthIn(view.y, m)}
 									class:now={ym(view.y, m) === thisMonth}
 									data-month={m}
-									aria-label={monthName.format(new Date(Date.UTC(view.y, m, 1)))}
+									aria-label={monthLabel(view.y, m)}
 									aria-selected={monthIn(view.y, m)}
 									aria-disabled={monthOpen(view.y, m) ? undefined : 'true'}
 									tabindex={m === view.m ? 0 : -1}
