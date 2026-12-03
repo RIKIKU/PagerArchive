@@ -252,7 +252,7 @@ async function phoneHeader(browser: Browser, base: string, width: number, path: 
 	const radio = page.getByRole('banner').getByRole('link', { name: 'Switch to Radio' });
 	if (switcher) await expect(radio, where).toBeVisible();
 	else await expect(page.locator('[data-app-switcher]'), where).toHaveCount(0);
-	const account = page.getByRole('button', { name: /^Account menu/ });
+	const account = page.getByRole('button', { name: /Account menu/ });
 	await expect(account).toBeVisible();
 	await page.evaluate(() => document.fonts.ready);
 	const target = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16);
@@ -2607,7 +2607,7 @@ test('A60 print sheet', async ({ browser, request }, info) => {
 	await expect(page.getByTestId('print-hint')).toHaveText(`In the print dialog, untick "Headers and footers" to leave out the browser's own date, title and address.`);
 	for (const scheme of ['light', 'dark'] as const) {
 		// Since M13 the theme is in the account menu (ADR 0015, decision 5).
-		await page.getByRole('button', { name: /^Account menu/ }).click();
+		await page.getByRole('button', { name: /Account menu/ }).click();
 		await page.getByLabel('Colour theme').selectOption(scheme);
 		await page.keyboard.press('Escape');
 		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -4187,7 +4187,7 @@ test('A74 choosing a look', async ({ browser, request }, info) => {
 		await waitLive(pc);
 		const root = pc.locator('html');
 		await expect(root).toHaveAttribute('data-look', 'harbour');
-		const menu = pc.getByRole('button', { name: /^Account menu/ });
+		const menu = pc.getByRole('button', { name: /Account menu/ });
 		const drawn = async () => ({
 			corner: await menu.evaluate((b) => getComputedStyle(b).borderTopLeftRadius),
 			font: await pc.evaluate(() => getComputedStyle(document.body).fontFamily),
@@ -4243,7 +4243,7 @@ test('A74 choosing a look', async ({ browser, request }, info) => {
 		expect(seen.first, 'the first frame').toBe('console');
 		expect(seen.looks.filter((l) => l !== 'console'), 'the look after the first frame').toEqual([]);
 		expect(await phone.evaluate(() => getComputedStyle(document.body).backgroundColor), 'Console dark').toBe('rgb(20, 20, 20)');
-		await phone.getByRole('button', { name: /^Account menu/ }).click();
+		await phone.getByRole('button', { name: /Account menu/ }).click();
 		await expect(phone.getByRole('combobox', { name: 'Look', exact: true })).toHaveValue('console');
 		await phoneCtx.close();
 
@@ -4304,7 +4304,7 @@ test('M15 screenshots', async ({ browser, request }, info) => {
 				await shot(page, `${base}-administration`);
 				await page.goto('/');
 				await waitLive(page);
-				await page.getByRole('button', { name: /^Account menu/ }).click();
+				await page.getByRole('button', { name: /Account menu/ }).click();
 				await expect(page.getByRole('combobox', { name: 'Look', exact: true })).toHaveValue('console');
 				await shot(page, `${base}-account-menu`);
 				await page.context().close();
@@ -7409,7 +7409,7 @@ async function listAt(browser: Browser, base: string, role: Role, width: number,
 	const page = await ctx.newPage();
 	await page.goto(`${base}/`);
 	await waitLive(page);
-	await expect(page.getByRole('button', { name: /^Account menu/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible();
 	return page;
 }
 
@@ -7472,7 +7472,7 @@ test('A140 the app switcher: none standalone, for whom R77f says with RadioArchi
 				await expect(s).toHaveText('Radio');
 				await expect(s).toHaveAttribute('href', RADIO);
 				expect(await s.getAttribute('target'), 'the same tab').toBeNull();
-				const [sb, ab] = [await s.boundingBox(), await page.getByRole('button', { name: /^Account menu/ }).boundingBox()];
+				const [sb, ab] = [await s.boundingBox(), await page.getByRole('button', { name: /Account menu/ }).boundingBox()];
 				expect(sb!.x + sb!.width, `${where}: before the account menu`).toBeLessThanOrEqual(ab!.x + 1);
 				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${where}: sideways scroll`).toBeLessThanOrEqual(0);
 				await page.screenshot({ path: info.outputPath(`a135-switcher-${width}-${colorScheme}.png`) });
@@ -7669,7 +7669,7 @@ test('A135 fireground channels in the Listen link', async ({ browser, request },
 			await expect(textEl).toHaveText(text.slice(2));
 			const link = scope.getByTestId('listen');
 			await expect(link).toHaveCount(1);
-			await expect(link).toHaveAccessibleName('Listen on RadioArchive: fireground 41 and 7 (opens in a new tab)');
+			await expect(link).toHaveAccessibleName('Listen: fireground 41 and 7, on RadioArchive (opens in a new tab)');
 			await expect(link.locator('.label')).toHaveText('Listen');
 			await expect(link.locator('.which')).toHaveText('fireground 41 and 7');
 			await expect(link).toHaveAttribute('href', `${radio}/?fireground=41&fireground=7`);
@@ -7746,12 +7746,12 @@ test('A161 unit: the Listen link', () => {
 	};
 	expect(link([508], [540, 542])).toEqual({
 		href: `${radio}/?fireground=508&fireground=540&fireground=542`,
-		name: 'Listen on RadioArchive: dispatch 508, fireground 540 and 542 (opens in a new tab)',
+		name: 'Listen: dispatch 508, fireground 540 and 542, on RadioArchive (opens in a new tab)',
 		which: 'dispatch 508, fireground 540 and 542'
 	});
 	// Dispatch first, each in its own order.
 	expect(link([508, 502], [7, 41])?.href).toBe(`${radio}/?fireground=508&fireground=502&fireground=7&fireground=41`);
-	expect(link([508, 502], [7, 41])?.name).toBe('Listen on RadioArchive: dispatch 508 and 502, fireground 7 and 41 (opens in a new tab)');
+	expect(link([508, 502], [7, 41])?.name).toBe('Listen: dispatch 508 and 502, fireground 7 and 41, on RadioArchive (opens in a new tab)');
 	// Each once, the first time; a fireground number that's a dispatch channel is the dispatch one.
 	expect(link([508, 508], [41, 508, 7, 41])?.href).toBe(`${radio}/?fireground=508&fireground=41&fireground=7`);
 	expect(link([508, 508], [41, 508, 7, 41])?.which).toBe('dispatch 508, fireground 41 and 7');
@@ -7762,8 +7762,8 @@ test('A161 unit: the Listen link', () => {
 	expect(twelve?.href).toBe(`${radio}/?${[501, 502, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => `fireground=${n}`).join('&')}`);
 	expect(twelve?.which).toBe('dispatch 501 and 502, fireground 1, 2, 3, 4, 5, 6, 7 and 8');
 	// One, of either kind; none is no link.
-	expect(link([508], [])).toEqual({ href: `${radio}/?fireground=508`, name: 'Listen on RadioArchive: dispatch 508 (opens in a new tab)', which: 'dispatch 508' });
-	expect(link([], [7])?.name).toBe('Listen on RadioArchive: fireground 7 (opens in a new tab)');
+	expect(link([508], [])).toEqual({ href: `${radio}/?fireground=508`, name: 'Listen: dispatch 508, on RadioArchive (opens in a new tab)', which: 'dispatch 508' });
+	expect(link([], [7])?.name).toBe('Listen: fireground 7, on RadioArchive (opens in a new tab)');
 	expect(link([], [])).toBeUndefined();
 	expect(link(['x'], [])).toBeUndefined();
 });
@@ -7808,7 +7808,7 @@ test('A161 one Listen link, for those who see the switcher', async ({ browser, r
 				await expect(link).toHaveCount(1);
 				await expect(link.locator('.label')).toHaveText('Listen');
 				await expect(link.locator('.which')).toHaveText('dispatch 501, fireground 41 and 7');
-				await expect(link).toHaveAccessibleName('Listen on RadioArchive: dispatch 501, fireground 41 and 7 (opens in a new tab)');
+				await expect(link).toHaveAccessibleName('Listen: dispatch 501, fireground 41 and 7, on RadioArchive (opens in a new tab)');
 				await expect(link).toHaveAttribute('href', `${radio}/?fireground=501&fireground=41&fireground=7`);
 				await expect(link).toHaveAttribute('target', '_blank');
 				await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
@@ -7817,6 +7817,11 @@ test('A161 one Listen link, for those who see the switcher', async ({ browser, r
 					expect(Math.min(b.width, b.height), `${where}: the link at least the tap target`).toBeGreaterThanOrEqual(target - 0.5);
 				}
 				await noSideways(where);
+				// Label in name (WCAG 2.5.3): axe checks the link itself and passes it,
+				// so its name holds "Listen" and the channels it shows, in order.
+				const own = await new AxeBuilder({ page }).include(`${where === 'list' ? '[data-testid="message-list"]' : 'article.detail'} [data-testid="listen"]`).withRules(['label-content-name-mismatch']).analyze();
+				expect(own.violations, `${where}: label in name`).toEqual([]);
+				expect(own.passes.map((r) => r.id), `${where}: the link was checked`).toContain('label-content-name-mismatch');
 				if (where === 'list') {
 					const axe = await new AxeBuilder({ page }).include('[data-testid="message-list"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
 					expect(axe.violations.map((v) => v.id)).toEqual([]);
@@ -7839,7 +7844,7 @@ test('A161 one Listen link, for those who see the switcher', async ({ browser, r
 			await expect(page.getByTestId('job-areas').getByRole('listitem')).toHaveText(['Zone A', 'Zone B', 'Region North']);
 			const jobLink = page.getByTestId('job-listen');
 			await expect(jobLink).toHaveAttribute('href', `${radio}/?fireground=501&fireground=502&fireground=41&fireground=7&fireground=9`);
-			await expect(jobLink).toHaveAccessibleName('Listen on RadioArchive: dispatch 501 and 502, fireground 41, 7 and 9 (opens in a new tab)');
+			await expect(jobLink).toHaveAccessibleName('Listen: dispatch 501 and 502, fireground 41, 7 and 9, on RadioArchive (opens in a new tab)');
 			await expect(jobLink).toHaveAttribute('target', '_blank');
 			const tags = (await page.getByTestId('job-areas').boundingBox())!;
 			const jb = (await jobLink.boundingBox())!;
@@ -7852,7 +7857,7 @@ test('A161 one Listen link, for those who see the switcher', async ({ browser, r
 			// A page in no area: its fireground channel only.
 			await page.goto(`/messages/${farId}`);
 			const farLink = page.locator('article.detail').getByTestId('listen');
-			await expect(farLink).toHaveAccessibleName('Listen on RadioArchive: fireground 7 (opens in a new tab)');
+			await expect(farLink).toHaveAccessibleName('Listen: fireground 7, on RadioArchive (opens in a new tab)');
 			await expect(farLink).toHaveAttribute('href', `${radio}/?fireground=7`);
 			await ctx.close();
 			report.push(`${label} ${colorScheme}: page 501,41,7; job 501,502,41,7,9`);
@@ -8082,7 +8087,7 @@ test('A172 A173 only live channels, failing open, against a stand-in radio', asy
 				await page.goto(`${base}/?job=${job}`);
 				const link = page.getByTestId('message-list').locator('article').filter({ hasText: 'FGND 041' }).getByTestId('listen');
 				await expect(link.locator('.which')).toHaveText('dispatch 501, fireground 7');
-				await expect(link).toHaveAccessibleName('Listen on RadioArchive: dispatch 501, fireground 7 (opens in a new tab)');
+				await expect(link).toHaveAccessibleName('Listen: dispatch 501, fireground 7, on RadioArchive (opens in a new tab)');
 				expect(
 					await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
 					`${width} ${colorScheme}: no sideways scroll`
@@ -8110,7 +8115,7 @@ test('A172 A173 only live channels, failing open, against a stand-in radio', asy
 				expect(await links(page), `${width} ${colorScheme}: none live`).toEqual({ list: undefined, detail: undefined, job: undefined });
 				await page.goto(`${base}/?job=${job}`);
 				await expect(page.getByTestId('message-list').locator('article').filter({ hasText: 'FGND 041' }).locator('p.text')).toHaveText(text.slice(2));
-				await expect(page.getByRole('link', { name: /Listen on RadioArchive/ })).toHaveCount(0);
+				await expect(page.getByRole('link', { name: /^Listen: .*, on RadioArchive/ })).toHaveCount(0);
 				await page.screenshot({
 					path: info.outputPath(`a172-none-live-list-${width}-${colorScheme}.png`)
 				});
@@ -8209,7 +8214,7 @@ test('A148 the shared look cookie decides the first paint', async ({ browser, re
 		const res = await page.goto(`${base}/`);
 		expect(await res?.text(), 'the page as sent').toMatch(/<html data-look-shared="" data-look="console"/);
 		await waitLive(page);
-		await expect(page.getByRole('button', { name: /^Account menu/ })).toBeVisible();
+		await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible();
 		await page.waitForTimeout(500);
 		await expect(page.locator('html')).toHaveAttribute('data-look', 'console');
 		expect(await looks(page), 'the look never changed as the page loaded').toEqual([]);
@@ -8217,7 +8222,7 @@ test('A148 the shared look cookie decides the first paint', async ({ browser, re
 
 		// A change in the account menu: at once, saved to the account and the cookie.
 		const saved = page.waitForResponse((r) => r.url() === `${base}/api/v1/me` && r.request().method() === 'PATCH');
-		await page.getByRole('button', { name: /^Account menu/ }).click();
+		await page.getByRole('button', { name: /Account menu/ }).click();
 		const choice = page.getByRole('combobox', { name: 'Look', exact: true });
 		await expect(choice).toHaveValue('console');
 		await choice.selectOption('harbour');
@@ -8278,7 +8283,7 @@ test('A162 the shared colour theme cookie decides the first paint', async ({ bro
 	const themes = (page: Page) => page.evaluate(() => (window as unknown as { themes: (string | null)[] }).themes);
 	const theme = (page: Page) => page.locator('html').getAttribute('data-theme');
 	const chooseTheme = async (page: Page, value: 'system' | 'light' | 'dark') => {
-		await page.getByRole('button', { name: /^Account menu/ }).click();
+		await page.getByRole('button', { name: /Account menu/ }).click();
 		await page.getByLabel('Colour theme').selectOption(value);
 		await page.keyboard.press('Escape');
 	};
@@ -8316,7 +8321,7 @@ test('A162 the shared colour theme cookie decides the first paint', async ({ bro
 		const sent = await next.goto(`${base}/`);
 		expect(await sent?.text(), 'the page as sent').toMatch(/<html data-look-shared="" data-look="[a-z]+" data-theme="dark" data-cookie-domain="127\.0\.0\.1" lang=/);
 		await waitLive(next);
-		await expect(next.getByRole('button', { name: /^Account menu/ })).toBeVisible();
+		await expect(next.getByRole('button', { name: /Account menu/ })).toBeVisible();
 		await next.waitForTimeout(500);
 		expect(await theme(next)).toBe('dark');
 		expect(await themes(next), 'the theme never changed as the page loaded').toEqual([]);

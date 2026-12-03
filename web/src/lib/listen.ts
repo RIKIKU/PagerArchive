@@ -65,7 +65,9 @@ export function listenChannels(l: Listen): string {
 	return [l.dispatch.length ? `dispatch ${words(l.dispatch)}` : '', l.fireground.length ? `fireground ${words(l.fireground)}` : ''].filter(Boolean).join(', ');
 }
 
-/** The link's accessible name. */
+/** The link's accessible name: the words it shows first, "Listen" and the
+ *  channels, in that order (label in name, WCAG 2.5.3; axe 4.14 checks it),
+ *  then where it goes. */
 export function listenName(l: Listen): string {
-	return `Listen on RadioArchive: ${listenChannels(l)} (opens in a new tab)`;
+	return `Listen: ${listenChannels(l)}, on RadioArchive (opens in a new tab)`;
 }

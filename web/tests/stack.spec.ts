@@ -497,7 +497,7 @@ test('A81: invitations survive link scanners, and resending (R43a, R43d)', async
  * asks for the sign-in again. Leaves the page on Authentik's sign-in.
  */
 async function signOutEverywhere(page: Page, request: APIRequestContext, app: string, shot: string) {
-	await page.getByRole('button', { name: /^Account menu/ }).click();
+	await page.getByRole('button', { name: /Account menu/ }).click();
 	await page.getByRole('button', { name: 'Sign out' }).click();
 	await page.waitForURL((u) => u.origin === app && u.pathname === '/signin', { timeout: 30_000 });
 	expect(new URL(page.url()).search, 'ends on the signed-out page').toBe('?signed_out=1');
