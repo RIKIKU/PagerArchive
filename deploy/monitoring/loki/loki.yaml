@@ -26,7 +26,10 @@ schema_config:
         prefix: index_
         period: 24h
 
-# Logs are kept 7 days (R76); the compactor deletes older ones.
+# How long logs are kept (R76) is LOGS_RETENTION in the stack's .env, which
+# compose.yaml passes as -store.retention: that flag wins over this value.
+# This 7 days is only for a Loki started without it, so none keeps logs for
+# ever. The compactor deletes older ones.
 limits_config:
   retention_period: 168h
   allow_structured_metadata: true

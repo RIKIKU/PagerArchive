@@ -73,9 +73,14 @@ services:
   loki:
     image: grafana/loki:3.7
     restart: unless-stopped
-    command: [-config.file=/etc/loki/loki.yaml]
+    command:
+      - -config.file=/etc/loki/loki.yaml
+      # How long logs are kept (R76): LOGS_RETENTION in .env, 7 days if it's
+      # unset. The flag wins over loki.yaml's retention_period; the compactor
+      # deletes older logs.
+      - -store.retention=${LOGS_RETENTION:-168h}
     labels:
-      pagerarchive.config: "524134de2eb74e1e"
+      pagerarchive.config: "8ecb79bc80f302cb"
     volumes:
       - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
       - loki:/loki
