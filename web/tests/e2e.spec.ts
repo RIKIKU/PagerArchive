@@ -964,7 +964,7 @@ for (const width of [375, 1280]) {
 				const box = (await map.boundingBox())!;
 				expect(text.y + text.height, 'message text above the map').toBeLessThanOrEqual(box.y);
 			}
-			await page.screenshot({ path: info.outputPath(`a34-${kind}-${width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`a34-${kind}-${width}.png`) });
 		}
 
 		await page.goto(`/messages/${idOf('none')}`);
@@ -2604,7 +2604,7 @@ test('A60 print sheet', async ({ browser, request }, info) => {
 		await page.keyboard.press('Escape');
 		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
 		expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join('; ')}`), scheme).toEqual([]);
-		await page.screenshot({ path: info.outputPath(`a60-sheet-${scheme}.png`), fullPage: true });
+		await page.screenshot({ path: info.outputPath(`a60-sheet-${scheme}.png`) });
 	}
 
 	// Printed (still in dark mode): the texts alone, black on white; the
@@ -5264,7 +5264,7 @@ test('R84h automatic upgrades in Administration', async ({ browser }, info) => {
 			await expect(status).toContainText('1 upgrade, 1 rolled back');
 			await expect(page.getByTestId('upgrade-history').locator('tbody tr').first()).toContainText('Failed, rolled back');
 			await noSideways();
-			await page.screenshot({ path: info.outputPath(`upgrades-rolled-back-${viewport.width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`upgrades-rolled-back-${viewport.width}.png`) });
 			expect(await axeOf(page), `axe: upgrades, rolled back, ${where}`).toEqual([]);
 			await page.goto('/admin');
 			await expect(page.getByTestId('upgrade-alert')).toContainText('The automatic upgrade to 1.11.0 failed');
@@ -5572,7 +5572,7 @@ for (const r of reportChecks) {
 			// R81: the page never scrolls sideways.
 			expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 			expect(await axeOf(page), `axe at ${width} px`).toEqual([]);
-			await page.screenshot({ path: info.outputPath(`report-${r.path}-${width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`report-${r.path}-${width}.png`) });
 			if (width === 1280) {
 				const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download CSV' }).click()]);
 				expect(csv.suggestedFilename()).toMatch(new RegExp(`^pagerarchive-${r.slug}-\\d{4}-\\d{2}-\\d{2}-to-\\d{4}-\\d{2}-\\d{2}\\.csv$`));
@@ -5705,7 +5705,7 @@ for (const width of [1280, 375]) {
 			await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Reports');
 			await noSideways();
 			expect(await axeOf(page), `${colorScheme} jobs of a cell`).toEqual([]);
-			await page.screenshot({ path: info.outputPath(`a120-cell-${colorScheme}-${width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`a120-cell-${colorScheme}-${width}.png`) });
 			// Opened again from its address, the list is the same.
 			await page.goto(url.toString());
 			await expect.poll(rows).toEqual(listed);
@@ -5726,7 +5726,7 @@ for (const width of [1280, 375]) {
 			await expect(page.locator('main')).not.toContainText(noText);
 			await noSideways();
 			expect(await axeOf(page), `${colorScheme} jobs of an appliance`).toEqual([]);
-			await page.screenshot({ path: info.outputPath(`a120-appliance-${colorScheme}-${width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`a120-appliance-${colorScheme}-${width}.png`) });
 			await page.getByRole('link', { name: 'Back to Appliance activity' }).click();
 			await expect(page).toHaveURL(/\/reports\/appliances\?/);
 			await ctx.close();
@@ -5763,7 +5763,7 @@ for (const width of [1280, 375]) {
 			await expect(areas.getByRole('listitem')).toHaveText(['Zone A', 'Zone B', 'Region North']);
 			await noSideways();
 			expect(await axeOf(page), `${colorScheme} job view`).toEqual([]);
-			await page.screenshot({ path: info.outputPath(`a111-job-${colorScheme}-${width}.png`), fullPage: true });
+			await page.screenshot({ path: info.outputPath(`a111-job-${colorScheme}-${width}.png`) });
 			await page.goto(`/jobs/${outside}`);
 			await expect(page.getByTestId('message-list')).toContainText(outside);
 			await expect(page.getByTestId('job-areas')).toHaveCount(0);
@@ -7435,7 +7435,7 @@ test('A140 A176 the app switcher: none standalone, for everyone with RadioArchiv
 				await expect(page.getByRole('button', { name: /^(Show|Hide) switcher:/ }), where).toHaveCount(0);
 				await expect(page.getByText('Sees switcher'), where).toHaveCount(0);
 				await page.screenshot({ path: info.outputPath(`a140-users-${width}-${colorScheme}.png`) });
-				if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a140-users-${info.project.name}-${width}-${colorScheme}.png`), fullPage: true });
+				if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a140-users-${info.project.name}-${width}-${colorScheme}.png`) });
 				expect(await axeOf(page), `${where}: axe`).toEqual([]);
 				await ctx.close();
 			}
