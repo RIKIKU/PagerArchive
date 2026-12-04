@@ -2496,15 +2496,6 @@ func (q *Queries) DeleteSessionsByHash(ctx context.Context, hashes [][]byte) (in
 	return result.RowsAffected(), nil
 }
 
-const deleteSwitcherMarkToMove = `-- name: DeleteSwitcherMarkToMove :exec
-DELETE FROM switcher_marks_to_move WHERE user_id = $1
-`
-
-func (q *Queries) DeleteSwitcherMarkToMove(ctx context.Context, userID int64) error {
-	_, err := q.db.Exec(ctx, deleteSwitcherMarkToMove, userID)
-	return err
-}
-
 const deleteTemplate = `-- name: DeleteTemplate :execrows
 DELETE FROM templates WHERE id = $1
 `
@@ -7755,46 +7746,6 @@ func (q *Queries) SwapReceptionTexts(ctx context.Context, arg SwapReceptionTexts
 	for rows.Next() {
 		var i SwapReceptionTextsRow
 		if err := rows.Scan(&i.ClientID, &i.Variant); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const switcherMarksToMove = `-- name: SwitcherMarksToMove :many
-SELECT m.user_id, u.subject, u.status, u.kind
-FROM switcher_marks_to_move m JOIN users u ON u.id = m.user_id
-ORDER BY m.user_id
-`
-
-type SwitcherMarksToMoveRow struct {
-	UserID  int64
-	Subject *string
-	Status  string
-	Kind    string
-}
-
-// R77f (ADR 0055): the users an admin marked to see the app switcher before
-// the mark became the Authentik group's membership, still to be added to it.
-func (q *Queries) SwitcherMarksToMove(ctx context.Context) ([]SwitcherMarksToMoveRow, error) {
-	rows, err := q.db.Query(ctx, switcherMarksToMove)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SwitcherMarksToMoveRow
-	for rows.Next() {
-		var i SwitcherMarksToMoveRow
-		if err := rows.Scan(
-			&i.UserID,
-			&i.Subject,
-			&i.Status,
-			&i.Kind,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

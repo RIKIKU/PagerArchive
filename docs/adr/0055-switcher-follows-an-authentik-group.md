@@ -2,7 +2,9 @@
 
 ## Status
 
-Status: Proposed (the implementer's calls, 2026-11-28), for the owner's review on the pull request. The owner's "yes", 2026-11-28, to the switcher following RadioArchive's gate. SPEC.md R77f and R92e; A140, A141, A158 and A159. It changes decisions 6 and 7 of ADR 0051: who sees the switcher is no longer a mark kept on the user. It adds a migration (00041) and changes no API path, so a release with it is a minor version. The PowerShell module doesn't change.
+Superseded (2026-12-05, RadioArchive generally available; R77f). Everyone signed in now sees the switcher; the group reader, the admin's controls, `RADIOARCHIVE_GROUP` and the blueprint's group entry are gone, and migration 00043 drops `switcher_marks_to_move`. What follows is kept as it was decided.
+
+Was: Proposed (the implementer's calls, 2026-11-28), for the owner's review on the pull request. The owner's "yes", 2026-11-28, to the switcher following RadioArchive's gate. SPEC.md R77f and R92e; A140, A141, A158 and A159. It changes decisions 6 and 7 of ADR 0051: who sees the switcher is no longer a mark kept on the user. It adds a migration (00041) and changes no API path, so a release with it is a minor version. The PowerShell module doesn't change.
 
 ## Context
 

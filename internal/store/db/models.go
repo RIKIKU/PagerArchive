@@ -401,10 +401,6 @@ type StreetPoint struct {
 	Geom     interface{}
 }
 
-type SwitcherMarksToMove struct {
-	UserID int64
-}
-
 type Template struct {
 	ID            int64
 	Name          string

@@ -16,6 +16,9 @@ import (
 // and enrolment adds each new user to it.
 const UsersGroup = "pagerarchive-users"
 
+// ErrNoGroup means Authentik has no group of that name.
+var ErrNoGroup = errors.New("no such group")
+
 // EndDirectorySession ends this app's browser sessions that came from one
 // Authentik session, when Authentik says it ended (R92d: OIDC back-channel
 // logout). sid names the Authentik session, as the ID token each session

@@ -66,8 +66,8 @@ type Me struct {
 	// (R62a: 90 days after create or rotate). Absent for a person.
 	CredentialExpiresAt *time.Time `json:"credential_expires_at,omitempty"`
 	// ShowSwitcher: the frame shows them the app switcher (R77e, R77f),
-	// worked out by the server: RADIOARCHIVE_URL is set, and they're in the
-	// switcher's Authentik group or it's shown to everyone.
+	// worked out by the server: RADIOARCHIVE_URL is set, and they're a
+	// person, not a service account.
 	ShowSwitcher bool `json:"show_switcher"`
 }
 
@@ -87,17 +87,7 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) writeMe(w http.ResponseWriter, r *http.Request, u db.User) {
 	me := Me{ID: u.ID, Email: deref(u.Email), Name: u.Name, Role: u.Role, Look: u.Look, ServiceAccount: accounts.IsServiceAccount(u)}
-	if !me.ServiceAccount {
-		show, err := s.showSwitcher(r.Context(), u)
-		if err != nil {
-			if s.abandoned(w, r, err) {
-				return
-			}
-			// The frame does without it: no switcher.
-			s.Log.Error("switcher", "error", store.SafeError(err))
-		}
-		me.ShowSwitcher = show
-	}
+	me.ShowSwitcher = s.showSwitcher(u)
 	if me.ServiceAccount && u.CredentialExpiresAt != nil {
 		at := u.CredentialExpiresAt.UTC()
 		me.CredentialExpiresAt = &at
@@ -285,9 +275,6 @@ type UserRow struct {
 	Trusted *TrustedMark `json:"trusted"`
 	// ServiceAccount marks a service account (R62a): a tool, not a person.
 	ServiceAccount bool `json:"service_account"`
-	// SeesSwitcher: they were in the switcher's Authentik group when it was
-	// last read, or an admin added them since (R77f).
-	SeesSwitcher bool `json:"sees_switcher"`
 }
 
 // TrustedMark is who marked a user trusted, and when (R42c).
@@ -319,7 +306,7 @@ func (s *Server) userRows(ctx context.Context) ([]UserRow, error) {
 	for _, u := range rows {
 		row := UserRow{ID: u.ID, Email: deref(u.Email), Name: u.Name, Role: u.Role, Status: u.Status,
 			CreatedAt: u.CreatedAt.UTC(), DeactivatedAt: u.DeactivatedAt, InvitedByID: u.InvitedBy,
-			Integrations: u.Integrations, IntegrationsFailing: u.IntegrationsFailing, ServiceAccount: u.Kind == accounts.KindService, SeesSwitcher: u.Kind != accounts.KindService && s.inSwitcherGroup(u.Subject)}
+			Integrations: u.Integrations, IntegrationsFailing: u.IntegrationsFailing, ServiceAccount: u.Kind == accounts.KindService}
 		if u.InvitedBy != nil {
 			status := "active"
 			if u.InviterStatus != nil {

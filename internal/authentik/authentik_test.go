@@ -190,11 +190,11 @@ func TestErrorsLeaveOutTheQuery(t *testing.T) {
 	}
 }
 
-// R77f: the switcher's group is read by name (its members' IDs are the
-// subjects), a missing one is ErrNoGroup, and one person is added or
-// removed by ID; a subject that isn't an Authentik ID, or a refusal, is an
-// error.
-func TestSwitcherGroupCalls(t *testing.T) {
+// R92e: a group is read by name (its members' IDs are the subjects), a
+// missing one is ErrNoGroup, and one person is added by ID; a subject that
+// isn't an Authentik ID, or a user Authentik no longer has, is nothing to
+// add, but a refusal is an error.
+func TestGroupCalls(t *testing.T) {
 	var calls []string
 	missing := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -204,10 +204,12 @@ func TestSwitcherGroupCalls(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v3/core/groups/" && missing:
-			_, _ = w.Write([]byte(`{"results":[{"pk":"g-2","name":"radioarchive-preview-old","users":[1]}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"pk":"g-2","name":"pagerarchive-users-old","users":[1]}]}`))
 		case r.URL.Path == "/api/v3/core/groups/":
-			_, _ = w.Write([]byte(`{"results":[{"pk":"g-1","name":"radioarchive-preview","users":[7,12]}]}`))
-		case strings.HasSuffix(r.URL.Path, "/remove_user/") && b["pk"] == float64(99):
+			_, _ = w.Write([]byte(`{"results":[{"pk":"g-1","name":"pagerarchive-users","users":[7,12]}]}`))
+		case strings.HasSuffix(r.URL.Path, "/add_user/") && b["pk"] == float64(98):
+			w.WriteHeader(http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/add_user/") && b["pk"] == float64(99):
 			w.WriteHeader(http.StatusForbidden)
 		default:
 			w.WriteHeader(http.StatusNoContent)
@@ -218,31 +220,31 @@ func TestSwitcherGroupCalls(t *testing.T) {
 	c := &Client{URL: u, Token: "tok", HTTP: srv.Client()}
 	ctx := context.Background()
 
-	id, members, err := c.GroupMembers(ctx, "radioarchive-preview")
+	id, members, err := c.GroupMembers(ctx, "pagerarchive-users")
 	if err != nil || id != "g-1" || len(members) != 2 || !members["7"] || !members["12"] {
 		t.Fatalf("GroupMembers: %q %v %v", id, members, err)
 	}
-	if want := "GET /api/v3/core/groups/ include_users=false&name=radioarchive-preview null"; calls[0] != want {
+	if want := "GET /api/v3/core/groups/ include_users=false&name=pagerarchive-users null"; calls[0] != want {
 		t.Errorf("read: %s, want %s", calls[0], want)
 	}
-	if err := c.SetGroupMember(ctx, "g-1", "12", false); err != nil {
+	if err := c.AddToGroup(ctx, "g-1", "13"); err != nil {
 		t.Error(err)
 	}
-	if err := c.SetGroupMember(ctx, "g-1", "13", true); err != nil {
-		t.Error(err)
+	if got := calls[1]; got != `POST /api/v3/core/groups/g-1/add_user/  {"pk":13}` {
+		t.Errorf("add: %q", got)
 	}
-	if got := calls[1:3]; got[0] != `POST /api/v3/core/groups/g-1/remove_user/  {"pk":12}` || got[1] != `POST /api/v3/core/groups/g-1/add_user/  {"pk":13}` {
-		t.Errorf("changes: %q", got)
+	if err := c.AddToGroup(ctx, "g-1", "98"); err != nil {
+		t.Errorf("a user Authentik no longer has: %v", err)
 	}
-	if err := c.SetGroupMember(ctx, "g-1", "99", false); err == nil {
-		t.Error("a refused removal isn't an error")
+	if err := c.AddToGroup(ctx, "g-1", "99"); err == nil {
+		t.Error("a refused addition isn't an error")
 	}
 	n := len(calls)
-	if err := c.SetGroupMember(ctx, "g-1", "fixture-someone", true); err == nil || len(calls) != n {
+	if err := c.AddToGroup(ctx, "g-1", "fixture-someone"); err != nil || len(calls) != n {
 		t.Errorf("a subject that isn't an Authentik ID: %v, %d calls", err, len(calls)-n)
 	}
 	missing = true
-	if _, _, err := c.GroupMembers(ctx, "radioarchive-preview"); !errors.Is(err, accounts.ErrNoGroup) {
+	if _, _, err := c.GroupMembers(ctx, "pagerarchive-users"); !errors.Is(err, accounts.ErrNoGroup) {
 		t.Errorf("a missing group: %v, want ErrNoGroup", err)
 	}
 }

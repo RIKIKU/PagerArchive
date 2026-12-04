@@ -124,9 +124,6 @@ type Service struct {
 	// sessions (R43b), or their role changed, so what they may see changed
 	// (ADR 0010 §4).
 	CloseLive func(userIDs []int64)
-	// Switcher is the Authentik group whose members see the app switcher
-	// (R77f), when RADIOARCHIVE_URL is set; nil standalone.
-	Switcher *SwitcherGroup
 
 	// SenderLimits, if set, replaces SenderLimits for this service (R43e).
 	SenderLimits []Limit

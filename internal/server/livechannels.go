@@ -4,9 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/RIKIKU/PagerArchive/internal/accounts"
 	"github.com/RIKIKU/PagerArchive/internal/livechannels"
-	"github.com/RIKIKU/PagerArchive/internal/store"
 )
 
 // LiveChannels is GET /api/v1/radio/live-channels's answer (R92g): the
@@ -18,27 +16,14 @@ type LiveChannels struct {
 }
 
 // getLiveChannels gives the list to those who see the Listen link (R77f,
-// R92a): 404 standalone, 403 for anyone else. It never waits on the radio.
+// R92a): everyone signed in. 404 standalone, 403 for a service account;
+// it never waits on the radio.
 func (s *Server) getLiveChannels(w http.ResponseWriter, r *http.Request) {
 	if s.RadioArchiveURL == "" || s.LiveChannels == nil {
 		problem(w, http.StatusNotFound, "PagerArchive stands alone: there's no radio beside it")
 		return
 	}
-	u := currentUser(r)
-	if accounts.IsServiceAccount(u) {
-		problem(w, http.StatusForbidden, "the radio's channels are only for those who see the switcher")
-		return
-	}
-	show, err := s.showSwitcher(r.Context(), u)
-	if err != nil {
-		if s.abandoned(w, r, err) {
-			return
-		}
-		s.Log.Error("switcher", "error", store.SafeError(err))
-		problem(w, http.StatusInternalServerError, "lookup failed")
-		return
-	}
-	if !show {
+	if !s.showSwitcher(currentUser(r)) {
 		problem(w, http.StatusForbidden, "the radio's channels are only for those who see the switcher")
 		return
 	}
