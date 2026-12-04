@@ -775,16 +775,6 @@ UPDATE users SET trusted_at = CASE WHEN sqlc.narg(by)::bigint IS NULL THEN NULL 
     trusted_by = sqlc.narg(by)::bigint
 WHERE id = sqlc.arg(id) AND status <> 'deleted';
 
--- name: SwitcherMarksToMove :many
--- R77f (ADR 0055): the users an admin marked to see the app switcher before
--- the mark became the Authentik group's membership, still to be added to it.
-SELECT m.user_id, u.subject, u.status, u.kind
-FROM switcher_marks_to_move m JOIN users u ON u.id = m.user_id
-ORDER BY m.user_id;
-
--- name: DeleteSwitcherMarkToMove :exec
-DELETE FROM switcher_marks_to_move WHERE user_id = $1;
-
 -- name: CreateTreeDeactivation :one
 INSERT INTO tree_deactivations (root_id, actor_id, reason, invitations_cancelled)
 VALUES ($1, $2, $3, $4)

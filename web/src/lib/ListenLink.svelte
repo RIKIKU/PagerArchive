@@ -5,7 +5,8 @@
 	// dispatch channel of each area it's in first (R92f, from the network
 	// profile's layers), then each fireground channel it names (R92a). Only
 	// when RADIOARCHIVE_URL is set (meta's radioarchive_url, R92) and the
-	// user sees the app switcher (R77f's soft launch: me's show_switcher).
+	// user sees the app switcher (R77f: me's show_switcher, everyone but a
+	// service account).
 	// One of the row's links (R35d): it sits above the row's stretched link.
 	// A job's view passes its channels itself (dispatch, fireground), with
 	// no message. Its icon is ArchiveUx's radio (0.8.2), the one the app

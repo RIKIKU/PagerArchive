@@ -4,7 +4,7 @@
 
 Proposed (the implementer's calls, 2026-11-25), for the owner's review on the pull request. #106, items 1 and 2, and the owner's soft launch decision of 2026-11-25. SPEC.md R77d, R77e and R77f; A140, A141 and A142.
 
-Decisions 6 and 7 (who sees the switcher, and the controls) are changed by ADR 0055 (2026-11-28): the switcher follows an Authentik group, and the admin's mark adds and removes its members.
+Decisions 6 and 7 (who sees the switcher, and the controls) are changed by ADR 0055 (2026-11-28): the switcher follows an Authentik group, and the admin's mark adds and removes its members. ADR 0055 was in turn superseded on 2026-12-05 (R77f): RadioArchive is generally available, so everyone signed in sees the switcher and there are no controls.
 
 ## Context
 

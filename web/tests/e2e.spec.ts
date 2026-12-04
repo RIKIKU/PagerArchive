@@ -310,10 +310,8 @@ test('A163 phone search header: the box, then one row of its controls, switcher 
 	test.setTimeout(240_000);
 	const without: number[] = [];
 	for (const [width, path] of HEADER_VIEWS) without.push(await phoneHeader(browser, URL, width, path, false));
-	// The same database with RadioArchive set, and user B in R77f's group.
-	const authentik = await groupStandIn([AUTHENTIK_IDS['user@example.test']]);
-	withAuthentikIDs();
-	const api = await combinedApi({ AUTHENTIK_URL: authentik.url });
+	// The same database with RadioArchive set: everyone sees the switcher (R77f).
+	const api = await combinedApi();
 	const report: string[] = [];
 	try {
 		for (const [i, [width, path]] of HEADER_VIEWS.entries()) {
@@ -323,8 +321,6 @@ test('A163 phone search header: the box, then one row of its controls, switcher 
 		}
 	} finally {
 		await api.stop();
-		await authentik.stop();
-		withoutAuthentikIDs();
 	}
 	console.log(`A163 (${info.project.name}): ${report.join('; ')}`);
 });
@@ -335,9 +331,7 @@ test('A163 phone search header: the box, then one row of its controls, switcher 
 // desktop the icon and the word. A163 holds with it (A163's own run).
 test('A171 the switcher\'s icon: alone on a phone, with the name on a desktop', async ({ browser }, info) => {
 	test.setTimeout(240_000);
-	const authentik = await groupStandIn([AUTHENTIK_IDS['user@example.test']]);
-	withAuthentikIDs();
-	const api = await combinedApi({ AUTHENTIK_URL: authentik.url });
+	const api = await combinedApi();
 	const report: string[] = [];
 	try {
 		for (const width of [320, 375, 1280]) {
@@ -371,8 +365,6 @@ test('A171 the switcher\'s icon: alone on a phone, with the name on a desktop', 
 		}
 	} finally {
 		await api.stop();
-		await authentik.stop();
-		withoutAuthentikIDs();
 	}
 	console.log(`A171 (${info.project.name}): ${report.join('; ')}`);
 });
@@ -7290,11 +7282,11 @@ test('A134 a large event shows its areas', async ({ browser, request }, info) =>
 	}
 });
 
-// A140, A141 (R77e, R77f): the app switcher. The run's API is standalone (no
+// A140 (R77e, R77f): the app switcher. The run's API is standalone (no
 // RADIOARCHIVE_URL); these start a second API on the same database with
 // RadioArchive set, for their own run only (scripts/e2e.sh), and stop it
-// after, so no worker runs twice while other tests do. Its Authentik is
-// groupStandIn: who sees the switcher is that group's members.
+// after, so no worker runs twice while other tests do. Everyone signed in
+// sees the switcher there (R77f).
 const RADIO = 'http://radio.example.test'; // as RADIOARCHIVE_URL is read: no trailing slash
 async function combinedApi(extra: Record<string, string> = {}): Promise<{ url: string; stop: () => Promise<void> }> {
 	const bin = process.env.PA_E2E_BIN;
@@ -7342,60 +7334,6 @@ async function combinedApi(extra: Record<string, string> = {}): Promise<{ url: s
 	};
 }
 
-// The seeded users' Authentik IDs while the switcher's tests run: Authentik's
-// are numbers, and the API adds and removes people by them.
-const AUTHENTIK_IDS = { 'user@example.test': 90001, 'admin@example.test': 90002, 'user-c@example.test': 90003 } as const;
-const RADIO_OPERATOR = 777; // in the group, and no PagerArchive user: the radio's own service account
-const withAuthentikIDs = () =>
-	sql(Object.entries(AUTHENTIK_IDS).map(([email, id]) => `UPDATE users SET subject = '${id}' WHERE email = '${email}';`).join('\n'));
-const withoutAuthentikIDs = () =>
-	sql(`UPDATE users SET subject = 'e2e-user' WHERE email = 'user@example.test';
-UPDATE users SET subject = 'e2e-admin' WHERE email = 'admin@example.test';
-UPDATE users SET subject = 'e2e-user-c' WHERE email = 'user-c@example.test';`);
-
-/**
- * A stand-in for Authentik's API for the switcher's group, radioarchive-preview
- * (R77f): its members by Authentik user ID, as the API reads and changes them.
- * Anything else it's asked is 404. missing: there's no such group.
- */
-async function groupStandIn(members: number[], missing = false) {
-	const http = await import('node:http');
-	const state = { members: new Set(members), missing };
-	const srv = http.createServer((req, res) => {
-		const u = new globalThis.URL(req.url ?? '/', 'http://authentik.example.test');
-		let body = '';
-		req.on('data', (d) => (body += d));
-		req.on('end', () => {
-			if (req.method === 'GET' && u.pathname === '/api/v3/core/groups/') {
-				const name = u.searchParams.get('name');
-				const results = !state.missing && name === 'radioarchive-preview' ? [{ pk: 'g-preview', name, users: [...state.members] }] : [];
-				res.writeHead(200, { 'content-type': 'application/json' });
-				res.end(JSON.stringify({ pagination: { count: results.length }, results }));
-				return;
-			}
-			const m = /^\/api\/v3\/core\/groups\/g-preview\/(add_user|remove_user)\/$/.exec(u.pathname);
-			if (req.method === 'POST' && m && !state.missing) {
-				const pk = (JSON.parse(body || '{}') as { pk?: number }).pk;
-				if (typeof pk === 'number') {
-					if (m[1] === 'add_user') state.members.add(pk);
-					else state.members.delete(pk);
-					res.writeHead(204);
-					res.end();
-					return;
-				}
-			}
-			res.writeHead(404, { 'content-type': 'application/json' });
-			res.end('{"detail":"Not found."}');
-		});
-	});
-	await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
-	const port = (srv.address() as { port: number }).port;
-	return { url: `http://127.0.0.1:${port}`, state, stop: () => new Promise<void>((r) => srv.close(() => r())) };
-}
-
-/** "Everyone" off: a new install's state. */
-const resetSwitcher = () => sql(`DELETE FROM settings WHERE key = 'switcher_everyone';`);
-
 async function meOf(request: APIRequestContext, base: string, role: Role) {
 	const res = await request.get(`${base}/api/v1/me`, { headers: asRole(role) });
 	expect(res.status()).toBe(200);
@@ -7403,70 +7341,57 @@ async function meOf(request: APIRequestContext, base: string, role: Role) {
 }
 
 /** role's message list at base, at width, in colorScheme. */
-async function listAt(browser: Browser, base: string, role: Role, width: number, colorScheme: 'light' | 'dark' = 'light') {
+async function listAt(browser: Browser, base: string, role: Role, width: number, colorScheme: 'light' | 'dark' = 'light', path = '/') {
 	const ctx = await signedIn(browser, role, { viewport: { width, height: width < 768 ? 740 : 900 }, colorScheme });
 	await ctx.addCookies([{ name: 'pa_session', value: SESSIONS[role], url: base }]);
 	const page = await ctx.newPage();
-	await page.goto(`${base}/`);
+	await page.goto(`${base}${path}`);
 	await waitLive(page);
 	await expect(page.getByRole('button', { name: /Account menu/ })).toBeVisible();
 	return page;
 }
 
-/** The admin's mark, through the API: adds role's user to the group or removes them. */
-async function markThroughApi(request: APIRequestContext, base: string, email: string, sees: boolean) {
-	const users = (await (await request.get(`${base}/api/v1/admin/users`, { headers: asRole('admin') })).json()) as { id: number; email: string }[];
-	const u = users.find((x) => x.email === email)!;
-	const res = await request.put(`${base}/api/v1/admin/users/${u.id}/switcher`, { headers: asRole('admin'), data: { sees_switcher: sees } });
-	expect(res.status(), `mark ${email} ${sees}`).toBe(204);
-}
-
-test('A140 the app switcher: none standalone, for whom R77f says with RadioArchive set', async ({ browser, request }, info) => {
+// A140, A176 (R77e, R77f; owner, 2026-12-05): RadioArchive is generally
+// available, so with RADIOARCHIVE_URL set everyone signed in sees the app
+// switcher and the fireground chip, in no group and with nothing set; the
+// Users page has nothing about who sees it. A service account, which has no
+// browser, is A176's API-level check.
+test('A140 A176 the app switcher: none standalone, for everyone with RadioArchive set', async ({ browser, request }, info) => {
 	test.setTimeout(240_000);
 	const switcher = (p: Page) => p.getByRole('banner').getByRole('link', { name: 'Switch to Radio' });
-	// Standalone (this run's API): no switcher for anyone, even for everyone,
-	// at either width, and no RadioArchive in meta.
+	const job = uniqueJob();
+	await post(request, '0100001', `@@${job} GRS3 GRASS FIRE FGND 041 @ 4 FICTION ST, TESTVILLE #STN1`);
+	const listen = (p: Page) => p.getByTestId('message-list').locator('article').first().getByTestId('listen');
+	// Standalone (this run's API): no switcher and no fireground chip for
+	// anyone, at either width, and no RadioArchive in meta.
 	const meta = await (await request.get(`${URL}/api/v1/meta`, { headers: asRole('user') })).json();
 	expect(meta.radioarchive_url, 'standalone: no RadioArchive in meta').toBeUndefined();
-	try {
-		sql(`INSERT INTO settings (key, value) VALUES ('switcher_everyone', 'true') ON CONFLICT (key) DO UPDATE SET value = 'true';`);
-		for (const role of ['user', 'admin'] as const) {
-			expect((await meOf(request, URL, role)).show_switcher, `standalone ${role}`).toBe(false);
-			for (const width of [1280, 375]) {
-				const page = await listAt(browser, URL, role, width);
-				await expect(page.locator('[data-app-switcher]'), `standalone ${role} ${width}`).toHaveCount(0);
-				await page.context().close();
-			}
+	for (const role of ['user', 'admin'] as const) {
+		expect((await meOf(request, URL, role)).show_switcher, `standalone ${role}`).toBe(false);
+		for (const width of [1280, 375]) {
+			const page = await listAt(browser, URL, role, width, 'light', `/?job=${job}`);
+			await expect(page.getByTestId('message-list').locator('article')).toHaveCount(1);
+			await expect(page.locator('[data-app-switcher]'), `standalone ${role} ${width}`).toHaveCount(0);
+			await expect(listen(page), `standalone ${role} ${width}: no fireground chip`).toHaveCount(0);
+			await page.context().close();
 		}
-	} finally {
-		resetSwitcher();
 	}
 
-	const authentik = await groupStandIn([]);
-	withAuthentikIDs();
-	const api = await combinedApi({ AUTHENTIK_URL: authentik.url });
+	const api = await combinedApi();
 	try {
 		const base = api.url;
 		const cmeta = await (await request.get(`${base}/api/v1/meta`, { headers: asRole('user') })).json();
 		expect([cmeta.radioarchive_url, cmeta.radioarchive_name], 'combined: meta names RadioArchive').toEqual([RADIO, 'Radio']);
-		// Set, nobody in the group: none.
-		expect((await meOf(request, base, 'user')).show_switcher, 'unmarked').toBe(false);
-		for (const width of [1280, 375]) {
-			const page = await listAt(browser, base, 'user', width);
-			await expect(page.locator('[data-app-switcher]'), `unmarked ${width}`).toHaveCount(0);
-			await page.context().close();
+		// Everyone signed in, in no group: the switcher, desktop and phone,
+		// light and dark, in the top bar before the account menu, opening
+		// RadioArchive in the same tab; and the fireground chip.
+		for (const role of ['user', 'userC', 'admin'] as const) {
+			expect((await meOf(request, base, role)).show_switcher, `combined ${role}`).toBe(true);
 		}
-		// Marked (in the group): they see it, desktop and phone, light and
-		// dark, in the top bar before the account menu; it opens RadioArchive
-		// in the same tab.
-		await markThroughApi(request, base, 'user@example.test', true);
-		expect([...authentik.state.members], 'marked: in the group').toEqual([AUTHENTIK_IDS['user@example.test']]);
-		expect((await meOf(request, base, 'user')).show_switcher, 'marked').toBe(true);
-		expect((await meOf(request, base, 'userC')).show_switcher, 'someone else, unmarked').toBe(false);
 		for (const width of [1280, 375]) {
 			for (const colorScheme of ['light', 'dark'] as const) {
-				const where = `marked ${width} ${colorScheme}`;
-				const page = await listAt(browser, base, 'user', width, colorScheme);
+				const where = `${width} ${colorScheme}`;
+				const page = await listAt(browser, base, 'user', width, colorScheme, `/?job=${job}`);
 				const s = switcher(page);
 				await expect(s, where).toBeVisible();
 				await expect(s).toHaveText('Radio');
@@ -7474,8 +7399,10 @@ test('A140 the app switcher: none standalone, for whom R77f says with RadioArchi
 				expect(await s.getAttribute('target'), 'the same tab').toBeNull();
 				const [sb, ab] = [await s.boundingBox(), await page.getByRole('button', { name: /Account menu/ }).boundingBox()];
 				expect(sb!.x + sb!.width, `${where}: before the account menu`).toBeLessThanOrEqual(ab!.x + 1);
+				await expect(listen(page), `${where}: the fireground chip`).toHaveAttribute('href', `${RADIO}/?fireground=41`);
 				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${where}: sideways scroll`).toBeLessThanOrEqual(0);
-				await page.screenshot({ path: info.outputPath(`a135-switcher-${width}-${colorScheme}.png`) });
+				await page.screenshot({ path: info.outputPath(`a140-switcher-${width}-${colorScheme}.png`) });
+				if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a140-${info.project.name}-${width}-${colorScheme}.png`) });
 				expect(await axeOf(page), `${where}: axe`).toEqual([]);
 				if (width === 1280 && colorScheme === 'light') {
 					await page.route(`${RADIO}/**`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Radio stand-in</title><p>Radio stand-in</p>' }));
@@ -7486,123 +7413,35 @@ test('A140 the app switcher: none standalone, for whom R77f says with RadioArchi
 				await page.context().close();
 			}
 		}
-		const other = await listAt(browser, base, 'userC', 1280);
-		await expect(other.locator('[data-app-switcher]'), 'someone else, unmarked').toHaveCount(0);
-		await other.context().close();
-		// Everyone on: the unmarked see it too.
-		sql(`INSERT INTO settings (key, value) VALUES ('switcher_everyone', 'true');`);
-		expect((await meOf(request, base, 'userC')).show_switcher, 'everyone on').toBe(true);
-		for (const width of [1280, 375]) {
-			const page = await listAt(browser, base, 'userC', width);
-			await expect(switcher(page), `everyone on ${width}`).toBeVisible();
-			await page.context().close();
+		for (const role of ['userC', 'admin'] as const) {
+			for (const width of [1280, 375]) {
+				const page = await listAt(browser, base, role, width, 'light', `/?job=${job}`);
+				await expect(switcher(page), `${role} ${width}`).toBeVisible();
+				await expect(listen(page), `${role} ${width}: the fireground chip`).toBeVisible();
+				await page.context().close();
+			}
 		}
-	} finally {
-		resetSwitcher();
-		await api.stop();
-		await authentik.stop();
-		withoutAuthentikIDs();
-	}
-});
-
-test('A141 who sees the switcher: the admin controls on Users', async ({ browser, request }, info) => {
-	test.setTimeout(240_000);
-	const userLabel = 'Test User (user@example.test)';
-	const userID = AUTHENTIK_IDS['user@example.test'];
-	// Standalone: neither control.
-	{
-		const page = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
-		await page.goto('/admin/users');
-		await expect(page.getByRole('link', { name: userLabel, exact: true })).toBeVisible();
-		await expect(page.getByRole('heading', { name: /^Switcher to/ })).toHaveCount(0);
-		await expect(page.getByRole('checkbox', { name: 'Show the switcher to everyone' })).toHaveCount(0);
-		await expect(page.getByRole('button', { name: /^(Show|Hide) switcher:/ })).toHaveCount(0);
-		await page.context().close();
-	}
-	resetSwitcher();
-	const authentik = await groupStandIn([RADIO_OPERATOR]);
-	withAuthentikIDs();
-	let api = await combinedApi({ AUTHENTIK_URL: authentik.url });
-	try {
-		let base = api.url;
-		// Only an admin changes them; nobody marked and everyone off to start with.
-		expect((await request.put(`${base}/api/v1/admin/switcher`, { headers: asRole('user'), data: { everyone: true } })).status(), 'a user: everyone').toBe(403);
-		const users = (await (await request.get(`${base}/api/v1/admin/users`, { headers: asRole('admin') })).json()) as { id: number; email: string; sees_switcher: boolean }[];
-		const target = users.find((u) => u.email === 'user@example.test')!;
-		expect(users.filter((u) => u.sees_switcher), 'nobody marked').toEqual([]);
-		expect((await request.put(`${base}/api/v1/admin/users/${target.id}/switcher`, { headers: asRole('user'), data: { sees_switcher: true } })).status(), 'a user: a mark').toBe(403);
-		const settings = await (await request.get(`${base}/api/v1/admin/switcher`, { headers: asRole('admin') })).json();
-		expect(settings, 'everyone off, the group named').toEqual({ everyone: false, group: 'radioarchive-preview' });
-
+		// The Users page says nothing about who sees it.
 		for (const width of [1280, 375]) {
 			for (const colorScheme of ['light', 'dark'] as const) {
-				const where = `${width} ${colorScheme}`;
+				const where = `users ${width} ${colorScheme}`;
 				const ctx = await signedIn(browser, 'admin', { viewport: { width, height: width < 768 ? 740 : 900 }, colorScheme });
 				await ctx.addCookies([{ name: 'pa_session', value: SESSIONS.admin, url: base }]);
 				const page = await ctx.newPage();
 				await page.goto(`${base}/admin/users`);
-				const section = page.getByRole('region', { name: 'Switcher to Radio' });
-				await expect(section, where).toBeVisible();
-				await expect(section).toContainText('radioarchive-preview');
-				const everyone = page.getByRole('checkbox', { name: 'Show the switcher to everyone' });
-				await expect(everyone).not.toBeChecked();
-				const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: userLabel, exact: true }) });
-				// Mark them: the tag, the group in Authentik, and their switcher.
-				await row.getByRole('button', { name: `Show switcher: ${userLabel}` }).click();
-				await expect(page.getByRole('status')).toHaveText(`${userLabel} sees the switcher to Radio, and is in radioarchive-preview.`);
-				await expect(row.getByTestId('sees-switcher')).toHaveText('Sees switcher');
-				expect([...authentik.state.members].sort(), `${where}: in the group, the radio's member kept`).toEqual([RADIO_OPERATOR, userID].sort());
-				expect((await meOf(request, base, 'user')).show_switcher, `${where}: marked`).toBe(true);
-				await page.screenshot({ path: info.outputPath(`a136-users-${width}-${colorScheme}.png`) });
-				if (width < 768) {
-					await section.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-					await page.screenshot({ path: info.outputPath(`a136-users-section-${width}-${colorScheme}.png`) });
-				}
+				await expect(page.getByRole('link', { name: 'Test User (user@example.test)', exact: true }), where).toBeVisible();
+				await expect(page.getByRole('heading', { name: /^Switcher to/ }), where).toHaveCount(0);
+				await expect(page.getByRole('checkbox', { name: 'Show the switcher to everyone' }), where).toHaveCount(0);
+				await expect(page.getByRole('button', { name: /^(Show|Hide) switcher:/ }), where).toHaveCount(0);
+				await expect(page.getByText('Sees switcher'), where).toHaveCount(0);
+				await page.screenshot({ path: info.outputPath(`a140-users-${width}-${colorScheme}.png`) });
+				if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a140-users-${info.project.name}-${width}-${colorScheme}.png`), fullPage: true });
 				expect(await axeOf(page), `${where}: axe`).toEqual([]);
-				await row.getByRole('button', { name: `Hide switcher: ${userLabel}` }).click();
-				await expect(page.getByRole('status')).toHaveText(`${userLabel} no longer sees the switcher to Radio, and is out of radioarchive-preview.`);
-				await expect(row.getByTestId('sees-switcher')).toHaveCount(0);
-				expect([...authentik.state.members], `${where}: out of the group, the radio's member kept`).toEqual([RADIO_OPERATOR]);
-				expect((await meOf(request, base, 'user')).show_switcher, `${where}: unmarked`).toBe(false);
-				// Everyone: on, kept after a reload, then off.
-				await everyone.check();
-				await expect(page.getByRole('status')).toHaveText('Everyone sees the switcher to Radio.');
-				expect((await meOf(request, base, 'userC')).show_switcher, `${where}: everyone on`).toBe(true);
-				await page.reload();
-				await expect(page.getByRole('checkbox', { name: 'Show the switcher to everyone' })).toBeChecked();
-				await page.getByRole('checkbox', { name: 'Show the switcher to everyone' }).uncheck();
-				await expect(page.getByRole('status')).toHaveText('Only the people in radioarchive-preview see the switcher to Radio.');
-				expect((await meOf(request, base, 'userC')).show_switcher, `${where}: everyone off`).toBe(false);
 				await ctx.close();
 			}
 		}
-
-		// No such group in Authentik: the section says so, and a mark is refused, saying so.
-		await api.stop();
-		authentik.state.missing = true;
-		api = await combinedApi({ AUTHENTIK_URL: authentik.url });
-		base = api.url;
-		for (const width of [1280, 375]) {
-			const ctx = await signedIn(browser, 'admin', { viewport: { width, height: width < 768 ? 740 : 900 } });
-			await ctx.addCookies([{ name: 'pa_session', value: SESSIONS.admin, url: base }]);
-			const page = await ctx.newPage();
-			await page.goto(`${base}/admin/users`);
-			await expect(page.getByTestId('switcher-group-problem'), `no group ${width}`).toHaveText(/Authentik has no group radioarchive-preview/);
-			await page.getByTestId('switcher-group-problem').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-			await page.screenshot({ path: info.outputPath(`a136-no-group-${width}.png`) });
-			const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: userLabel, exact: true }) });
-			await row.getByRole('button', { name: `Show switcher: ${userLabel}` }).click();
-			await expect(page.getByRole('alert')).toContainText('Authentik has no group radioarchive-preview');
-			await expect(row.getByTestId('sees-switcher')).toHaveCount(0);
-			expect(await axeOf(page), `no group ${width}: axe`).toEqual([]);
-			await ctx.close();
-		}
-		expect([...authentik.state.members], 'no group: nothing changed').toEqual([RADIO_OPERATOR]);
 	} finally {
-		resetSwitcher();
 		await api.stop();
-		await authentik.stop();
-		withoutAuthentikIDs();
 	}
 });
 
@@ -7968,8 +7807,8 @@ async function radioStandIn() {
 // Listing 501 and 7: only those, in the list, the detail view and the job's
 // view, at 1,280 and 375 px, light and dark (A172). Listing 999 only: no
 // Listen link anywhere, the text unchanged (A172). Listing 501 and 7, then
-// answering 500: still 501 and 7 (A173). The route is 403 once the switcher
-// is shown to no one.
+// answering 500: still 501 and 7 (A173). (A service account's 403 is
+// A176's, at the API level.)
 test('A172 A173 only live channels, failing open, against a stand-in radio', async ({ browser, request }, info) => {
 	test.setTimeout(300_000);
 	const job = uniqueJob();
@@ -7977,12 +7816,7 @@ test('A172 A173 only live channels, failing open, against a stand-in radio', asy
 	const id = await postId(request, '0100001', text);
 	await postId(request, '0100002', `@@${job} HSF1 SMOKE FROM ROOF FGND 7 FGND 9 @ 5 EXAMPLE ST, MADEUPTON #STN2`);
 	const radio = await radioStandIn();
-	const authentik = await groupStandIn([]);
-	sql(`INSERT INTO settings (key, value) VALUES ('switcher_everyone', 'true') ON CONFLICT (key) DO UPDATE SET value = 'true';`);
-	const api = await combinedApi({
-		AUTHENTIK_URL: authentik.url,
-		RADIOARCHIVE_INTERNAL_URL: radio.url
-	});
+	const api = await combinedApi({ RADIOARCHIVE_INTERNAL_URL: radio.url });
 	const base = api.url;
 	const report: string[] = [];
 	const liveList = async () => {
@@ -8142,16 +7976,9 @@ test('A172 A173 only live channels, failing open, against a stand-in radio', asy
 			await ctx.close();
 		}
 		report.push(`answering 500 (${radio.state.hits - hits} asks): 501 and 7 kept`);
-
-		// Only for those who see the switcher.
-		resetSwitcher();
-		await expect.poll(async () => (await liveList()).status, { timeout: 30_000 }).toBe(403);
-		report.push('switcher shown to no one: 403');
 	} finally {
-		resetSwitcher();
 		await api.stop();
 		await radio.stop();
-		await authentik.stop();
 	}
 	console.log(`A172 A173 (${info.project.name}): ${report.join('; ')}`);
 });
