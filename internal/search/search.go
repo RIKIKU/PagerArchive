@@ -328,6 +328,7 @@ func (f Filter) Params(n *profile.Network, before *Cursor, limit int) (db.Search
 		AliasLikes:       orEmpty(f.AliasLike),
 		AliasIds:         orEmpty(f.AliasID),
 		AliasNameIds:     []int64{},
+		InIds:            []int64{},
 		Agencies:         likeContains(f.Agency),
 		AgencyLikes:      orEmpty(f.AgencyLike),
 		CallSigns:        upper(f.CallSign),

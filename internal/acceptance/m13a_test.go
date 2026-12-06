@@ -492,6 +492,8 @@ func TestA75SearchSpeed(t *testing.T) {
 	a71CountsSpeed(t, e, container, speed)
 	// A99 on the same pages (M24, ADR 0031): the reports.
 	a99ReportsSpeed(t, e, container, speed)
+	// A177 on the same pages: an album's and a large event's pages.
+	a177Speed(t, e, container, speed)
 }
 
 // R33b (ADR 0017): a search's second try, which also finds the alias:

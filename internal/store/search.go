@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,22 +270,92 @@ const (
 // searchOldestFirst is how the search query ends for SearchNewer.
 const searchOldestFirst = "ORDER BY m.sent_at, m.id\n"
 
-// reordered runs the search query in another order, or none, in a transaction.
+// reordered runs the search query in another order, or none, and with its
+// album's or event's pages given (searchText), in a transaction.
 type reordered struct {
 	pgx.Tx
-	orderBy string
+	o   order
+	ids bool
 }
 
 func (u reordered) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return u.Tx.Query(ctx, strings.Replace(sql, searchOrderBy, u.orderBy, 1), args...)
+	return u.Tx.Query(ctx, searchText(sql, u.o, u.ids), args...)
+}
+
+// searchInIDs is the search's condition on an album's or event's pages, as
+// sqlc writes it: (NOT in_ids_resolved OR m.id = ANY(in_ids)).
+var searchInIDs = regexp.MustCompile(`\(NOT (\$\d+)::bool OR m\.id = ANY\((\$\d+)::bigint\[\]\)\)`)
+
+// searchText is the search query in order o. With ids, its album's or event's
+// pages are given (InIdsResolved; withIDsGiven), and are sorted by a sent time
+// the planner can't read in order from messages_sent_idx: it would expect a
+// page of them among the newest pages, as for any filter that keeps a few
+// thousand, and for old pages read the whole table (A177's event of 5,000).
+// Sorting all of an album's or event's pages costs milliseconds.
+func searchText(sql string, o order, ids bool) string {
+	orderBy := searchOrderBy
+	switch {
+	case o == unorderedRows:
+		orderBy = ""
+	case o == oldestFirst && ids:
+		orderBy = searchOldestFirstSorted
+	case o == oldestFirst:
+		orderBy = searchOldestFirst
+	case ids:
+		orderBy = searchOrderBySorted
+	}
+	sql = strings.Replace(sql, searchOrderBy, orderBy, 1)
+	if ids {
+		sql = withIDsGiven(sql)
+	}
+	return sql
+}
+
+// withIDsGiven is the search query with an album's or event's pages given:
+// their condition loses its OR, so a plan made without the values, a generic
+// plan, can find them by id too. A plan made with them drops the OR anyway.
+func withIDsGiven(sql string) string {
+	return searchInIDs.ReplaceAllString(sql, "($1::bool AND m.id = ANY($2::bigint[]))")
+}
+
+// The orders of an album's or event's pages (searchText): the same orders, as
+// adding no time changes none.
+const (
+	searchOrderBySorted     = "ORDER BY m.sent_at + interval '0' DESC, m.id DESC\n"
+	searchOldestFirstSorted = "ORDER BY m.sent_at + interval '0', m.id\n"
+)
+
+// withInIDs gives the search its album's or large event's pages (R82, R87c;
+// ADR 0027), looked up with q, in the search's own snapshot. The planner finds
+// them by id and sorts them: from album_id or event_id alone it read every
+// newer page in order until it had a page of results, for an album or event
+// with fewer pages the whole table. With both, the event's are given; the
+// album's condition still applies to them.
+func withInIDs(ctx context.Context, q *db.Queries, p db.SearchMessagesParams) (db.SearchMessagesParams, error) {
+	var ids []int64
+	var err error
+	switch {
+	case p.EventID != nil:
+		ids, err = q.LargeEventMessageIDs(ctx, *p.EventID)
+	case p.AlbumID != nil:
+		ids, err = q.AlbumMessageIDs(ctx, *p.AlbumID)
+	default:
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	p.InIdsResolved, p.InIds = true, append([]int64{}, ids...)
+	return p, nil
 }
 
 // searchWith runs the search in a transaction with these settings. With
 // AliasNamesByID, the alias: values' aliases are looked up in the search's own
-// snapshot, so they are exactly the aliases the names match there.
+// snapshot, so they are exactly the aliases the names match there; so are an
+// album's or large event's pages (withInIDs).
 func (s *Store) searchWith(ctx context.Context, p db.SearchMessagesParams, o order, set ...string) (rows []db.SearchMessagesRow, err error) {
 	var opts pgx.TxOptions
-	if p.AliasNamesByID {
+	if p.AliasNamesByID || p.AlbumID != nil || p.EventID != nil {
 		opts.IsoLevel = pgx.RepeatableRead
 	}
 	err = pgx.BeginTxFunc(ctx, s.Pool, opts, func(tx pgx.Tx) error {
@@ -301,11 +372,11 @@ func (s *Store) searchWith(ctx context.Context, p db.SearchMessagesParams, o ord
 			}
 			p.AliasNamesResolved, p.AliasNameIds = true, append([]int64{}, ids...)
 		}
-		switch o {
-		case unorderedRows:
-			q = db.New(reordered{tx, ""})
-		case oldestFirst:
-			q = db.New(reordered{tx, searchOldestFirst})
+		if p, err = withInIDs(ctx, q, p); err != nil {
+			return err
+		}
+		if o != newestFirst || p.InIdsResolved {
+			q = db.New(reordered{tx, o, p.InIdsResolved})
 		}
 		rows, err = q.SearchMessages(ctx, p)
 		return err
