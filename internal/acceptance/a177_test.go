@@ -414,7 +414,7 @@ func a177Speed(t *testing.T, e *env, container string, speed *a75Speed) {
 				t.Fatal(err)
 			}
 			reads := st.checkPlan(t, set.name+", "+mode)
-			t.Logf("%-28s %-31s cold %s, warm %s; reads messages by %v (the query before A177, warm: %s)", set.name, mode,
+			t.Logf("%-28s %-31s cold %s, warm %s; reads messages by %v (the query before A177, run once first: %s)", set.name, mode,
 				cold.Round(time.Microsecond), strings.Join(times, " "), reads, before.Round(time.Millisecond))
 			speed.note(t, "A177's album and event pages, warm, the slowest of 3 runs", slowest, 100*time.Millisecond, set.name+", "+mode)
 			speed.note(t, "A177's album and event pages, the first run after a cold start", cold, time.Second, set.name+", "+mode)
