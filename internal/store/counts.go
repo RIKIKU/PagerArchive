@@ -62,22 +62,35 @@ func (s *Store) CountMessages(ctx context.Context, p db.SearchMessagesParams, bo
 	p.BeforeSent, p.BeforeID, p.AfterSent, p.AfterID = nil, nil, nil, nil
 	p.MaxRows = int32(len(bounds) + 1)
 
-	sql, args, err := searchSQL(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	sql, err = countsSQL(sql, len(args)+1)
-	if err != nil {
-		return nil, err
-	}
-	args = append(args, bounds)
 	counts := make([]int64, len(bounds)-1)
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	// An album's or large event's pages are looked up in the count's own
+	// snapshot, as the search's are (withInIDs).
+	var opts pgx.TxOptions
+	if p.AlbumID != nil || p.EventID != nil {
+		opts.IsoLevel = pgx.RepeatableRead
+	}
+	err = pgx.BeginTxFunc(ctx, s.Pool, opts, func(tx pgx.Tx) error {
 		for _, stmt := range []string{"SET LOCAL jit = off", "SET LOCAL statement_timeout = " + strconv.FormatInt(timeout.Milliseconds(), 10)} {
 			if _, err := tx.Exec(ctx, stmt); err != nil {
 				return err
 			}
 		}
+		p, err := withInIDs(ctx, s.Queries.WithTx(tx), p)
+		if err != nil {
+			return err
+		}
+		sql, args, err := searchSQL(ctx, p)
+		if err != nil {
+			return err
+		}
+		if p.InIdsResolved {
+			sql = withIDsGiven(sql)
+		}
+		sql, err = countsSQL(sql, len(args)+1)
+		if err != nil {
+			return err
+		}
+		args = append(args, bounds)
 		rows, err := tx.Query(ctx, sql, args...)
 		if err != nil {
 			return err

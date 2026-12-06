@@ -532,6 +532,13 @@ WHERE (cardinality(sqlc.arg(only_ids)::bigint[]) = 0 OR m.id = ANY(sqlc.arg(only
        OR ('address_unsplit' = ANY(sqlc.arg(flags)::text[]) AND m.address_unsplit)
        OR ('location_mismatch' = ANY(sqlc.arg(flags)::text[]) AND m.location_mismatch))
   AND (NOT sqlc.arg(located)::bool OR m.location IS NOT NULL)
+  -- R82, R87c: an album's or a large event's pages, looked up first in this
+  -- query's own snapshot (Store.searchWith; ADR 0027), so the planner finds
+  -- them by id (messages_pkey) and sorts them. From album_id or event_id
+  -- alone, an EXISTS behind an OR that it can't make a join, it read every
+  -- newer page in order until it had a page of results: for an event or album
+  -- with fewer pages, the whole table.
+  AND (NOT sqlc.arg(in_ids_resolved)::bool OR m.id = ANY(sqlc.arg(in_ids)::bigint[]))
   -- R82: one album's messages. Only the album's owner is given it (ADR 0026).
   AND (sqlc.narg(album_id)::bigint IS NULL
        OR EXISTS (SELECT 1 FROM album_messages am WHERE am.album_id = sqlc.narg(album_id)::bigint AND am.message_id = m.id))
@@ -1692,6 +1699,15 @@ WHERE a.id = am.album_id AND a.id = sqlc.arg(album_id) AND a.owner_id = sqlc.arg
 -- The notes of these messages in one album (its owner's, checked by the caller).
 SELECT message_id, note::text AS note FROM album_messages
 WHERE album_id = sqlc.arg(album_id) AND message_id = ANY(sqlc.arg(ids)::bigint[]) AND note IS NOT NULL;
+
+-- name: AlbumMessageIDs :many
+-- R82: an album's pages, which a search keeps to (Store.searchWith; its
+-- owner's, checked by the caller).
+SELECT message_id FROM album_messages WHERE album_id = sqlc.arg(album_id);
+
+-- name: LargeEventMessageIDs :many
+-- R87c: a large event's pages, which a search keeps to (Store.searchWith).
+SELECT message_id FROM large_event_messages WHERE event_id = sqlc.arg(event_id);
 
 -- name: AlbumsHolding :many
 -- Which of the signed-in user's albums hold a message, for "Add to album".

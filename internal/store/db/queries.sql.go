@@ -381,6 +381,32 @@ func (q *Queries) AdvanceRedactionRunSources(ctx context.Context, arg AdvanceRed
 	return err
 }
 
+const albumMessageIDs = `-- name: AlbumMessageIDs :many
+SELECT message_id FROM album_messages WHERE album_id = $1
+`
+
+// R82: an album's pages, which a search keeps to (Store.searchWith; its
+// owner's, checked by the caller).
+func (q *Queries) AlbumMessageIDs(ctx context.Context, albumID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, albumMessageIDs, albumID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var message_id int64
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const albumNotes = `-- name: AlbumNotes :many
 SELECT message_id, note::text AS note FROM album_messages
 WHERE album_id = $1 AND message_id = ANY($2::bigint[]) AND note IS NOT NULL
@@ -4050,6 +4076,31 @@ func (q *Queries) LargeEventJobs(ctx context.Context, eventID int64) ([]LargeEve
 	return items, nil
 }
 
+const largeEventMessageIDs = `-- name: LargeEventMessageIDs :many
+SELECT message_id FROM large_event_messages WHERE event_id = $1
+`
+
+// R87c: a large event's pages, which a search keeps to (Store.searchWith).
+func (q *Queries) LargeEventMessageIDs(ctx context.Context, eventID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, largeEventMessageIDs, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var message_id int64
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const largeEventPages = `-- name: LargeEventPages :one
 SELECT count(*)::bigint FROM large_event_messages WHERE event_id = $1
 `
@@ -6867,20 +6918,27 @@ WHERE (cardinality($1::bigint[]) = 0 OR m.id = ANY($1::bigint[]))
        OR ('address_unsplit' = ANY($37::text[]) AND m.address_unsplit)
        OR ('location_mismatch' = ANY($37::text[]) AND m.location_mismatch))
   AND (NOT $38::bool OR m.location IS NOT NULL)
+  -- R82, R87c: an album's or a large event's pages, looked up first in this
+  -- query's own snapshot (Store.searchWith; ADR 0027), so the planner finds
+  -- them by id (messages_pkey) and sorts them. From album_id or event_id
+  -- alone, an EXISTS behind an OR that it can't make a join, it read every
+  -- newer page in order until it had a page of results: for an event or album
+  -- with fewer pages, the whole table.
+  AND (NOT $39::bool OR m.id = ANY($40::bigint[]))
   -- R82: one album's messages. Only the album's owner is given it (ADR 0026).
-  AND ($39::bigint IS NULL
-       OR EXISTS (SELECT 1 FROM album_messages am WHERE am.album_id = $39::bigint AND am.message_id = m.id))
+  AND ($41::bigint IS NULL
+       OR EXISTS (SELECT 1 FROM album_messages am WHERE am.album_id = $41::bigint AND am.message_id = m.id))
   -- R87c: one large event's pages (ADR 0027).
-  AND ($40::bigint IS NULL
-       OR EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.event_id = $40::bigint AND lem.message_id = m.id))
-  AND ($41::timestamptz IS NULL
-       OR (m.sent_at, m.id) < ($41, $42::bigint))
+  AND ($42::bigint IS NULL
+       OR EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.event_id = $42::bigint AND lem.message_id = m.id))
+  AND ($43::timestamptz IS NULL
+       OR (m.sent_at, m.id) < ($43, $44::bigint))
   -- R81b: after a jump, the messages newer than the list's first, which
   -- Store.SearchNewer reads oldest first (ADR 0026).
-  AND ($43::timestamptz IS NULL
-       OR (m.sent_at, m.id) > ($43, $44::bigint))
+  AND ($45::timestamptz IS NULL
+       OR (m.sent_at, m.id) > ($45, $46::bigint))
 ORDER BY m.sent_at DESC, m.id DESC
-LIMIT $45::int
+LIMIT $47::int
 `
 
 type SearchMessagesParams struct {
@@ -6922,6 +6980,8 @@ type SearchMessagesParams struct {
 	LocationMismatch   bool
 	Flags              []string
 	Located            bool
+	InIdsResolved      bool
+	InIds              []int64
 	AlbumID            *int64
 	EventID            *int64
 	BeforeSent         *time.Time
@@ -7011,6 +7071,8 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 		arg.LocationMismatch,
 		arg.Flags,
 		arg.Located,
+		arg.InIdsResolved,
+		arg.InIds,
 		arg.AlbumID,
 		arg.EventID,
 		arg.BeforeSent,
