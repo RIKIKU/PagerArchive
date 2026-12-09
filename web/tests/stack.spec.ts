@@ -602,3 +602,267 @@ test('A116 an installed app signs in and out through Authentik, its service work
 	console.log(`A116: signed in, out and in again through Authentik with the service worker in control; ${kept.length} shell files kept, none from /auth/ or /api/`);
 	await ctx.close();
 });
+
+/** Runs SQL in the stack's database and returns what it prints (unaligned, tuples only). */
+function sqlOut(database: string, statement: string): string {
+	return execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T', 'db',
+		'psql', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', database, '-c', statement]).toString().trim();
+}
+
+/**
+ * A178: a virtual authenticator in this page's browser (Chromium's DevTools
+ * protocol), as a phone's or laptop's built-in one: it keeps discoverable
+ * passkeys, verifies the user and answers at once, as a fingerprint reader
+ * would. The page's own passkeys are read back through it.
+ */
+async function virtualAuthenticator(page: Page) {
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('WebAuthn.enable', { enableUI: false });
+	const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+		options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true }
+	});
+	return {
+		passkeys: async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials,
+		lose: () => cdp.send('WebAuthn.clearCredentials', { authenticatorId })
+	};
+}
+
+/**
+ * On Authentik's sign-in page, the person chooses the email field, and their
+ * browser offers the passkey it holds for Authentik's host (WebAuthn's
+ * conditional mediation, the field's autofill), which they choose. The
+ * virtual authenticator chooses for them, often as soon as the page asks,
+ * before the field is chosen. No address or password is typed.
+ */
+async function passkeyAttempt(page: Page) {
+	try {
+		await page.locator('ak-flow-executor input[name="uidField"]').click({ timeout: 10_000 });
+	} catch {
+		// answered already
+	}
+}
+
+/** Signs out from the account menu (A117), ending on the app's signed-out page. */
+async function signOutOfApp(page: Page, app: string) {
+	await page.goto('/');
+	await page.getByRole('banner').getByRole('button', { name: /Account menu/ }).click();
+	await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+	await page.waitForURL((u) => u.origin === app && u.pathname === '/signin', { timeout: 30_000 });
+	await expect(page.getByRole('status').filter({ hasText: "You've signed out." })).toBeVisible();
+}
+
+/** Authentik's record of the newest sign-in for address: how it was proved. */
+const lastLoginMethod = (address: string) =>
+	sqlOut('authentik', `SELECT context->>'auth_method' FROM authentik_events_event
+		WHERE action = 'login' AND "user"->>'email' = '${address}' ORDER BY created DESC LIMIT 1`);
+
+// A178 (R44d, ADR 0059): passkeys, against the real Authentik in Chromium
+// with a virtual authenticator. A user adds one from Profile, signs out and
+// signs in with it alone; the lock (R44a) and deactivation (R43b) still
+// refuse it; a lost one is no lock-out (the emailed-code reset); and for
+// someone without one, the sign-in page and password sign-in are as before.
+test('A178 passkeys: added from Profile, signing in with one alone; locked and deactivated accounts refused; passwords unchanged', async ({ browser, browserName, request, baseURL }) => {
+	test.skip(browserName !== 'chromium', "a virtual authenticator is Chromium's (DevTools protocol)");
+	test.setTimeout(300_000);
+	const app = new URL(baseURL!).origin;
+
+	// Someone without a passkey (the first admin), in a browser without one:
+	// the sign-in page offers nothing new, and the password signs in.
+	const plain = await (await browser.newContext()).newPage();
+	await plain.goto('/');
+	await plain.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+	const authentikHost = new URL(plain.url()).hostname;
+	await expect(plain.locator('ak-flow-executor input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+	await expect(plain.locator('ak-flow-executor input[name="password"]'), 'no password field on the first page, as before').toHaveCount(0);
+	await expect(plain.locator('ak-flow-executor').getByText(/passkey|security key/i), 'no passkey button or text').toHaveCount(0);
+	await expect(plain.locator('ak-flow-executor button:visible, ak-flow-executor a.pf-c-button:visible'), 'one button, as before').toHaveCount(1);
+	await plain.screenshot({ path: test.info().outputPath('a178-signin-no-passkey.png') });
+	await answer(plain, 'uidField', OWNER);
+	await answer(plain, 'password', passwordOf('Owner Person'));
+	await inApp(plain, app);
+	expect(lastLoginMethod(OWNER)).toBe('password');
+	console.log('A178: without a passkey, the sign-in page has one field and one button, and the password signs in');
+
+	// A new user, invited by the first admin, enrols in a browser with an
+	// authenticator, and adds a passkey from Profile.
+	const address = `passkey-${Date.now()}@${DOMAIN}`; // its own on a retry
+	const link = await inviteFrom(plain, request, address);
+	const ctx = await browser.newContext();
+	const page = await ctx.newPage();
+	const authenticator = await virtualAuthenticator(page);
+	await page.goto(link);
+	await enrol(page, request, address, 'Passkey Person');
+	await inApp(page, app);
+	await page.goto('/account/profile');
+	const section = page.getByRole('region', { name: 'Passkeys' });
+	await expect(section).toBeVisible();
+	await expect(section.getByRole('link', { name: 'See or remove your passkeys' })).toHaveAttribute('href', /\/if\/user\/settings\/credentials$/);
+	await page.screenshot({ path: test.info().outputPath('a178-profile.png'), fullPage: true });
+	await section.getByRole('link', { name: 'Add a passkey' }).click();
+	await page.waitForURL((u) => u.origin === app && u.pathname === '/account/profile', { timeout: 30_000 });
+	const passkeys = await authenticator.passkeys();
+	expect(passkeys, 'one passkey, for Authentik\'s host').toHaveLength(1);
+	expect(passkeys[0].rpId, "Authentik's host name").toBe(authentikHost);
+	expect(passkeys[0].isResidentCredential, 'discoverable').toBe(true);
+	expect(sqlOut('authentik', `SELECT count(*) FROM authentik_stages_authenticator_webauthn_webauthndevice d JOIN authentik_core_user u ON u.id = d.user_id WHERE u.email = '${address}'`)).toBe('1');
+	console.log(`A178: a passkey added from Profile (relying party ${passkeys[0].rpId}), and back on Profile`);
+
+	// Signed out, they sign in with the passkey alone, from the app's address.
+	await signOutOfApp(page, app);
+	expect((await ctx.request.get(`${app}/api/v1/me`)).status(), 'signed out').toBe(401);
+	await page.goto('/');
+	await page.waitForURL((u) => u.origin !== app, { timeout: 30_000 });
+	await passkeyAttempt(page);
+	await inApp(page, app);
+	expect(lastLoginMethod(address), 'signed in by passkey').toBe('auth_webauthn_pwl');
+	await page.goto('/account/profile');
+	await expect(page.locator('dl')).toContainText(address);
+	console.log('A178: signed out, then signed in with the passkey alone, no address or password typed');
+	// Profile's other link: Authentik's list of the user's devices, where it
+	// can be removed.
+	await page.getByRole('region', { name: 'Passkeys' }).getByRole('link', { name: 'See or remove your passkeys' }).click();
+	await expect(page.getByText('MFA Devices')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('cell', { name: 'WebAuthn Device' }).first(), 'the passkey listed').toBeVisible();
+	console.log(`A178: "See or remove your passkeys" lists it at ${new URL(page.url()).pathname}`);
+
+	// Locked (R44a): 5 wrong passwords from another browser lock the account,
+	// and their own browser's passkey is refused too, with the lock's message.
+	const guesser = await (await browser.newContext()).newPage();
+	await guesser.goto('/');
+	await guesser.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+	await answer(guesser, 'uidField', address);
+	for (let i = 0; i < 5; i++) await answer(guesser, 'password', `wrong password ${i}`);
+	await expect(guesser.getByText('Request has been denied.'), 'the 5th wrong password ends the run').toBeVisible({ timeout: 30_000 });
+	await guesser.context().close();
+	await signOutOfApp(page, app);
+	await page.goto('/');
+	await page.waitForURL((u) => u.origin !== app, { timeout: 30_000 });
+	await passkeyAttempt(page);
+	await expect(page.getByText('Too many wrong attempts for this account')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+	await page.screenshot({ path: test.info().outputPath('a178-locked.png') });
+	console.log('A178: a locked account\'s passkey is refused, with the lock\'s message');
+	// The lock's 15 minutes, passed: its failures forgotten.
+	sql('authentik', `DELETE FROM authentik_events_event WHERE action = 'login_failed' AND context->>'username' = (SELECT username FROM authentik_core_user WHERE email = '${address}')`);
+
+	// Deactivated (R43b): the admin deactivates them in PagerArchive, which
+	// disables them in Authentik, and the passkey signs no one in.
+	const users = (await (await plain.context().request.get(`${app}/api/v1/admin/users`)).json()) as { id: number; email: string }[];
+	const id = users.find((u) => u.email === address)!.id;
+	expect((await plain.context().request.post(`${app}/api/v1/admin/users/${id}/deactivate`, { data: {} })).status()).toBe(200);
+	await page.goto('/');
+	await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'), { timeout: 30_000 });
+	await passkeyAttempt(page);
+	await page.waitForTimeout(5000);
+	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+	expect(new URL(page.url()).origin, 'still on Authentik').not.toBe(app);
+	expect(lastLoginMethod(address), 'no new sign-in').toBe('auth_webauthn_pwl');
+	expect(sqlOut('authentik', `SELECT count(*) FROM authentik_core_authenticatedsession a JOIN authentik_core_user u ON u.id = a.user_id WHERE u.email = '${address}'`), 'no Authentik session').toBe('0');
+	await page.screenshot({ path: test.info().outputPath('a178-deactivated.png') });
+	console.log('A178: a deactivated account\'s passkey signs no one in');
+	expect((await plain.context().request.post(`${app}/api/v1/admin/users/${id}/reactivate`, { data: {} })).ok(), 'reactivated').toBe(true);
+
+	// Lost (R44d): with the passkey gone from the device, "Forgot password"
+	// and the emailed code set a new password, which signs in.
+	await authenticator.lose();
+	const lost = await (await browser.newContext()).newPage();
+	await lost.goto('/');
+	await lost.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+	await lost.getByRole('link', { name: /forgot/i }).click();
+	const asked = new Date(Date.now() - 2000);
+	await answer(lost, 'uidField', address);
+	const code = /\b\d{6}\b/.exec(await mail(request, address, 'code', asked))?.[0];
+	expect(code, 'code in the reset email').toBeTruthy();
+	await answer(lost, 'code', code!);
+	const fresh = 'a new and different passphrase';
+	await expect(lost.locator('ak-flow-executor input[name="password"]')).toBeVisible({ timeout: 30_000 });
+	await lost.locator('ak-flow-executor input[name="password"]').fill(fresh);
+	await lost.locator('ak-flow-executor input[name="password_repeat"]').fill(fresh);
+	await lost.locator('ak-flow-executor button[type="submit"]').click();
+	await inApp(lost, app);
+	expect(lastLoginMethod(address)).not.toBe('auth_webauthn_pwl');
+	console.log('A178: with the passkey lost, the emailed-code reset set a new password and signed in');
+	await lost.context().close();
+	await ctx.close();
+	await plain.context().close();
+});
+
+/** Runs Python in Authentik's shell (`ak shell`), as a blueprint's entries would. */
+function authentikShell(code: string) {
+	execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T', 'authentik-worker',
+		'ak', 'shell', '-c', code], { stdio: ['ignore', 'ignore', 'pipe'] });
+}
+
+// A179 (R44d, ADR 0059): where adding a passkey comes back to. Only the
+// app's own site, or a companion app's (one whose OIDC client signs in with
+// PagerArchive's flow, registered with an exact redirect URI); anything
+// else, or nothing, comes back to the app's Profile. Never anywhere else.
+test('A179 adding a passkey comes back only to the app or a companion app', async ({ browser, browserName, baseURL }) => {
+	test.skip(browserName !== 'chromium', "a virtual authenticator is Chromium's (DevTools protocol)");
+	test.setTimeout(300_000);
+	const app = new URL(baseURL!).origin;
+	const companion = 'http://localhost:8099';
+	// A companion app's client, as its blueprint in deploy/authentik/blueprints.d would make it.
+	authentikShell(`
+from authentik.flows.models import Flow
+from authentik.providers.oauth2.models import OAuth2Provider, RedirectURI, RedirectURIMatchingMode
+flow = Flow.objects.get(slug="pagerarchive-authentication")
+p, _ = OAuth2Provider.objects.update_or_create(name="A179 companion", defaults=dict(
+    client_id="a179-companion", client_type="public", authentication_flow=flow,
+    authorization_flow=Flow.objects.get(slug="default-provider-authorization-implicit-consent"),
+    invalidation_flow=Flow.objects.get(slug="default-provider-invalidation-flow")))
+p.redirect_uris = [RedirectURI(RedirectURIMatchingMode.STRICT, "${companion}/auth/callback"),
+                   RedirectURI(RedirectURIMatchingMode.REGEX, "^https://regex\\.example\\.test/.*$")]
+p.save()
+`);
+	const ctx = await browser.newContext();
+	const page = await ctx.newPage();
+	await page.route(`${companion}/**`, (r) => r.fulfill({ contentType: 'text/plain', body: 'the companion app' }));
+	await page.goto('/');
+	await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+	const authentik = new URL(page.url()).origin;
+	await answer(page, 'uidField', OWNER);
+	await answer(page, 'password', passwordOf('Owner Person'));
+	await inApp(page, app);
+
+	const cdp = await ctx.newCDPSession(page);
+	await cdp.send('WebAuthn.enable', { enableUI: false });
+	let authenticatorId = '';
+	/** Adds a passkey (on a new authenticator each time) with this return, and says where it ended. */
+	const addWith = async (ret: string | null) => {
+		if (authenticatorId) await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+		({ authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+			options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true }
+		}));
+		const setup = `${authentik}/if/flow/pagerarchive-passkey-setup/` + (ret === null ? '' : `?${new URLSearchParams({ return: ret })}`);
+		await page.goto(setup);
+		await page.waitForURL((u) => u.origin !== authentik, { timeout: 30_000 });
+		await expect.poll(async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length, 'the passkey made').toBe(1);
+		return page.url();
+	};
+	const profile = `${app}/account/profile`;
+	const cases: [string | null, string][] = [
+		[null, profile],
+		[profile, profile],
+		[`${app}/aliases?tab=pages#latest`, `${app}/aliases?tab=pages#latest`],
+		[`${companion}/account?from=pagerarchive`, `${companion}/account?from=pagerarchive`],
+		['https://evil.example.test/', profile],
+		[`${app}@evil.example.test/`, profile],
+		[`http://user@${new URL(app).host}/`, profile],
+		[`${companion}.evil.example.test/`, profile],
+		['//evil.example.test/', profile],
+		['javascript:alert(1)', profile],
+		[`${app}/${String.fromCharCode(92)}evil.example.test`, profile], // a backslash
+		[`${app}/ok\tx`, profile],
+		[`${authentik}/if/user/`, profile],
+		['https://regex.example.test/x', profile]
+	];
+	for (const [ret, want] of cases) {
+		const got = await addWith(ret);
+		expect(got, `return=${ret}`).toBe(want);
+		console.log(`A179: return=${JSON.stringify(ret)} came back to ${got}`);
+	}
+	expect(sqlOut('authentik', `SELECT count(*) FROM authentik_stages_authenticator_webauthn_webauthndevice d JOIN authentik_core_user u ON u.id = d.user_id WHERE u.email = '${OWNER}'`)).toBe(String(cases.length));
+	authentikShell('from authentik.providers.oauth2.models import OAuth2Provider\nOAuth2Provider.objects.filter(name="A179 companion").delete()');
+	await ctx.close();
+});

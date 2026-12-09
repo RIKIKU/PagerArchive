@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Profile: who you are, who invited you, and deleting your account.
 	// Inviting someone has its own page (owner, 2026-11-02; ADR 0015).
+	// Passkeys are added and removed on Authentik's pages (R44d, ADR 0059).
 	import { api, type Me, type Meta } from '#lib/api.ts';
 
 	let meta: Meta | undefined = $state();
@@ -42,6 +43,24 @@
 	<a class="button secondary" href="/account/invite">Invite someone</a>
 	<button class="secondary" type="button" onclick={() => api.signOut()}>Sign out</button>
 </div>
+
+{#if meta?.passkey_url}
+	<!-- R44d (ADR 0059): optional passkeys, added and removed on Authentik's own pages. -->
+	<section aria-labelledby="passkeys-heading">
+		<h2 id="passkeys-heading">Passkeys</h2>
+		<p class="help">
+			Sign in with your fingerprint, face, phone or security key instead of typing your password. It's
+			optional: your password keeps working, and "Forgot password" still gets you back in if you lose a passkey.
+		</p>
+		<div class="actions">
+			<a class="button secondary" href={meta.passkey_url}>Add a passkey</a>
+			{#if meta.passkeys_url}<a class="button secondary" href={meta.passkeys_url}>See or remove your passkeys</a>{/if}
+		</div>
+		<p class="help">
+			On the sign-in page, choose the email field: your browser offers your passkey there.
+		</p>
+	</section>
+{/if}
 
 <section aria-labelledby="delete-heading">
 	<h2 id="delete-heading">Delete your account</h2>

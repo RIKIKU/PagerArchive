@@ -491,6 +491,7 @@ func serve(stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	passkeyAdd, passkeyManage := passkeyURLs(auth.authentikURL, auth.appURL)
 	srv := &server.Server{
 		RadioArchiveName: getenv("RADIOARCHIVE_NAME", "Radio"),
 		Store:            st,
@@ -534,6 +535,8 @@ func serve(stderr io.Writer) error {
 		},
 		AppURL:                auth.appURL,
 		AccountURL:            auth.authentikURL.JoinPath("/if/user/").String() + "#/settings",
+		PasskeyURL:            passkeyAdd,
+		PasskeysURL:           passkeyManage,
 		Nightly:               job,
 		Reparse:               &worker.Progress,
 		Redaction:             redactor,
@@ -842,4 +845,14 @@ func liveChannelsClient(radio, internal string, log *slog.Logger) (*livechannels
 		in = radio
 	}
 	return &livechannels.Client{URL: in, Log: log}, nil
+}
+
+// passkeyURLs are Authentik's page for adding a passkey (R44d, ADR 0059),
+// which returns to the app's Profile afterwards, and Authentik's user
+// settings, where the user's passkeys are listed and removed.
+func passkeyURLs(authentik, app *url.URL) (add, manage string) {
+	ret := url.Values{"return": {app.JoinPath("/account/profile").String()}}
+	add = authentik.JoinPath("/if/flow/pagerarchive-passkey-setup/").String() + "?" + ret.Encode()
+	manage = authentik.JoinPath("/if/user/settings/credentials").String() // MFA devices (2026.11)
+	return add, manage
 }

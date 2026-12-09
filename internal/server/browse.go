@@ -185,8 +185,10 @@ func (s *Server) toMessage(m db.SearchMessagesRow, admin bool) Message {
 // Meta tells the browser how to present data.
 type Meta struct {
 	Role           string   `json:"role"`
-	AccountURL     string   `json:"account_url"`           // Authentik's page for name and password
-	Domains        []string `json:"allowed_email_domains"` // where invitations may go (R41)
+	AccountURL     string   `json:"account_url"`            // Authentik's page for name and password
+	PasskeyURL     string   `json:"passkey_url,omitempty"`  // Authentik's page for adding a passkey (R44d)
+	PasskeysURL    string   `json:"passkeys_url,omitempty"` // where passkeys are listed and removed
+	Domains        []string `json:"allowed_email_domains"`  // where invitations may go (R41)
 	TimeZone       string   `json:"time_zone"`
 	Categories     []string `json:"categories"`
 	Attribution    string   `json:"attribution"`     // the address dataset's (R24)
@@ -215,7 +217,7 @@ type Meta struct {
 }
 
 func (s *Server) getMeta(w http.ResponseWriter, r *http.Request) {
-	m := Meta{Role: currentUser(r).Role, AccountURL: s.AccountURL, Domains: s.Accounts.AllowedDomains, TimeZone: s.Location.String(), Attribution: s.Ingest.Network.Attribution,
+	m := Meta{Role: currentUser(r).Role, AccountURL: s.AccountURL, PasskeyURL: s.PasskeyURL, PasskeysURL: s.PasskeysURL, Domains: s.Accounts.AllowedDomains, TimeZone: s.Location.String(), Attribution: s.Ingest.Network.Attribution,
 		MapTiles: s.MapTiles != "", MapAttribution: s.MapAttribution, Version: s.Version, Areas: s.metaAreas(), RadioArchiveURL: s.RadioArchiveURL}
 	if s.RadioArchiveURL != "" {
 		m.RadioArchiveName = s.RadioArchiveName

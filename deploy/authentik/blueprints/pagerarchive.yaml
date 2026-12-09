@@ -662,8 +662,43 @@ entries:
       order: 50
 
   # ---------------------------------------------------------------- sign-in
-  # Email and password only (owner, 2026-10-13). The email device registered
-  # at enrolment is used for password reset, never as a second factor here.
+  # Email and password (owner, 2026-10-13), or a passkey alone (R44d, ADR
+  # 0059). The email device registered at enrolment is used for password
+  # reset, never as a second factor here.
+  #
+  # Passkeys (owner, 2026-12-09): optional, passwordless, added from the
+  # app's Profile. The identification page asks the browser for a passkey
+  # in the background (WebAuthn conditional mediation), so the browser
+  # offers one in the email field's autofill when it has one for this host,
+  # and shows nothing new when it doesn't. A passkey answered there names
+  # the account and proves it (user verification required: fingerprint,
+  # face, PIN, or a phone or security key), so the password page is skipped;
+  # the lock and the deny page after it still run (R44a), and the login
+  # stage refuses a deactivated account. A passkey belongs to this host (its
+  # relying party ID is Authentik's host name).
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    id: passkey-validate
+    identifiers:
+      name: pagerarchive-passkey-validate
+    attrs:
+      # Only its WebAuthn settings are used, by the identification stage
+      # below: it's bound in no flow.
+      device_classes: [webauthn]
+      not_configured_action: deny
+      last_auth_threshold: seconds=0
+      webauthn_user_verification: required
+  - model: authentik_policies_expression.expressionpolicy
+    id: password-needed
+    identifiers:
+      name: pagerarchive-password-needed
+    attrs:
+      expression: |
+        # False when this run's identification was a passkey (Authentik's
+        # identification stage marks it so), which proves the account
+        # without a password. Bound with pagerarchive-not-locked, which is
+        # still evaluated, and still marks a locked account for the deny
+        # stage after it.
+        return request.context["flow_plan"].context.get("auth_method") != "auth_webauthn_pwl"
   - model: authentik_flows.flow
     id: authentication
     identifiers:
@@ -691,6 +726,7 @@ entries:
       password_stage: null # its own stage, so each password attempt is checked (R44a)
       recovery_flow: !KeyOf recovery
       pretend_user_exists: true
+      webauthn_stage: !KeyOf passkey-validate # a passkey alone signs in (R44d)
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !KeyOf authentication
@@ -705,11 +741,20 @@ entries:
     attrs:
       evaluate_on_plan: false
       re_evaluate_policies: true # on every request: each attempt is checked
+      # Both: not locked, and not signed in with a passkey. Authentik
+      # evaluates every policy bound here, so the lock's mark is set
+      # whichever way the account was named.
+      policy_engine_mode: all
   - model: authentik_policies.policybinding
     identifiers:
       target: !KeyOf authentication-password-binding
       policy: !KeyOf not-locked
       order: 0
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf authentication-password-binding
+      policy: !KeyOf password-needed
+      order: 1
   - model: authentik_flows.flowstagebinding
     id: authentication-password-binding-deny
     identifiers:
@@ -801,6 +846,104 @@ entries:
       target: !KeyOf user-settings
       stage: !KeyOf user-settings-write
       order: 20
+
+  # ------------------------------------------------- adding a passkey (R44d)
+  # Opened from the app's Profile (or a companion app's account page), signed
+  # in: AUTHENTIK_URL/if/flow/pagerarchive-passkey-setup/?return=URL. The
+  # browser makes a passkey for this host (a discoverable credential, with
+  # user verification), and Authentik keeps it as the user's WebAuthn device.
+  # It's listed, renamed and deleted in Authentik's own user settings (MFA
+  # devices), which also offer this flow to add one.
+  #
+  # Back afterwards: to `return` if it's on a site allowed to have it, else
+  # to the app's Profile. Allowed are the app's own site and the site of
+  # every exact (strict) redirect URI of an OAuth2 provider that signs in
+  # with pagerarchive-authentication: sites Authentik already sends this
+  # browser to with a sign-in code, so a companion app's blueprint allows its
+  # own by registering its client, and nothing else is ever allowed (no open
+  # redirect). Without `return`, Authentik's own `next` (a path on
+  # Authentik, as its MFA page passes) is kept.
+  - model: authentik_flows.flow
+    id: passkey-setup
+    identifiers:
+      slug: pagerarchive-passkey-setup
+    attrs:
+      name: PagerArchive passkey setup
+      title: Add a passkey
+      designation: stage_configuration
+      authentication: require_authenticated
+  - model: authentik_stages_authenticator_webauthn.authenticatorwebauthnstage
+    id: passkey-setup-stage
+    identifiers:
+      name: pagerarchive-passkey-setup
+    attrs:
+      friendly_name: Passkey
+      configure_flow: !KeyOf passkey-setup # "Passkey" under Authentik's MFA devices
+      user_verification: required
+      resident_key_requirement: required # discoverable: signs in with no address typed
+      authenticator_attachment: null # this device, a phone or a security key
+  - model: authentik_policies_expression.expressionpolicy
+    id: passkey-return
+    identifiers:
+      name: pagerarchive-passkey-return
+    attrs:
+      expression: |
+        # Where the setup flow returns to (the plan's "redirect", which
+        # Authentik follows when the flow ends). Always passes.
+        from urllib.parse import urlsplit
+        from authentik.core.models import Application
+        from authentik.providers.oauth2.models import OAuth2Provider
+
+        def site(url):
+            # (scheme, host, port) of a plain http(s) URL, else None.
+            if not isinstance(url, str) or len(url) > 2048:
+                return None
+            if any(c in url for c in "\\ ") or any(ord(c) < 0x21 or ord(c) > 0x7e for c in url):
+                return None
+            try:
+                p = urlsplit(url)
+                port = p.port
+            except ValueError:
+                return None
+            if p.scheme not in ("http", "https") or not p.hostname or p.username is not None or p.password is not None:
+                return None
+            return (p.scheme, p.hostname.lower(), port or (443 if p.scheme == "https" else 80))
+
+        plan = request.context["flow_plan"]
+        http = request.http_request
+        get = (http.session.get("authentik/flows/get") if http is not None else None) or {}
+        wanted = get.get("return")
+        app = Application.objects.filter(slug="pagerarchive").first()
+        home = app.get_launch_url() if app else None
+        if not wanted:
+            if not get.get("next") and home:
+                plan.context["redirect"] = home.rstrip("/") + "/account/profile"
+            return True
+        allowed = {site(home)} if home else set()
+        for provider in OAuth2Provider.objects.filter(authentication_flow__slug="pagerarchive-authentication"):
+            for uri in provider.redirect_uris:
+                if str(uri.matching_mode) == "strict":
+                    allowed.add(site(uri.url))
+        allowed.discard(None)
+        if site(wanted) in allowed:
+            plan.context["redirect"] = wanted
+        elif home:
+            plan.context["redirect"] = home.rstrip("/") + "/account/profile"
+        return True
+  - model: authentik_flows.flowstagebinding
+    id: passkey-setup-binding
+    identifiers:
+      target: !KeyOf passkey-setup
+      stage: !KeyOf passkey-setup-stage
+      order: 10
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf passkey-setup-binding
+      policy: !KeyOf passkey-return
+      order: 0
 
   # ------------------------------------------------- device code (R60)
   # The PowerShell module's sign-in without a browser (RFC 8628): the person
