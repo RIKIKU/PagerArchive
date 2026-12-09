@@ -31,6 +31,10 @@ const (
 	a77Hook     = "14323"
 	// The example agency profile's format; A77PROBE is what search looks for.
 	a77Probe = "@@EX0000077 HSF1 A77PROBE ROOF @ 12 FICTION ST, MADEUPTON GRID 123456 UNITS T1 T2 #STN1"
+	// The probe TestA77Role posts as the API's own role. Its text differs
+	// from a77Probe's: the same text on the same capcode within R19's 10 s is
+	// one page, and the role switch can take less than that.
+	a77ProbeRole = "@@EX0000078 HSF1 A77PROBE ROOF @ 14 FICTION ST, MADEUPTON GRID 123456 UNITS T1 T2 #STN1"
 )
 
 // a77State is what must survive: only fields a release shouldn't change, so a
@@ -608,7 +612,7 @@ func TestA77Role(t *testing.T) {
 	} else {
 		t.Log("A77: the locked-accounts metric is there after the switch")
 	}
-	a77Post(t, s, a77Probe)
+	a77Post(t, s, a77ProbeRole)
 	var found struct {
 		Messages []a77Message `json:"messages"`
 	}
