@@ -885,8 +885,9 @@ entries:
       # R92d (ADR 0052): when one of a browser's Authentik sessions ends (a
       # sign-out in any app that signs in here, a session revoked, a user
       # disabled), Authentik posts a logout token to the app, server to
-      # server, and the app ends its sessions from it. Authentik sends it only
-      # to clients holding an unexpired access token from that session, so
+      # server, and the app ends its sessions from it. Authentik 2026.11
+      # sends it to every client that signed in during that session; 2026.8
+      # sent it only to clients holding an unexpired access token from it, so
       # the access token lasts as long as the app's session (R40, 30 days).
       # The app never keeps or sends it on: it signs in with the ID token.
       # The API's own name, not `api`: Authentik may also be on a companion

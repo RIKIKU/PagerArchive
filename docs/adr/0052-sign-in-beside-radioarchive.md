@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (the implementer's calls, 2026-11-25), for the owner's review on the pull request. #106, items 5, 6 and 7, and what PagerArchive's coordinator agreed with RadioArchive on its issue #128. SPEC.md R92b-R92e; A148-A152.
+Proposed (the implementer's calls, 2026-11-25), for the owner's review on the pull request. #106, items 5, 6 and 7, and what PagerArchive's coordinator agreed with RadioArchive on its issue #128. SPEC.md R92b-R92e; A148-A152. Amended 2026-12-09 for Authentik 2026.11 (the section of that name below).
 
 ## Context
 
@@ -31,3 +31,9 @@ So no shared-secret fallback is needed for (b): disabling and revoking reach oth
 - A sign-out in either app signs that browser out of both, and only that browser; disabling someone in either app signs them out of both everywhere.
 - Authentik's back-channel logout depends on a detail of Authentik's (the unexpired access token) that isn't documented as a contract. A150 runs it against the pinned version on every pull request that touches the stack, so an Authentik upgrade that changes it fails there.
 - The stack checks have a made-up companion app (deploy/test/companion.yaml): two OIDC clients and a receiver for their logout tokens, in the tests only.
+
+## Authentik 2026.11 (2026-12-09)
+
+Authentik 2026.11 changed who gets a back-channel logout token, as the consequences above expected an upgrade might: A150 failed on it, because the short-token client got one. Authentik now records each client's sign-in with the Authentik session (`OAuth2SessionLogin`, written when it issues an ID token; [goauthentik/authentik#26310](https://github.com/goauthentik/authentik/pull/26310), "providers/oauth2: track RP logins per session for logout", in the [2026.11 release notes](https://docs.goauthentik.io/releases/2026.11/)), and the `pre_delete` signal on `AuthenticatedSession` sends a logout token to every client in that record with `logout_method: backchannel`, whether or not its access token has expired. Its migration (`authentik_providers_oauth2` 0038) fills the record in from the access and refresh tokens a session already has, expired ones included, so sessions from before the upgrade are covered too.
+
+So the third point under "What Authentik 2026.8 does" no longer holds from 2026.11, and decision 4's reason has gone: PagerArchive's client keeps its 30-day access tokens, which do no harm and still matter if Authentik is ever rolled back, but another app's client no longer needs long ones. A150 now asks that the short-token client gets a logout token too.
