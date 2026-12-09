@@ -27,7 +27,7 @@ services:
       - ./deploy/test/companion-blueprint.yaml:/blueprints/test-companion/companion.yaml:ro
   logout-receiver:
     # Authentik's image has Python already: nothing more to pull.
-    image: ghcr.io/goauthentik/server:2026.8
+    image: ghcr.io/goauthentik/server:2026.11
     entrypoint: ["python3", "/logout-receiver.py"]
     healthcheck:
       disable: true

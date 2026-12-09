@@ -21,7 +21,7 @@
 name: pagerarchive
 
 x-authentik: &authentik
-  image: ghcr.io/goauthentik/server:2026.8
+  image: ghcr.io/goauthentik/server:2026.11
   restart: unless-stopped
   # TCP keepalives, so a database connection that died without being closed
   # fails within about a minute and Authentik reconnects (ADR 0008 §11):
