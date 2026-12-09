@@ -185,10 +185,10 @@ func (s *Server) toMessage(m db.SearchMessagesRow, admin bool) Message {
 // Meta tells the browser how to present data.
 type Meta struct {
 	Role           string   `json:"role"`
-	AccountURL     string   `json:"account_url"`           // Authentik's page for name and password
+	AccountURL     string   `json:"account_url"`            // Authentik's page for name and password
 	PasskeyURL     string   `json:"passkey_url,omitempty"`  // Authentik's page for adding a passkey (R44d)
 	PasskeysURL    string   `json:"passkeys_url,omitempty"` // where passkeys are listed and removed
-	Domains        []string `json:"allowed_email_domains"` // where invitations may go (R41)
+	Domains        []string `json:"allowed_email_domains"`  // where invitations may go (R41)
 	TimeZone       string   `json:"time_zone"`
 	Categories     []string `json:"categories"`
 	Attribution    string   `json:"attribution"`     // the address dataset's (R24)
