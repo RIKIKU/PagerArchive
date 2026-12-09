@@ -141,6 +141,27 @@ Then:
 
 After 5 wrong passwords or emailed codes for one account, Authentik refuses further attempts for that account for 15 minutes (SPEC.md R44a), even if the sign-in is restarted or a new code is requested. People see "Too many wrong attempts for this account". A successful sign-in starts the count again. Because the lock is per account, someone who knows an address can lock that account for 15 minutes at a time. That's the accepted cost of stopping guessing.
 
+### Passkeys
+
+People can add a passkey and sign in with it alone, with no address or password typed (SPEC.md R44d, ADR 0059). It's optional: nobody is asked to, and for someone without one the sign-in page is unchanged. Nothing to set up: it comes with the blueprint, on a new install and on an upgrade.
+
+- **Adding one.** **Profile → Passkeys → Add a passkey** opens Authentik's page for it, which comes back to Profile. It makes a discoverable passkey on the person's device, phone or security key, with a fingerprint, face or PIN (user verification) required.
+- **Signing in with one.** On Authentik's sign-in page, choosing the email field makes the browser offer the passkey (its autofill). That skips the password page; the lock (above) still applies, and a deactivated account is refused.
+- **Removing one.** **Profile → See or remove your passkeys** opens Authentik's user settings at **Credentials** (`AUTHENTIK_URL/if/user/settings/credentials`), where passkeys are listed under MFA devices and deleted. The email device listed there is what password reset uses: leave it.
+- **A lost passkey.** Forgot-password, with its emailed code, sets a new password as before; then delete the lost passkey there.
+- **It belongs to Authentik's host.** A passkey is made for Authentik's host name (`AUTHENTIK_URL`'s, the WebAuthn relying party ID), not the app's. So it works for everything that signs in through this Authentik: the app, its installed app, the PowerShell module's sign-in in a browser or with a device code, and a companion app such as RadioArchive, which signs in with the same flow, `pagerarchive-authentication`, and gets passkey sign-in with no change of its own. If you move Authentik to another host name, existing passkeys stop working there: people sign in with their password and add new ones. WebAuthn needs HTTPS (or `localhost`), which Authentik behind the proxy has anyway.
+
+**The setup flow, for a companion app.** Another app can link to the same page from its own account page:
+
+```
+AUTHENTIK_URL/if/flow/pagerarchive-passkey-setup/?return=https://radio.example.org/account
+```
+
+- The slug is `pagerarchive-passkey-setup`; the person must be signed in to Authentik (they're sent to the sign-in first if not, and on to the page after).
+- `return` is the URL to come back to when the passkey is made. It's followed only when it's a plain `http`/`https` URL, with no user name, whitespace, backslash, control or non-ASCII character, whose scheme, host and port are PagerArchive's (`APP_URL`) or those of an **exact** (`matching_mode: strict`) redirect URI of an OAuth2 provider that signs in with `pagerarchive-authentication`. So the companion app's own OIDC client, from its blueprint in `deploy/authentik/blueprints.d/`, already allows its site: no setting to add. A provider's regex redirect URIs never count.
+- Anything else (another site, a look-alike host, `//host`, `javascript:`, Authentik's own host) returns to PagerArchive's Profile instead, never elsewhere, so it can't be used as an open redirect. Without `return`, Authentik's own `next` (a path on Authentik's host, which Authentik's own pages pass) is kept, else it's Profile.
+- Removing is Authentik's, as above: link to `AUTHENTIK_URL/if/user/settings/credentials`.
+
 ## Reverse proxy
 
 Forward each hostname to its container, or to `API_BIND` and `AUTHENTIK_BIND` on the host. A proxy in Docker can reach the containers directly over its own network (see [Your own changes](#your-own-changes)). Two things matter:
@@ -627,6 +648,8 @@ Another app can run on the same host beside PagerArchive, sharing its Authentik,
 | Its own automatic upgrades | the host-wide lock `/run/lock/archive-upgrade.lock` | Never upgrades while the other holds it (below) |
 
 **Its OIDC client and signing out.** An app signing in through PagerArchive's Authentik learns that a browser's Authentik session ended (a sign-out in either app, a session revoked, someone disabled or deactivated) from Authentik's back-channel logout: its blueprint's OAuth2 provider sets `logout_uri` to its own endpoint and `logout_method: backchannel`. Authentik 2026.11 sends the logout token to every client that signed in during that session, whatever its `access_token_validity`. (Authentik 2026.8 sent it only to clients holding an unexpired access token from that session, which is why PagerArchive's client keeps `days=30`; an app's client no longer needs that.) The token is signed with the provider's key and names the user (`sub`) and the Authentik session (`sid`, the same as in the app's ID token). People in the group `pagerarchive-users` are PagerArchive's users, and `email_proven` holds the address each one's emailed code proved. Name PagerArchive's sign-in flow on the provider (`authentication_flow: !Find [authentik_flows.flow, [slug, pagerarchive-authentication]]`), as PagerArchive's own clients do. Otherwise the provider uses the brand's flow, and Authentik 2026.11 keeps each server process's brand in memory, so for a while after the brand changes (on a new install, for example) a sign-in can land on Authentik's default flow.
+
+**Passkeys.** An app signing in with `pagerarchive-authentication` gets passkey sign-in with it, and can link its own account page to `pagerarchive-passkey-setup` with `return` set to a page of its own: its client's exact redirect URI already allows its site. See [Passkeys](#passkeys).
 
 **A network shared with Authentik.** For Authentik to reach the app's back-channel logout endpoint, the app usually puts `authentik-server` and `authentik-worker` on a Docker network of its own, in PagerArchive's `compose.override.yaml` (keep `default` in each list, as in [Your own changes](#your-own-changes)). Compose names every service on every network it joins, so on that network no service of the app's may use the bare names PagerArchive's services have (`api`, `db`, `authentik-server`, `authentik-worker`, `backup`): Authentik would then find two of them and could reach the wrong one. Name the app's services, or give them aliases, of their own (`radio-api`, say), and point the app's `logout_uri` at one of those. PagerArchive's own API is `pagerarchive-api` to Authentik, a name `compose.yaml` gives it besides `api`, so PagerArchive's sign-outs reach it whatever the app calls its services; Its database is `pagerarchive-db` to Authentik the same way, so Authentik never mistakes the app's `db` for its own.
 

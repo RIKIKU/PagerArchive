@@ -364,3 +364,25 @@ func TestLookCookieDomain(t *testing.T) {
 		}
 	}
 }
+
+// R44d: the Profile's passkey links. Adding one opens the blueprint's setup
+// flow on Authentik, returning to the app's Profile; removing one is in
+// Authentik's user settings.
+func TestPasskeyURLs(t *testing.T) {
+	for _, c := range []struct{ authentik, app, add string }{
+		{"https://auth.example.test", "https://pager.example.test",
+			"https://auth.example.test/if/flow/pagerarchive-passkey-setup/?return=https%3A%2F%2Fpager.example.test%2Faccount%2Fprofile"},
+		{"http://localhost:9000/", "http://localhost:8080/",
+			"http://localhost:9000/if/flow/pagerarchive-passkey-setup/?return=http%3A%2F%2Flocalhost%3A8080%2Faccount%2Fprofile"},
+	} {
+		authentik, _ := url.Parse(c.authentik)
+		app, _ := url.Parse(c.app)
+		add, manage := passkeyURLs(authentik, app)
+		if add != c.add {
+			t.Errorf("add from %s for %s: %s, want %s", c.authentik, c.app, add, c.add)
+		}
+		if want := strings.TrimSuffix(c.authentik, "/") + "/if/user/settings/credentials"; manage != want {
+			t.Errorf("manage: %s, want %s", manage, want)
+		}
+	}
+}

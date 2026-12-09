@@ -65,6 +65,11 @@ type Server struct {
 	AppURL          *url.URL
 	// AccountURL is where users change their name and password (Authentik).
 	AccountURL string
+	// PasskeyURL is Authentik's page for adding a passkey, which returns to
+	// the Profile; PasskeysURL is where the user's passkeys are listed and
+	// removed (R44d, ADR 0059).
+	PasskeyURL  string
+	PasskeysURL string
 	// UI serves the browser app; nil serves none.
 	UI http.Handler
 	// Nightly is the retention and redaction job (R45).

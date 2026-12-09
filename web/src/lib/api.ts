@@ -227,6 +227,10 @@ export interface RetentionConfirm {
 export interface Meta {
 	role: 'admin' | 'user';
 	account_url: string;
+	/** Authentik's page for adding a passkey, back to Profile after (R44d). */
+	passkey_url?: string;
+	/** Authentik's user settings, where passkeys are listed and removed. */
+	passkeys_url?: string;
 	allowed_email_domains: string[];
 	time_zone: string;
 	categories: string[];
