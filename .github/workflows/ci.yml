@@ -613,6 +613,13 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm ci --no-fund --no-audit
+      # R44e: Authentik's look (the brand's CSS and logo in the blueprint, and
+      # the logo files) is written from the pinned ArchiveUx. Here, because
+      # this job runs for a change to either side: web/ (a new ArchiveUx pin,
+      # the script) and deploy/authentik/ (the blueprint).
+      - name: Authentik's look is as written from ArchiveUx (R44e)
+        working-directory: web
+        run: node scripts/authentik-brand.mjs --check
       # Not in Playwright's container: this job runs the compose stack, which
       # needs the runner's Docker and its ports. The browser download is
       # cached instead, by Playwright's version; its system libraries are

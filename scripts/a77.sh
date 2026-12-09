@@ -223,7 +223,9 @@ for service in authentik-server authentik-worker; do
 		templates/pagerarchive/code.html:/templates/pagerarchive/code.html \
 		templates/pagerarchive/code.txt:/templates/pagerarchive/code.txt \
 		templates/pagerarchive/invitation.html:/templates/pagerarchive/invitation.html \
-		templates/pagerarchive/invitation.txt:/templates/pagerarchive/invitation.txt; do
+		templates/pagerarchive/invitation.txt:/templates/pagerarchive/invitation.txt \
+		brand/logo-light.svg:/web/dist/assets/archive/logo-light.svg \
+		brand/logo-dark.svg:/web/dist/assets/archive/logo-dark.svg; do
 		if ! stack_compose exec -T "$service" cat "${file#*:}" | cmp -s - "$DIR/deploy/authentik/${file%%:*}"; then
 			echo "FAIL: $service doesn't see the new ${file%%:*}" >&2
 			status=1

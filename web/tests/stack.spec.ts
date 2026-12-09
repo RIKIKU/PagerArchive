@@ -8,6 +8,7 @@
 import { test, expect, type Browser, type Page, type APIRequestContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAILPIT = process.env.PA_MAILPIT_URL ?? 'http://localhost:8025';
@@ -865,4 +866,73 @@ p.save()
 	expect(sqlOut('authentik', `SELECT count(*) FROM authentik_stages_authenticator_webauthn_webauthndevice d JOIN authentik_core_user u ON u.id = d.user_id WHERE u.email = '${OWNER}'`)).toBe(String(cases.length));
 	authentikShell('from authentik.providers.oauth2.models import OAuth2Provider\nOAuth2Provider.objects.filter(name="A179 companion").delete()');
 	await ctx.close();
+});
+
+/** An #rrggbb colour as getComputedStyle writes it. */
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
+// A180 (R44e, ADR 0060): Authentik's pages wear ArchiveUx's look, from the
+// release package.json pins: its mark, and its tokens' colours in light and
+// dark, read here from ArchiveUx's own tokens.css. What Authentik shows of
+// its own stays: the line naming the app, and its background image. And axe
+// finds nothing on the sign-in page in either theme.
+test('A180 Authentik\'s sign-in page has ArchiveUx\'s look, keeps the app\'s name and the background, and passes axe', async ({ browser, baseURL }) => {
+	test.setTimeout(120_000);
+	const app = new URL(baseURL!).origin;
+	const tokens = readFileSync(join(process.cwd(), 'node_modules', 'archiveux', 'src', 'tokens.css'), 'utf8');
+	/** A Harbour colour token's light and dark values (the first in tokens.css is Harbour's). */
+	const pair = (name: string) => {
+		const m = new RegExp(`^\\s*${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`, 'im').exec(tokens);
+		expect(m, `${name} in archiveux/tokens.css`).toBeTruthy();
+		return { light: m![1], dark: m![2] };
+	};
+	const accent = pair('--accent');
+	const accentFg = pair('--accent-fg');
+	const surface = pair('--surface');
+	for (const scheme of ['light', 'dark'] as const) {
+		const ctx = await browser.newContext({ colorScheme: scheme });
+		const page = await ctx.newPage();
+		await page.goto('/');
+		await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+		const flow = page.locator('ak-flow-executor');
+		await expect(flow.locator('input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+		await expect(page.locator('ak-loading-overlay, .ak-c-flow-overlay').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 });
+
+		// The mark: ArchiveUx's, this theme's, loaded.
+		const logo = flow.locator('img.branding-logo');
+		await expect(logo).toHaveAttribute('src', new RegExp(`/static/dist/assets/archive/logo-${scheme}\\.svg\\?v=[0-9a-f]+$`));
+		await expect.poll(() => logo.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), 'the mark loaded').toBe(true);
+		const svg = await (await ctx.request.get(new URL((await logo.getAttribute('src'))!, page.url()).href)).text();
+		expect(svg, "the mark's square is the theme's --accent").toContain(`fill="${accent[scheme]}"`);
+
+		// The tokens' colours: the primary button, and the card.
+		const button = flow.locator('button[type="submit"]');
+		await expect(button).toHaveCSS('background-color', rgb(accent[scheme]));
+		await expect(button).toHaveCSS('color', rgb(accentFg[scheme]));
+		await expect(flow.locator('main.pf-c-login__main')).toHaveCSS('background-color', rgb(surface[scheme]));
+
+		// Kept: the app's name, and Authentik's background image.
+		await expect(flow.getByText('Log in to continue to PagerArchive.')).toBeVisible();
+		const background = await page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
+		expect(background, "Authentik's background image").toMatch(/^url\(/);
+
+		// Nothing new from axe. Authentik's own markup has three findings with
+		// or without the look (measured on 2026.11 with the brand's CSS taken
+		// off): its required label's aria-required, its language picker's
+		// aria-label on a label, and the unlabelled fields of the hidden form
+		// it keeps for password managers. Any other finding, a contrast one
+		// above all, is the look's. (Without the look, Authentik's own dark
+		// button fails contrast too, 4.21:1; with it, it passes.)
+		const authentiks = [
+			'aria-allowed-attr: #interface-root,ak-stage-identification,.pf-c-form__label',
+			'aria-prohibited-attr: #interface-root,ak-locale-select,label[part="label"]',
+			'label: input[name="username"]; input[type="password"]; input[name="code"]'
+		];
+		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+		const found = results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join('; ')}`);
+		expect(found.filter((f) => !authentiks.includes(f)), `${scheme}: axe findings besides Authentik's own`).toEqual([]);
+		await page.screenshot({ path: test.info().outputPath(`a180-signin-${scheme}.png`) });
+		console.log(`A180 (${scheme}): the mark ${await logo.getAttribute('src')}, the button ${accent[scheme]} on ${accentFg[scheme]}, the card ${surface[scheme]}, the app's name and ${background.slice(0, 60)}…; axe: ${found.length} findings, all Authentik's own`);
+		await ctx.close();
+	}
 });

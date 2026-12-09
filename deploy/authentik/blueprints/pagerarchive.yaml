@@ -705,7 +705,10 @@ entries:
       slug: pagerarchive-authentication
     attrs:
       name: PagerArchive sign-in
-      title: Sign in to PagerArchive
+      # The card's heading: neutral, as the brand's title is (R44e), since a
+      # companion app signs in here too. The line under it names the app
+      # being signed into ("Log in to continue to PagerArchive.").
+      title: Sign in
       designation: authentication
       authentication: none
   - model: authentik_stages_password.passwordstage
@@ -964,7 +967,255 @@ entries:
       domain: authentik-default
     attrs:
       default: true
-      branding_title: PagerArchive
+      # Neutral (R44e): PagerArchive and a companion app (R84l) both sign in
+      # here. Shown in the tab's title after the page's, as the passkey's
+      # site name, and in Authentik's own "your Archive account" lines.
+      branding_title: Archive
+      # The ArchiveUx look (R44e, ADR 0060). Authentik's background images
+      # are left as they are: neither the brand's nor a flow's is set here.
+      # brand: written by web/scripts/authentik-brand.mjs from ArchiveUx's tokens and icons; do not edit by hand (R44e)
+      branding_logo: /static/dist/assets/archive/logo-%(theme)s.svg?v=29fe86805bc6
+      branding_favicon: /static/dist/assets/archive/logo-light.svg?v=29fe86805bc6
+      branding_custom_css: |
+        /* Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.8.3's tokens: do not edit by hand (R44e). */
+        :root,
+        :host {
+        	--bg: light-dark(#f6f8f7, #0f1614);
+        	--surface: light-dark(#ffffff, #151f1c);
+        	--surface-2: light-dark(#ffffff, #192521);
+        	--fg: light-dark(#13201b, #e4ece8);
+        	--muted: light-dark(#4b5c55, #a3b4ad);
+        	--border: light-dark(#d9e3df, #283833);
+        	--control-border: light-dark(#73867f, #74897f);
+        	--hover: light-dark(#eaf1ee, #1b2925);
+        	--accent: light-dark(#1b6a46, #74d4a3);
+        	--accent-fg: light-dark(#ffffff, #062619);
+        	--accent-hover: light-dark(#155839, #8fdeb6);
+        	--accent-pressed: light-dark(#0f452c, #5cc28e);
+        	--accent-soft: light-dark(#dbeee4, #1c3a2d);
+        	--accent-soft-fg: light-dark(#0d3a25, #bdeed3);
+        	--focus: light-dark(#1b6a46, #74d4a3);
+        	--warn-bg: light-dark(#fdecd4, #45310f);
+        	--warn-fg: light-dark(#6b3d00, #ffd08f);
+        	--ok-fg: light-dark(#1d6b3a, #7bd88f);
+        	--danger: light-dark(#b3261e, #ff8a80);
+        	--danger-fg: light-dark(#ffffff, #2b0000);
+        	--danger-hover: light-dark(#93201a, #ffa49b);
+        	--danger-text: light-dark(#9e1d16, #ffb7ae);
+        	--danger-soft: light-dark(#fde4e1, #4b1f1b);
+        	--font-ui: 'Avenir Next', Avenir, Montserrat, Corbel, 'URW Gothic', source-sans-pro, sans-serif;
+        	--font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', 'Liberation Mono', Menlo, Consolas, monospace;
+        	--text-base: 1rem;
+        	--text-2xl: 1.375rem;
+        	--weight-normal: 400;
+        	--weight-strong: 600;
+        	--leading: 1.45;
+        	--leading-tight: 1.2;
+        	--space-xs: 0.375rem;
+        	--button-pad-x: 1.25rem;
+        	--border-width: 1px;
+        	--border-width-strong: 2px;
+        	--focus-width: 3px;
+        	--focus-offset: 2px;
+        	--radius: 0.625rem;
+        	--radius-button: 0.625rem;
+        	--radius-small: 0.25rem;
+        	--target-min: 2.75rem;
+        	--tile-size-large: 2.75rem;
+        }
+        :root,
+        :host {
+        	/* Type. */
+        	--pf-global--FontFamily--sans-serif: var(--font-ui);
+        	--pf-global--FontFamily--heading--sans-serif: var(--font-ui);
+        	--pf-global--FontFamily--monospace: var(--font-mono);
+        	--ak-font-family-sans-serif: var(--font-ui);
+        	--ak-font-family-heading: var(--font-ui);
+        	--pf-global--FontWeight--normal: var(--weight-normal);
+        	--pf-global--FontWeight--bold: var(--weight-strong);
+        	--pf-global--LineHeight--md: var(--leading);
+        	--pf-global--LineHeight--sm: var(--leading-tight);
+
+        	/* Surfaces, text and lines. */
+        	--pf-global--BackgroundColor--100: var(--surface);
+        	--pf-global--BackgroundColor--200: var(--bg);
+        	--pf-global--Color--100: var(--fg);
+        	--pf-global--Color--200: var(--muted);
+        	--pf-global--BorderColor--100: var(--border);
+        	--pf-global--BorderColor--200: var(--border);
+        	--pf-global--BorderColor--300: var(--border);
+        	--pf-global--BorderColor--400: var(--control-border);
+        	--pf-global--BorderRadius--sm: var(--radius-small);
+        	--pf-global--BorderRadius--lg: var(--radius);
+        	--pf-global--BorderWidth--sm: var(--border-width);
+        	--pf-global--BorderWidth--md: var(--border-width-strong);
+
+        	/* The accent: links, primary buttons, focus. */
+        	--pf-global--primary-color--100: var(--accent);
+        	--pf-global--primary-color--200: var(--accent-hover);
+        	--pf-global--primary-color--300: var(--accent);
+        	--pf-global--active-color--100: var(--accent);
+        	--pf-global--link--Color: var(--accent);
+        	--pf-global--link--Color--hover: var(--accent-hover);
+        	--pf-global--link--Color--light: var(--accent);
+        	--pf-global--link--Color--light--hover: var(--accent-hover);
+        	--pf-global--link--Color--dark: var(--accent);
+        	--pf-global--link--Color--dark--hover: var(--accent-hover);
+
+        	/* States. */
+        	--pf-global--danger-color--100: var(--danger-text);
+        	--pf-global--danger-color--200: var(--danger-hover);
+        	--pf-global--success-color--100: var(--ok-fg);
+        	--pf-global--warning-color--100: var(--warn-fg);
+        }
+
+        /* The card. On a phone Authentik fills the page behind it with the card's
+           colour, so the card is the page. */
+        :is(:root, :host) .pf-c-login {
+        	--ak-c-login__main--BackgroundColor: var(--surface);
+        	--ak-c-login__main--Color: var(--fg);
+        }
+        :is(:root, :host) .pf-c-login__main {
+        	--pf-c-login__main--BackgroundColor: var(--surface);
+        	--ak-c-login__main--BackgroundColor: var(--surface);
+        	--ak-c-login__main--Color: var(--fg);
+        	color: var(--fg);
+        	border-radius: var(--radius);
+        	font-family: var(--font-ui);
+        }
+
+        /* The mark, the square the apps' own icons are drawn in. */
+        :is(:root, :host) .branding-logo {
+        	width: var(--tile-size-large);
+        	height: var(--tile-size-large);
+        }
+
+        /* The heading: the flow's title. */
+        :is(:root, :host) .pf-c-title {
+        	font-family: var(--font-ui);
+        	font-size: var(--text-2xl);
+        	font-weight: var(--weight-strong);
+        	line-height: var(--leading-tight);
+        	color: var(--fg);
+        }
+
+        /* Fields. */
+        :is(:root, :host) .pf-c-form__label {
+        	display: inline-block;
+        	margin-bottom: var(--space-xs);
+        	color: var(--fg);
+        	font-weight: var(--weight-strong);
+        }
+        :is(:root, :host) .pf-c-form__label-required {
+        	color: var(--danger-text);
+        }
+        :is(:root, :host) .pf-c-form-control {
+        	/* Authentik's dark theme draws a field as a line under it, with these
+        	   four set !important: ArchiveUx's field has its edge all round. */
+        	--pf-c-form-control--BackgroundColor: var(--surface-2) !important;
+        	--pf-c-form-control--BorderTopColor: var(--control-border) !important;
+        	--pf-c-form-control--BorderRightColor: var(--control-border) !important;
+        	--pf-c-form-control--BorderBottomColor: var(--control-border);
+        	--pf-c-form-control--BorderLeftColor: var(--control-border) !important;
+        	--pf-c-form-control--hover--BorderBottomColor: var(--control-border);
+        	--pf-c-form-control--focus--BorderBottomColor: var(--control-border);
+        	--pf-c-form-control--focus--BorderBottomWidth: var(--border-width);
+        	--pf-c-form-control--focus--PaddingBottom: var(--pf-c-form-control--PaddingBottom);
+        	--pf-c-form-control--BorderTopWidth: var(--border-width);
+        	--pf-c-form-control--BorderRightWidth: var(--border-width);
+        	--pf-c-form-control--BorderBottomWidth: var(--border-width);
+        	--pf-c-form-control--BorderLeftWidth: var(--border-width);
+        	--pf-c-form-control--Color: var(--fg);
+        	--pf-c-form-control--FontSize: var(--text-base);
+        	--pf-c-form-control--placeholder--Color: var(--muted);
+        	--pf-c-form-control--invalid--BorderBottomColor: var(--danger);
+        	color: var(--fg);
+        	background-color: var(--surface-2);
+        	border-radius: var(--radius);
+        	min-height: var(--target-min);
+        	font-family: var(--font-ui);
+        }
+        :is(:root, :host) .pf-c-form__helper-text.pf-m-error {
+        	color: var(--danger-text);
+        }
+
+        /* Buttons: the primary is the accent, at least a target high. */
+        :is(:root, :host) .pf-c-button {
+        	--pf-c-button--BorderRadius: var(--radius-button);
+        	--pf-c-button--FontWeight: var(--weight-strong);
+        	--pf-c-button--PaddingLeft: var(--button-pad-x);
+        	--pf-c-button--PaddingRight: var(--button-pad-x);
+        	--pf-c-button--m-primary--BackgroundColor: var(--accent);
+        	--pf-c-button--m-primary--Color: var(--accent-fg);
+        	--pf-c-button--m-primary--hover--BackgroundColor: var(--accent-hover);
+        	--pf-c-button--m-primary--hover--Color: var(--accent-fg);
+        	--pf-c-button--m-primary--focus--BackgroundColor: var(--accent-hover);
+        	--pf-c-button--m-primary--focus--Color: var(--accent-fg);
+        	--pf-c-button--m-primary--active--BackgroundColor: var(--accent-pressed);
+        	--pf-c-button--m-primary--active--Color: var(--accent-fg);
+        	--pf-c-button--m-secondary--BackgroundColor: var(--surface-2);
+        	--pf-c-button--m-secondary--Color: var(--fg);
+        	--pf-c-button--m-secondary--hover--BackgroundColor: var(--hover);
+        	--pf-c-button--m-secondary--hover--Color: var(--fg);
+        	--pf-c-button--m-secondary--focus--Color: var(--fg);
+        	--pf-c-button--m-secondary--active--BackgroundColor: var(--accent-soft);
+        	--pf-c-button--m-secondary--active--Color: var(--accent-soft-fg);
+        	--pf-c-button--m-secondary__after--BorderColor: var(--control-border);
+        	--pf-c-button--m-secondary--hover__after--BorderColor: var(--control-border);
+        	--pf-c-button--m-link--Color: var(--accent);
+        	--pf-c-button--m-link--hover--Color: var(--accent-hover);
+        	--pf-c-button--m-link--focus--Color: var(--accent-hover);
+        	--pf-c-button--m-link--active--Color: var(--accent-pressed);
+        	--pf-c-button--m-danger--BackgroundColor: var(--danger);
+        	--pf-c-button--m-danger--Color: var(--danger-fg);
+        	--pf-c-button--m-danger--hover--BackgroundColor: var(--danger-hover);
+        	--pf-c-button--m-danger--hover--Color: var(--danger-fg);
+        	font-family: var(--font-ui);
+        }
+        :is(:root, :host) .pf-c-button.pf-m-primary,
+        :is(:root, :host) .pf-c-button.pf-m-secondary,
+        :is(:root, :host) .pf-c-button.pf-m-danger {
+        	display: inline-flex;
+        	align-items: center;
+        	justify-content: center;
+        	min-height: var(--target-min);
+        }
+
+        /* The user settings' cards. */
+        :is(:root, :host) .pf-c-card {
+        	--pf-c-card--BackgroundColor: var(--surface);
+        	border-radius: var(--radius);
+        }
+
+        /* Links. */
+        :is(:root, :host) a,
+        :is(:root, :host) .pf-c-button.pf-m-link {
+        	color: var(--accent);
+        }
+        :is(:root, :host) a:hover,
+        :is(:root, :host) .pf-c-button.pf-m-link:hover {
+        	color: var(--accent-hover);
+        }
+
+        /* Focus: ArchiveUx's ring on every control. */
+        :is(:root, :host) :focus-visible {
+        	outline: var(--focus-width) solid var(--focus);
+        	outline-offset: var(--focus-offset);
+        }
+
+        /* Messages. */
+        :is(:root, :host) .pf-c-alert {
+        	--pf-c-alert--BackgroundColor: var(--surface-2);
+        	--pf-c-alert__title--Color: var(--fg);
+        	--pf-c-alert--m-danger__title--Color: var(--danger-text);
+        	--pf-c-alert--m-warning__title--Color: var(--warn-fg);
+        	--pf-c-alert--m-success__title--Color: var(--ok-fg);
+        	--pf-c-alert--m-inline--BackgroundColor: var(--surface-2);
+        	--pf-c-alert--m-inline--m-danger--BackgroundColor: var(--danger-soft);
+        	--pf-c-alert--m-inline--m-warning--BackgroundColor: var(--warn-bg);
+        	border-radius: var(--radius);
+        }
+      # /brand
       flow_authentication: !KeyOf authentication
       flow_recovery: !KeyOf recovery
       flow_user_settings: !KeyOf user-settings
