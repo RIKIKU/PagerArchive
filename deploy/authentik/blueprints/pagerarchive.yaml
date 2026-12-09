@@ -870,6 +870,11 @@ entries:
     identifiers:
       name: PagerArchive
     attrs:
+      # Sign-in is this blueprint's flow, named here as well as on the brand.
+      # Authentik 2026.11 keeps each server process's brand in memory and can
+      # answer from an old one (from before this blueprint changed it) once
+      # it's stale, which sent sign-ins to Authentik's default flow (A78).
+      authentication_flow: !KeyOf authentication
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
       invalidation_flow: !KeyOf sign-out
       client_type: confidential
@@ -885,8 +890,9 @@ entries:
       # R92d (ADR 0052): when one of a browser's Authentik sessions ends (a
       # sign-out in any app that signs in here, a session revoked, a user
       # disabled), Authentik posts a logout token to the app, server to
-      # server, and the app ends its sessions from it. Authentik sends it only
-      # to clients holding an unexpired access token from that session, so
+      # server, and the app ends its sessions from it. Authentik 2026.11
+      # sends it to every client that signed in during that session; 2026.8
+      # sent it only to clients holding an unexpired access token from it, so
       # the access token lasts as long as the app's session (R40, 30 days).
       # The app never keeps or sends it on: it signs in with the ID token.
       # The API's own name, not `api`: Authentik may also be on a companion
@@ -923,6 +929,8 @@ entries:
     identifiers:
       name: PagerArchive PowerShell
     attrs:
+      # As the browser client's: never Authentik's default flow.
+      authentication_flow: !KeyOf authentication
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
       client_type: public

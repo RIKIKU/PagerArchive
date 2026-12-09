@@ -15,13 +15,13 @@ test('Administration shows whether the last backup worked', async ({ page, baseU
 	const app = new URL(baseURL!).origin;
 	await page.goto('/');
 	await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'), { timeout: 60_000 });
-	await page.locator('input[name="uidField"]').fill(OWNER);
-	const password = page.locator('input[name="password"]');
-	if (!(await password.isVisible())) await page.locator('button[type="submit"]').click();
+	await page.locator('ak-flow-executor input[name="uidField"]').fill(OWNER);
+	const password = page.locator('ak-flow-executor input[name="password"]');
+	if (!(await password.isVisible())) await page.locator('ak-flow-executor button[type="submit"]').click();
 	// On cld01 a single try left the field empty and the page waiting: try again.
 	await expect(async () => {
 		await password.fill(PASSWORD);
-		await page.locator('button[type="submit"]').click();
+		await page.locator('ak-flow-executor button[type="submit"]').click();
 		await page.waitForURL((u) => u.origin === app && u.pathname === '/', { timeout: 10_000 });
 	}).toPass({ timeout: 60_000 });
 

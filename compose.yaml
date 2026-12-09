@@ -21,7 +21,7 @@
 name: pagerarchive
 
 x-authentik: &authentik
-  image: ghcr.io/goauthentik/server:2026.8
+  image: ghcr.io/goauthentik/server:2026.11
   restart: unless-stopped
   # TCP keepalives, so a database connection that died without being closed
   # fails within about a minute and Authentik reconnects (ADR 0008 §11):
@@ -41,7 +41,7 @@ x-authentik: &authentik
   # so a release's new files take effect (R84a, ADR 0019). A test checks it
   # and prints the right value.
   labels:
-    pagerarchive.config: "8203b6117da180b1"
+    pagerarchive.config: "9803e8ca1281eaa4"
   environment:
     AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in .env}
     # The database's own name, besides `db` (R92d): Authentik can also be on

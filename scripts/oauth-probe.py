@@ -44,8 +44,10 @@ def make_user(email):
     pw = "correct horse " + email
     pk = ak_shell(
         "from authentik.core.models import User\n"
+        # Authentik 2026.11 keeps passwords as devices: User.set_password raises.
+        "from authentik.stages.password.models import PasswordDevice\n"
         f"u,_=User.objects.get_or_create(username={email!r}, defaults=dict(email={email!r}, name='Test', path='users/pagerarchive'))\n"
-        f"u.is_active=True; u.set_password({pw!r}); u.save(); print(u.pk)")
+        f"u.is_active=True; u.save(); PasswordDevice.set_password(u, {pw!r}); print(u.pk)")
     return int(pk), pw
 
 def claims(jwt):

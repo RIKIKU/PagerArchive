@@ -2,10 +2,9 @@
 # (deploy/test/companion.yaml, SPEC.md A150-A151): a second app signing in
 # through PagerArchive's Authentik, as RadioArchive does beside it. Each
 # client's back-channel logout URL is the test's receiver.
-#   companion        its access tokens last 30 days, as R92d says a client
-#                    receiving back-channel logout needs
-#   companion-short  the same, with 5-second access tokens: Authentik sends
-#                    no logout token once they've expired (A150)
+#   companion        its access tokens last 30 days, as PagerArchive's do
+#   companion-short  the same, with 5-second access tokens: Authentik still
+#                    sends it a logout token once they've expired (A150)
 version: 1
 metadata:
   name: PagerArchive test companion

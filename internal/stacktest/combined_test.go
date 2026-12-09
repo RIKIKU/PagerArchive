@@ -417,8 +417,9 @@ func TestA149SilentSignIn(t *testing.T) {
 // clients of an Authentik session that ends: (a) on a sign-out through the
 // end-session endpoint (PagerArchive's), (b) on a user disabled (here by
 // PagerArchive's deactivation, which ends the user's Authentik sessions) and
-// on a session revoked. Only to clients whose access token from that session
-// is unexpired: the short-token client gets none once its token has expired.
+// on a session revoked. To every client that signed in during that session
+// (Authentik 2026.11 records each one), so the short-token client gets one
+// too, after its access token has expired.
 func TestA150SignOutReachesTheOtherApp(t *testing.T) {
 	s := setup(t, "combined")
 	r := s.receiver(t)
@@ -440,10 +441,10 @@ func TestA150SignOutReachesTheOtherApp(t *testing.T) {
 	}
 	t.Logf("A150 (a): signing out of PagerArchive: a logout token reached the companion %v later: iss %s, aud %v, sub %s, sid %s, events %v",
 		time.Since(start).Round(100*time.Millisecond), c.Iss, c.Aud, c.Sub, c.Sid, keys(c.Events))
-	if _, ok := r.await(t, s, "/companion-short", "companion-short", short, 10*time.Second); ok {
-		t.Error("the short-token client got a logout token after its access token expired")
+	if _, ok := r.await(t, s, "/companion-short", "companion-short", short, 30*time.Second); !ok {
+		t.Error("(a) signing out of PagerArchive: no logout token reached the short-token client in 30 s, whose access token had expired")
 	} else {
-		t.Log("A150 (a): the client whose access token had expired got none: Authentik sends only to clients holding an unexpired access token from the session")
+		t.Log("A150 (a): the client whose access token had expired got one too: Authentik sends to every client that signed in during the session")
 	}
 
 	// (b) Deactivated in PagerArchive: Authentik disables the user and ends
