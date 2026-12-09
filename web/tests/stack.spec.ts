@@ -44,26 +44,35 @@ const passwordOf = (name: string) => `correct horse ${name.toLowerCase()} staple
 async function enrol(page: Page, request: APIRequestContext, email: string, name: string) {
 	const since = new Date(Date.now() - 2000);
 	const password = passwordOf(name);
-	await page.locator('input[name="name"]').fill(name);
-	await page.locator('input[name="password"]').fill(password);
-	await page.locator('input[name="password_repeat"]').fill(password);
-	await page.locator('button[type="submit"]').click();
+	await page.locator('ak-flow-executor input[name="name"]').fill(name);
+	await page.locator('ak-flow-executor input[name="password"]').fill(password);
+	await page.locator('ak-flow-executor input[name="password_repeat"]').fill(password);
+	await page.locator('ak-flow-executor button[type="submit"]').click();
 	const code = /\b\d{6}\b/.exec(await mail(request, email, 'code', since))?.[0];
 	expect(code, 'code in the email').toBeTruthy();
-	await page.locator('input[name="code"]').fill(code!);
-	await page.locator('button[type="submit"]').click();
+	await page.locator('ak-flow-executor input[name="code"]').fill(code!);
+	await page.locator('ak-flow-executor button[type="submit"]').click();
 }
 
 /**
  * Answers one of Authentik's flow pages. The page redraws while its loading
- * overlay is up, which empties a field filled in before that.
+ * overlay is up, which empties a field filled in before that: Authentik
+ * 2026.8's <ak-loading-overlay>, 2026.11's .ak-c-flow-overlay, which is always
+ * there and only shown while loading.
+ *
+ * Every field is looked for inside the flow executor. Its sign-in page also
+ * keeps a form of its own outside it, for password managers, with a `password`
+ * and a `code` field. Once 2026.11 dropped <ak-loading-overlay>, waiting for it
+ * waited for nothing, and a page-wide `input[name="password"]` found that
+ * form's field while the address was still being sent, before the password
+ * page had replaced the sign-in page.
  */
 async function answer(page: Page, field: string, value: string) {
-	const input = page.locator(`input[name="${field}"]`);
+	const input = page.locator(`ak-flow-executor input[name="${field}"]`);
 	await expect(input).toBeVisible({ timeout: 30_000 });
-	await expect(page.locator('ak-loading-overlay')).toHaveCount(0, { timeout: 30_000 });
+	await expect(page.locator('ak-loading-overlay, .ak-c-flow-overlay').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 });
 	await input.fill(value);
-	await page.locator('button[type="submit"]').click();
+	await page.locator('ak-flow-executor button[type="submit"]').click();
 }
 
 test('§11 steps 2 and 3: the first admin invites a test user, who enrols; a client feeds pages they see live, parsed and on the map; A57 icons', async ({ browser, request, baseURL }) => {
@@ -81,7 +90,7 @@ test('§11 steps 2 and 3: the first admin invites a test user, who enrols; a cli
 	const flowAnswered = admin.waitForResponse((r) => r.url().includes('/api/v3/flows/executor/') && r.request().method() === 'GET', { timeout: 120_000 });
 	await admin.getByRole('button', { name: 'Set up the first admin' }).click();
 	await flowAnswered;
-	await expect(admin.locator('input[name="password"]')).toBeVisible();
+	await expect(admin.locator('ak-flow-executor input[name="password"]')).toBeVisible();
 	await enrol(admin, request, OWNER, 'Owner Person');
 	await admin.waitForURL((u) => u.origin === app && u.pathname === '/');
 	await expect(admin.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' })).toBeVisible();
@@ -110,7 +119,7 @@ test('§11 steps 2 and 3: the first admin invites a test user, who enrols; a cli
 	await forgetful.getByRole('link', { name: /forgot/i }).click();
 	const resetAsked = new Date(Date.now() - 2000);
 	await answer(forgetful, 'uidField', OWNER);
-	await expect(forgetful.locator('input[name="code"]')).toBeVisible();
+	await expect(forgetful.locator('ak-flow-executor input[name="code"]')).toBeVisible();
 	expect(/\b\d{6}\b/.exec(await mail(request, OWNER, 'code', resetAsked))?.[0], 'code in the reset email').toBeTruthy();
 	await forgetful.context().close();
 	console.log('R44c: a fresh browser signed in as the first admin; forgot-password reached the code step for that account');
@@ -284,12 +293,12 @@ async function inviteFrom(page: Page, request: APIRequestContext, address: strin
 
 /** Fills in the enrolment page's name and password, and waits for the code page. */
 async function toCodePage(page: Page, name: string) {
-	await expect(page.locator('input[name="name"]')).toBeVisible({ timeout: 30_000 });
-	await page.locator('input[name="name"]').fill(name);
-	await page.locator('input[name="password"]').fill(passwordOf(name));
-	await page.locator('input[name="password_repeat"]').fill(passwordOf(name));
-	await page.locator('button[type="submit"]').click();
-	await expect(page.locator('input[name="code"]')).toBeVisible({ timeout: 30_000 });
+	await expect(page.locator('ak-flow-executor input[name="name"]')).toBeVisible({ timeout: 30_000 });
+	await page.locator('ak-flow-executor input[name="name"]').fill(name);
+	await page.locator('ak-flow-executor input[name="password"]').fill(passwordOf(name));
+	await page.locator('ak-flow-executor input[name="password_repeat"]').fill(passwordOf(name));
+	await page.locator('ak-flow-executor button[type="submit"]').click();
+	await expect(page.locator('ak-flow-executor input[name="code"]')).toBeVisible({ timeout: 30_000 });
 }
 
 /**
@@ -318,7 +327,7 @@ async function refused(browser: Browser, link: string, what: string) {
 	const page = await ctx.newPage();
 	await page.goto(link);
 	await expect(page.getByText(/invalid invite|not found/i).first(), what).toBeVisible({ timeout: 30_000 });
-	await expect(page.locator('input[name="name"]'), what).toHaveCount(0);
+	await expect(page.locator('ak-flow-executor input[name="name"]'), what).toHaveCount(0);
 	await ctx.close();
 }
 
@@ -438,8 +447,8 @@ test('A81: invitations survive link scanners, and resending (R43a, R43d)', async
 		await new Promise((r) => setTimeout(r, 1100)); // so the next code's email is newer
 	}
 	expect(codes[0], 'each browser has its own code').not.toBe(codes[1]);
-	await Promise.all(racers.map((p, i) => p.locator('input[name="code"]').fill(codes[i])));
-	await Promise.all(racers.map((p) => p.locator('button[type="submit"]').click()));
+	await Promise.all(racers.map((p, i) => p.locator('ak-flow-executor input[name="code"]').fill(codes[i])));
+	await Promise.all(racers.map((p) => p.locator('ak-flow-executor button[type="submit"]').click()));
 	const outcomes = await Promise.allSettled(racers.map((p) => inApp(p, app)));
 	expect(outcomes.filter((o) => o.status === 'fulfilled'), 'one browser finishes enrolment').toHaveLength(1);
 	await admin.goto('/admin/users');
@@ -474,14 +483,14 @@ test('A81: invitations survive link scanners, and resending (R43a, R43d)', async
 	}
 	const sixthSince = new Date();
 	const { ctx: sixth, page: sixthPage } = await run(6);
-	await expect(sixthPage.locator('input[name="name"]')).toBeVisible({ timeout: 30_000 });
-	await sixthPage.locator('input[name="name"]').fill('Run 6');
-	await sixthPage.locator('input[name="password"]').fill(passwordOf('Run 6'));
-	await sixthPage.locator('input[name="password_repeat"]').fill(passwordOf('Run 6'));
-	await sixthPage.locator('button[type="submit"]').click();
+	await expect(sixthPage.locator('ak-flow-executor input[name="name"]')).toBeVisible({ timeout: 30_000 });
+	await sixthPage.locator('ak-flow-executor input[name="name"]').fill('Run 6');
+	await sixthPage.locator('ak-flow-executor input[name="password"]').fill(passwordOf('Run 6'));
+	await sixthPage.locator('ak-flow-executor input[name="password_repeat"]').fill(passwordOf('Run 6'));
+	await sixthPage.locator('ak-flow-executor button[type="submit"]').click();
 	const wait = sixthPage.getByText(/sent 5 code emails in the last hour.*Try again after \d\d:\d\d UTC, in \d+ minutes?/);
 	await expect(wait, 'the sixth run is told when to try again').toBeVisible({ timeout: 30_000 });
-	await expect(sixthPage.locator('input[name="code"]')).toHaveCount(0);
+	await expect(sixthPage.locator('ak-flow-executor input[name="code"]')).toHaveCount(0);
 	const told = await wait.textContent();
 	await new Promise((r) => setTimeout(r, 15_000)); // longer than a code email takes
 	const sixthMail = (await (await request.get(`${MAILPIT}/api/v1/search`, { params: { query: `to:"${m}"` } })).json()) as { messages: { Created: string; Subject: string }[] };
@@ -509,7 +518,7 @@ async function signOutEverywhere(page: Page, request: APIRequestContext, app: st
 	// straight back in.
 	await page.goto('/');
 	await page.waitForURL((u) => u.origin !== app, { timeout: 30_000 });
-	await expect(page.locator('input[name="uidField"]'), 'Authentik asks for the sign-in again').toBeVisible({ timeout: 30_000 });
+	await expect(page.locator('ak-flow-executor input[name="uidField"]'), 'Authentik asks for the sign-in again').toBeVisible({ timeout: 30_000 });
 	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
 	console.log(`A117: opening the app after signing out, Authentik asked for the sign-in again at ${new URL(page.url()).pathname}`);
 }
