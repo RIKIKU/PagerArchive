@@ -65,11 +65,12 @@ type Server struct {
 	AppURL          *url.URL
 	// AccountURL is where users change their name and password (Authentik).
 	AccountURL string
-	// PasskeyURL is Authentik's page for adding a passkey, which returns to
-	// the Profile; PasskeysURL is where the user's passkeys are listed and
-	// removed (R44d, ADR 0059).
-	PasskeyURL  string
-	PasskeysURL string
+	// PasskeySetupURL is Authentik's page for adding a passkey, which
+	// returns to the Profile. Profile's Add a passkey reaches it through
+	// /auth/passkey, which signs in first (R44d, ADR 0059). PasskeysURL is
+	// where the user's passkeys are listed and removed.
+	PasskeySetupURL string
+	PasskeysURL     string
 	// UI serves the browser app; nil serves none.
 	UI http.Handler
 	// Nightly is the retention and redaction job (R45).
@@ -164,6 +165,7 @@ func (s *Server) Handler() http.Handler {
 	// Any other /api/v1 path: 401 without a session, 404 with one.
 	handle("/api/", s.signedIn(func(w http.ResponseWriter, r *http.Request) { problem(w, http.StatusNotFound, "not found") }))
 	handle("GET /auth/login", http.HandlerFunc(s.login))
+	handle("GET /auth/passkey", http.HandlerFunc(s.passkey))
 	handle("GET /auth/callback", http.HandlerFunc(s.callback))
 	handle("POST /auth/logout", http.HandlerFunc(s.logout))
 	handle("GET /auth/end-session", http.HandlerFunc(s.endSession))

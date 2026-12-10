@@ -866,3 +866,107 @@ p.save()
 	authentikShell('from authentik.providers.oauth2.models import OAuth2Provider\nOAuth2Provider.objects.filter(name="A179 companion").delete()');
 	await ctx.close();
 });
+
+// A181 (R44d, ADR 0059): Profile's Add a passkey reaches Authentik's page
+// for it however long ago the person signed in. Authentik's own session
+// lasts as long as the browser's, so it can end while the app's goes on;
+// Authentik's page then refuses ("Flow does not apply to current user")
+// instead of asking for the sign-in. Profile's link goes through the app's
+// sign-in first: straight through while Authentik's session is live, the
+// sign-in asked for when it isn't, then on to the page and back to Profile.
+test('A181 adding a passkey from Profile signs in first when Authentik\'s session has ended', async ({ browser, browserName, request, baseURL }) => {
+	test.skip(browserName !== 'chromium', "a virtual authenticator is Chromium's (DevTools protocol)");
+	test.setTimeout(300_000);
+	const app = new URL(baseURL!).origin;
+
+	// A new user (invited by the first admin) enrols, in a browser with an
+	// authenticator, and is signed in to both the app and Authentik.
+	const admin = await (await browser.newContext()).newPage();
+	await admin.goto('/');
+	await admin.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+	const authentik = new URL(admin.url()).origin;
+	await answer(admin, 'uidField', OWNER);
+	await answer(admin, 'password', passwordOf('Owner Person'));
+	await inApp(admin, app);
+	const address = `passkey-a181-${Date.now()}@${DOMAIN}`; // its own on a retry
+	const link = await inviteFrom(admin, request, address);
+	const ctx = await browser.newContext();
+	const page = await ctx.newPage();
+	const authenticator = await virtualAuthenticator(page);
+	await page.goto(link);
+	await enrol(page, request, address, 'Later Passkey Person');
+	await inApp(page, app);
+	const devices = () => sqlOut('authentik', `SELECT count(*) FROM authentik_stages_authenticator_webauthn_webauthndevice d JOIN authentik_core_user u ON u.id = d.user_id WHERE u.email = '${address}'`);
+	// The pages the browser itself goes to (each hop of a redirect included).
+	const visited: string[] = [];
+	page.on('request', (r) => {
+		if (r.isNavigationRequest() && r.frame() === page.mainFrame()) visited.push(r.url());
+	});
+	const flowsVisited = () => visited.filter((u) => u.startsWith(`${authentik}/if/flow/`)).map((u) => new URL(u).pathname);
+	/** Ends only Authentik's browser session: every cookie but the app's own (both are on localhost). */
+	const endAuthentikSession = async () => {
+		const all = await ctx.cookies();
+		const ours = all.filter((c) => c.name.startsWith('pa_') || c.name === 'look');
+		await ctx.clearCookies();
+		await ctx.addCookies(ours);
+		return all.filter((c) => !ours.includes(c)).map((c) => c.name);
+	};
+
+	// Authentik's session ends; the app's goes on.
+	const cleared = await endAuthentikSession();
+	expect(cleared, "Authentik's session cookie").toContain('authentik_session');
+	expect((await ctx.request.get(`${app}/api/v1/me`)).status(), "still signed in to the app").toBe(200);
+	console.log(`A181: Authentik's cookies cleared (${cleared.join(', ')}); the app's session goes on`);
+	// The bug: Authentik's page, opened straight, refuses.
+	const setup = `${authentik}/if/flow/pagerarchive-passkey-setup/?${new URLSearchParams({ return: `${app}/account/profile` })}`;
+	await page.goto(setup);
+	await expect(page.getByText('Flow does not apply to current user')).toBeVisible({ timeout: 30_000 });
+	await endAuthentikSession();
+	// Profile's other link, Authentik's user settings, asks for the sign-in itself.
+	await page.goto('/account/profile');
+	await page.getByRole('region', { name: 'Passkeys' }).getByRole('link', { name: 'See or remove your passkeys' }).click();
+	await page.waitForURL((u) => u.origin === authentik && u.pathname.startsWith('/if/flow/'), { timeout: 30_000 });
+	await expect(page.locator('ak-flow-executor input[name="uidField"]'), "Authentik's sign-in, not a refusal").toBeVisible({ timeout: 30_000 });
+	console.log(`A181: with Authentik's session ended, "See or remove your passkeys" asks for the sign-in (${new URL(page.url()).pathname})`);
+	await endAuthentikSession();
+
+	// From Profile: asked to sign in, then the page, then back to Profile.
+	await page.goto('/account/profile');
+	const add = page.getByRole('region', { name: 'Passkeys' }).getByRole('link', { name: 'Add a passkey' });
+	await expect(add).toHaveAttribute('href', '/auth/passkey');
+	visited.length = 0;
+	await add.click();
+	await page.waitForURL((u) => u.origin === authentik && u.pathname === '/if/flow/pagerarchive-authentication/', { timeout: 30_000 });
+	await page.screenshot({ path: test.info().outputPath('a181-asked-to-sign-in.png') });
+	await answer(page, 'uidField', address);
+	await answer(page, 'password', passwordOf('Later Passkey Person'));
+	await page.waitForURL((u) => u.origin === app && u.pathname === '/account/profile', { timeout: 30_000 });
+	expect(flowsVisited(), 'the sign-in, then the page for adding a passkey').toEqual(expect.arrayContaining(['/if/flow/pagerarchive-authentication/', '/if/flow/pagerarchive-passkey-setup/']));
+	expect((await authenticator.passkeys()).length, 'the passkey made').toBe(1);
+	expect(devices()).toBe('1');
+	await expect(page.locator('dl')).toContainText(address);
+	console.log(`A181: with Authentik's session ended, Add a passkey went ${visited.map((u) => new URL(u).pathname).join(' -> ')}, made the passkey and came back to Profile`);
+
+	// The passkey signs them in.
+	await signOutOfApp(page, app);
+	await page.goto('/');
+	await page.waitForURL((u) => u.origin !== app, { timeout: 30_000 });
+	await passkeyAttempt(page);
+	await inApp(page, app);
+	expect(lastLoginMethod(address), 'signed in by passkey').toBe('auth_webauthn_pwl');
+	console.log('A181: signed out, then signed in with that passkey alone');
+
+	// With Authentik's session live: straight to the page, no sign-in asked.
+	await authenticator.lose(); // so this authenticator can make another for them
+	await page.goto('/account/profile');
+	visited.length = 0;
+	await page.getByRole('region', { name: 'Passkeys' }).getByRole('link', { name: 'Add a passkey' }).click();
+	await page.waitForURL((u) => u.origin === app && u.pathname === '/account/profile', { timeout: 30_000 });
+	expect(flowsVisited(), 'the page for adding a passkey').toContain('/if/flow/pagerarchive-passkey-setup/');
+	expect(flowsVisited(), 'no sign-in asked').not.toContain('/if/flow/pagerarchive-authentication/');
+	expect((await authenticator.passkeys()).length, 'the second passkey made').toBe(1);
+	expect(devices()).toBe('2');
+	console.log(`A181: with Authentik's session live, Add a passkey went ${visited.map((u) => new URL(u).pathname).join(' -> ')}, with no sign-in`);
+	await ctx.close();
+	await admin.context().close();
+});

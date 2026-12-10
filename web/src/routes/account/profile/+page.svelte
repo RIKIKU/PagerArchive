@@ -53,7 +53,8 @@
 			optional: your password keeps working, and "Forgot password" still gets you back in if you lose a passkey.
 		</p>
 		<div class="actions">
-			<a class="button secondary" href={meta.passkey_url}>Add a passkey</a>
+			<!-- Through the app's sign-in first (/auth/passkey): Authentik's page needs its own session. -->
+			<a class="button secondary" href={meta.passkey_url} data-sveltekit-reload>Add a passkey</a>
 			{#if meta.passkeys_url}<a class="button secondary" href={meta.passkeys_url}>See or remove your passkeys</a>{/if}
 		</div>
 		<p class="help">
