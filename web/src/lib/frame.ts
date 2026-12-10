@@ -57,6 +57,8 @@ const waitingName = (n: number) => (n > 0 ? `, ${plural(n, 'alias request', 'ali
 export const NEW_ENTRY = ', new in the last 4 hours';
 export const NEW_GROUP = ', new large event';
 export const NEW_FLYOUT = 'New large event, in the last 4 hours';
+// R77b: More's dot for a release the user hasn't opened yet, in words.
+export const NEW_RELEASE = ', new release notes';
 
 function entry(e: Entry, m: Marks): FrameEntry {
 	const out: FrameEntry = { href: e.href, label: e.label, svg: icons[e.icon], text: e.text, desktopOnly: e.desktopOnly };

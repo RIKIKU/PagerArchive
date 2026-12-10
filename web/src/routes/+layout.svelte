@@ -18,14 +18,15 @@
 	import { api, type Look, type Me, type Meta } from '#lib/api.ts';
 	import { albums, refreshAlbums } from '#lib/albums.svelte.ts';
 	import Crumbs from '#lib/Crumbs.svelte';
-	import { bottomCurrent, bottomEntries, menuCurrent, menuGroups, menuTop, moreGroups, NEW_GROUP, type Marks } from '#lib/frame.ts';
+	import { bottomCurrent, bottomEntries, menuCurrent, menuGroups, menuTop, moreGroups, NEW_GROUP, NEW_RELEASE, type Marks } from '#lib/frame.ts';
 	import { here } from '#lib/here.svelte.ts';
 	import { icons } from '#lib/icons.ts';
 	import { followLargeEventDot, largeEventDot } from '#lib/largeEventDot.svelte.ts';
 	import { list, listHref } from '#lib/listState.svelte.ts';
 	import ReceiverAlert from '#lib/ReceiverAlert.svelte';
-	import { releaseHref } from '#lib/release.ts';
+	import { lightUp, releaseHref } from '#lib/release.ts';
 	import ReleaseNotice from '#lib/ReleaseNotice.svelte';
+	import { forgetOthers, markRead, unreadFor } from '#lib/releaseUnread.svelte.ts';
 	import { menu as menuState, toggleGroup, toggleShrunk } from '#lib/menu.svelte.ts';
 	import { crumbs } from '#lib/nav.ts';
 	import SearchBox from '#lib/SearchBox.svelte';
@@ -106,13 +107,49 @@
 		const unfollowTopBar = followTopBar();
 		// R77c: the new-large-event dot, live.
 		const unfollowDot = signedOut ? () => {} : followLargeEventDot();
+		// R77b: a release the user hasn't opened yet. Opening its notes from
+		// anywhere (the version's tag, in the side menu or More) clears More's
+		// dot; until then, opening More lights up the tag in it, as the notice
+		// lit More, so the notes are found there.
+		const notes = (e: MouseEvent) => {
+			const v = version;
+			if (!v || !(e.target instanceof Element)) return;
+			const href = releaseHref(v);
+			if ([...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === href && a.contains(e.target as Node))) markRead();
+			else if (unreadFor(v) && e.target.closest('button[data-release-target]'))
+				// Once the sheet is open and laid out (WebKit scrolls nothing in
+				// a dialog in the frame it opens, nor with scrollIntoView).
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => {
+						const tag = [...document.querySelectorAll<HTMLElement>('dialog[open] a')].find((a) => a.getAttribute('href') === href);
+						if (!tag) return;
+						centre(tag);
+						lightUp(tag);
+					})
+				);
+		};
+		document.addEventListener('click', notes);
+		document.addEventListener('auxclick', notes);
 		return () => {
+			document.removeEventListener('click', notes);
+			document.removeEventListener('auxclick', notes);
 			window.removeEventListener('pagerarchive:meta', update);
 			unfollow();
 			unfollowTopBar();
 			unfollowDot();
 		};
 	});
+
+	/** Scrolls what holds el (More's sheet) to bring it to the middle, clear of the edge, so its ring shows. */
+	function centre(el: HTMLElement) {
+		for (let p = el.parentElement; p; p = p.parentElement) {
+			const o = getComputedStyle(p).overflowY;
+			if ((o !== 'auto' && o !== 'scroll') || p.scrollHeight <= p.clientHeight) continue;
+			const [a, b] = [el.getBoundingClientRect(), p.getBoundingClientRect()];
+			p.scrollTop += a.top + a.height / 2 - (b.top + b.height / 2);
+			return;
+		}
+	}
 
 	// R90 (ADR 0037): a release that came out while the app was open, found
 	// when it's brought back to the front (or within the hour), is loaded
@@ -174,6 +211,11 @@
 	const marks: Marks = $derived({ admin, waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
 	const home = $derived(listHref());
 	const version = $derived(meta?.version ?? '');
+	// R77b: More's dot while a release the user was told of goes unopened.
+	const releaseNew = $derived(unreadFor(version));
+	$effect(() => forgetOthers(version));
+	const moreDot = $derived(largeEventDot.on || releaseNew);
+	const moreSays = $derived(`${largeEventDot.on ? NEW_GROUP : ''}${releaseNew ? NEW_RELEASE : ''}`);
 	// An album's page keeps the Albums group open, listed yet or not.
 	const opened = $derived(path.startsWith('/albums/') ? { ...menuState.open, albums: true } : menuState.open);
 	// R77e, R77f: the switcher, when RadioArchive is set and the server says
@@ -249,8 +291,8 @@
 				entries={bottomEntries(home, mapHref)}
 				groups={moreGroups(marks)}
 				current={bottomCurrent(path, home, mapHref)}
-				moreDot={largeEventDot.on}
-				moreSays={largeEventDot.on ? NEW_GROUP : ''}
+				{moreDot}
+				{moreSays}
 				{version}
 				versionHref={version ? releaseHref(version) : undefined}
 			/>
