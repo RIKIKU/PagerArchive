@@ -8,6 +8,7 @@
 import { test, expect, type Browser, type Page, type APIRequestContext } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAILPIT = process.env.PA_MAILPIT_URL ?? 'http://localhost:8025';
@@ -865,6 +866,120 @@ p.save()
 	expect(sqlOut('authentik', `SELECT count(*) FROM authentik_stages_authenticator_webauthn_webauthndevice d JOIN authentik_core_user u ON u.id = d.user_id WHERE u.email = '${OWNER}'`)).toBe(String(cases.length));
 	authentikShell('from authentik.providers.oauth2.models import OAuth2Provider\nOAuth2Provider.objects.filter(name="A179 companion").delete()');
 	await ctx.close();
+});
+
+/** An #rrggbb colour as getComputedStyle writes it. */
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
+// A180 (R44e, ADR 0060): Authentik's pages wear ArchiveUx's look, from the
+// release package.json pins: the family's lockup (its mark beside the word
+// "Archive") with the line about the family on a panel of --accent-soft,
+// beside the form on a wide screen and a band over it on a phone, and the
+// tokens' colours in light and dark, read here from ArchiveUx's own
+// tokens.css. What Authentik shows of its own stays: the line naming the
+// app, and its background image. And axe finds nothing new on the sign-in
+// page, wide or on a phone, in either theme.
+test('A180 Authentik\'s sign-in page has ArchiveUx\'s look, keeps the app\'s name and the background, and passes axe', async ({ browser, baseURL }) => {
+	test.setTimeout(180_000);
+	const app = new URL(baseURL!).origin;
+	const tokens = readFileSync(join(process.cwd(), 'node_modules', 'archiveux', 'src', 'tokens.css'), 'utf8');
+	/** A Harbour colour token's light and dark values (the first in tokens.css is Harbour's). */
+	const pair = (name: string) => {
+		const m = new RegExp(`^\\s*${name}:\\s*light-dark\\((#[0-9a-f]{6}),\\s*(#[0-9a-f]{6})\\)`, 'im').exec(tokens);
+		expect(m, `${name} in archiveux/tokens.css`).toBeTruthy();
+		return { light: m![1], dark: m![2] };
+	};
+	const accent = pair('--accent');
+	const accentFg = pair('--accent-fg');
+	const accentSoft = pair('--accent-soft');
+	const accentSoftFg = pair('--accent-soft-fg');
+	const surface = pair('--surface');
+	// Nothing new from axe. Authentik's own markup has three findings with or
+	// without the look (measured on 2026.11 with the brand's CSS taken off):
+	// its required label's aria-required, its language picker's aria-label on
+	// a label, and the unlabelled fields of the hidden form it keeps for
+	// password managers. Any other finding, a contrast one above all, is the
+	// look's. (Without the look, Authentik's own dark button fails contrast
+	// too, 4.21:1; with it, it passes.)
+	const authentiks = [
+		'aria-allowed-attr: #interface-root,ak-stage-identification,.pf-c-form__label',
+		'aria-prohibited-attr: #interface-root,ak-locale-select,label[part="label"]',
+		'label: input[name="username"]; input[type="password"]; input[name="code"]'
+	];
+	const axe = async (page: Page, where: string) => {
+		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+		const found = results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join('; ')}`);
+		expect(found.filter((f) => !authentiks.includes(f)), `${where}: axe findings besides Authentik's own`).toEqual([]);
+		return found.length;
+	};
+	for (const scheme of ['light', 'dark'] as const) {
+		const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 800 } });
+		const page = await ctx.newPage();
+		await page.goto('/');
+		await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+		const flow = page.locator('ak-flow-executor');
+		await expect(flow.locator('input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+		await expect(page.locator('ak-loading-overlay, .ak-c-flow-overlay').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 });
+
+		// The lockup: this theme's, loaded, the mark (its square --accent) and
+		// the word (--accent-soft-fg) side by side, so far wider than high.
+		const logo = flow.locator('img.branding-logo');
+		await expect(logo).toHaveAttribute('src', new RegExp(`/static/dist/assets/archive/logo-${scheme}\\.svg\\?v=[0-9a-f]+$`));
+		await expect.poll(() => logo.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), 'the lockup loaded').toBe(true);
+		const ratio = await logo.evaluate((i: HTMLImageElement) => i.naturalWidth / i.naturalHeight);
+		expect(ratio, 'the mark and the word, not a lone mark').toBeGreaterThan(3);
+		const svg = await (await ctx.request.get(new URL((await logo.getAttribute('src'))!, page.url()).href)).text();
+		expect(svg, "the mark's square is the theme's --accent").toContain(`fill="${accent[scheme]}"`);
+		expect(svg, "the word is the theme's --accent-soft-fg").toContain(`stroke="${accentSoftFg[scheme]}"`);
+		// The tab's icon: the mark alone.
+		const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+		expect(icon, "the tab's icon").toMatch(/^\/static\/dist\/assets\/archive\/mark\.svg\?v=[0-9a-f]+$/);
+		expect((await ctx.request.get(new URL(icon!, page.url()).href)).status(), "the tab's icon loads").toBe(200);
+
+		// The panel, wide: --accent-soft, beside the form and as high, with the
+		// line about the family.
+		const panel = flow.locator('[part="branding"]');
+		const form = flow.locator('[part="challenge"]');
+		await expect(panel).toHaveCSS('background-color', rgb(accentSoft[scheme]));
+		const line = () => panel.evaluate((e) => getComputedStyle(e, '::after').content);
+		expect(await line(), 'the line about the family').toBe('"One account for every Archive app."');
+		let p = (await panel.boundingBox())!;
+		let f = (await form.boundingBox())!;
+		expect(p.x + p.width, 'wide: the panel is beside the form').toBeLessThanOrEqual(f.x + 1);
+		expect(Math.abs(p.y - f.y), 'wide: the panel and the form start together').toBeLessThan(1);
+		expect(Math.abs(p.height - f.height), 'wide: the panel is as high as the form').toBeLessThan(1);
+
+		// The tokens' colours: the primary button, and the form.
+		const button = flow.locator('button[type="submit"]');
+		await expect(button).toHaveCSS('background-color', rgb(accent[scheme]));
+		await expect(button).toHaveCSS('color', rgb(accentFg[scheme]));
+		await expect(form).toHaveCSS('background-color', rgb(surface[scheme]));
+
+		// Kept: the app's name, and Authentik's background image.
+		await expect(flow.getByText('Log in to continue to PagerArchive.')).toBeVisible();
+		const background = await page.evaluate(() => getComputedStyle(document.body, '::before').backgroundImage);
+		expect(background, "Authentik's background image").toMatch(/^url\(/);
+		const wide = await axe(page, `${scheme}, wide`);
+		await page.screenshot({ path: test.info().outputPath(`a180-signin-${scheme}-wide.png`) });
+
+		// A phone (RadioArchive's Android app shows this page in a Custom
+		// Tab): no side panel. The panel is a band across the top of the page,
+		// the form under it, still with the line about the family.
+		await page.setViewportSize({ width: 375, height: 760 });
+		await expect.poll(async () => Math.round((await panel.boundingBox())!.width), 'phone: the band spans the page').toBe(375);
+		p = (await panel.boundingBox())!;
+		f = (await form.boundingBox())!;
+		expect(p.y, 'phone: the band is at the top of the page').toBeLessThan(1);
+		expect(Math.abs(f.x - p.x), 'phone: the form is under the band, not beside it').toBeLessThan(1);
+		expect(Math.abs(f.width - p.width)).toBeLessThan(1);
+		expect(f.y, 'phone: the form is under the band').toBeGreaterThan(p.y + p.height / 2);
+		expect(await line(), 'phone: the line about the family').toBe('"One account for every Archive app."');
+		await expect(flow.getByText('Log in to continue to PagerArchive.')).toBeVisible();
+		const phone = await axe(page, `${scheme}, phone`);
+		await page.screenshot({ path: test.info().outputPath(`a180-signin-${scheme}-phone.png`) });
+		console.log(`A180 (${scheme}): the lockup ${await logo.getAttribute('src')} (${ratio.toFixed(1)}:1), the icon ${icon}, the panel ${accentSoft[scheme]} beside the form wide and a band over it on a phone, the button ${accent[scheme]} on ${accentFg[scheme]}, the form ${surface[scheme]}, the app's name and ${background.slice(0, 60)}…; axe: ${wide} findings wide and ${phone} on a phone, all Authentik's own`);
+		await ctx.close();
+	}
 });
 
 // A181 (R44d, ADR 0059): Profile's Add a passkey reaches Authentik's page
