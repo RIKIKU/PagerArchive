@@ -3741,6 +3741,7 @@ test('R77 R81 the version at the foot of the menu', async ({ browser, request },
 const NEW_RELEASE = '1.10.0';
 const NOTICE_TEXT = /^\s*New release! PagerArchive 1\.10\.0 is out: (tap|click) to see what's new\s*$/;
 const NOTES = `https://github.com/RIKIKU/PagerArchive/releases/tag/v${NEW_RELEASE}`;
+const WHATS_NEW = /^What's new in v1\.10\.0/;
 type Landing = { how: string; at: number; x: number; y: number; width: number; height: number; transform: string; target: string; box: { left: number; top: number; right: number; bottom: number } };
 
 /** A page signed in as the user, told by the stand-in that NEW_RELEASE is new to them. */
@@ -3849,7 +3850,7 @@ for (const width of [1280, 375]) {
 	test(`A125 a new release told, then into the version at ${width} px`, async ({ browser }, info) => {
 		test.setTimeout(180_000);
 		const report: string[] = [];
-		const target = width < 768 ? 'More' : `v${NEW_RELEASE}`;
+		const target = width < 768 ? 'More' : `What's new in v${NEW_RELEASE}`; // a desktop: the "What's new" row (ArchiveUx's whatsNew)
 		// Shown: the words, the link, announced politely, focus left alone.
 		{
 			const { page, notice, shownAt } = await newReleasePage(browser, width);
@@ -3931,7 +3932,7 @@ for (const width of [1280, 375]) {
 			await page.keyboard.press('Escape');
 			await expect(notice).toHaveCount(0);
 			const nav = page.getByRole('navigation', { name: 'Main' });
-			await expect(width < 768 ? nav.getByRole('button', { name: 'More' }) : nav.getByRole('link', { name: VERSION_TAG })).toBeFocused();
+			await expect(width < 768 ? nav.getByRole('button', { name: 'More' }) : nav.getByRole('link', { name: WHATS_NEW })).toBeFocused();
 			await page.context().close();
 		}
 		console.log(`A125 at ${width} px: ${report.join('; ')}; held by pointer, focus${width < 768 ? ' and finger' : ''}, its line waiting too; Esc sends it; reduced motion fades, its line still counting; axe clean, light and dark`);
@@ -3943,7 +3944,8 @@ for (const width of [1280, 375]) {
 // where the release's notes were): a tap or click anywhere on the notice, or
 // Enter or Space, opens the notes in a new tab; its close button, Esc and its
 // 12 seconds close it, opening nothing; gone unopened, More keeps a dot, and
-// opening More lights up the version's tag in it, until the notes are opened.
+// the "What's new in v1.10.0" row (first in More, in the side menu's foot on
+// a desktop, where the notice lands) has its dot, until the notes are opened.
 // Rows of the list lie behind it, so a tap that went through to them (WebKit
 // moves a tap to the nearest thing that takes clicks) would open a message.
 for (const width of [1280, 375]) {
@@ -3973,21 +3975,54 @@ for (const width of [1280, 375]) {
 			expect(await page.evaluate(() => location.pathname), `${what}: nothing behind it opened`).toBe('/');
 		};
 		const more = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^More/ });
-		/** Where the notes are found after it has gone: More's dot and name on a phone (the tag is in More), the tag at the menu's foot on a desktop. */
+		/** The "What's new in v1.10.0" row: first in More's sheet on a phone, in the side menu's foot on a desktop. */
+		const row = (page: Page) => (phone ? page.getByRole('dialog', { name: 'More' }) : page.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: WHATS_NEW });
+		/** The row unseen (its dot, ", new" in its name) or seen (neither). */
+		const rowIs = async (page: Page, unseen: boolean, what: string) => {
+			await expect(row(page), `${what}: the row's name`).toHaveAccessibleName(`What's new in v${NEW_RELEASE}${unseen ? ', new' : ''}`);
+			await expect(row(page).locator('.dot'), `${what}: the row's dot`).toHaveCount(unseen ? 1 : 0);
+		};
+		/** Where the notes are found after it has gone: More's dot and name on a phone (the row is in More), the row and its dot in the side menu on a desktop. */
 		const pointsToNotes = async (page: Page, what: string) => {
 			if (phone) {
 				await expect(more(page), `${what}: More says where the notes are`).toHaveAccessibleName('More, new release notes');
 				await expect(more(page).locator('.dot'), `${what}: More's dot`).toBeVisible();
-			} else await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: `Release notes for v${NEW_RELEASE}` }), `${what}: the tag`).toBeVisible();
+			} else {
+				await expect(row(page), `${what}: the row`).toBeVisible();
+				await rowIs(page, true, what);
+			}
 		};
-		/** More's sheet open, and its tag lit, held at its brightest for a screenshot. */
+		/** More's sheet open: the row first, in sight without scrolling, unseen and lit, held at its brightest for a screenshot. */
 		const openMore = async (page: Page) => {
 			await more(page).click();
-			const tag = page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: `Release notes for v${NEW_RELEASE}` });
-			await expect(tag, 'the tag in More lights up').toHaveClass(/release-landed/);
-			await expect(tag, 'the tag in More is in sight').toBeInViewport();
-			await tag.evaluate((el) => el.getAnimations().forEach((a) => (a.pause(), (a.currentTime = 0))));
-			return tag;
+			const r = row(page);
+			await expect(r, 'the row in More lights up').toHaveClass(/release-landed/);
+			await expect(r, 'the row is in sight').toBeInViewport({ ratio: 1 });
+			expect(await r.evaluate((el) => el.closest('dialog')!.scrollTop), 'without scrolling').toBe(0);
+			expect(await r.evaluate((el) => el.compareDocumentPosition(el.closest('dialog')!.querySelector('h3')!) & Node.DOCUMENT_POSITION_FOLLOWING), 'before the groups').toBeTruthy();
+			await rowIs(page, true, 'More open');
+			await r.evaluate((el) => el.getAnimations().forEach((a) => (a.pause(), (a.currentTime = 0))));
+			return r;
+		};
+		/** Opening the row opens the notes in a new tab and clears its dot (and More's), still after a reload. */
+		const opensFromRow = async (page: Page) => {
+			const [tab] = await Promise.all([page.context().waitForEvent('page'), row(page).click()]);
+			await tab.waitForLoadState();
+			expect(tab.url(), "the row: the release's notes").toBe(NOTES);
+			await tab.close();
+			if (phone) {
+				await expect(more(page), 'opened from the row: no dot on More').toHaveAccessibleName('More');
+				await more(page).click();
+			}
+			await rowIs(page, false, 'opened from the row');
+			await page.reload();
+			await waitLive(page);
+			if (phone) {
+				await expect(more(page), 'nor after a reload').toHaveAccessibleName('More');
+				await more(page).click();
+			}
+			await rowIs(page, false, 'after a reload');
+			await expect(page.getByTestId('release-notice')).toHaveCount(0);
 		};
 
 		// Shown, light and dark: the link is the whole notice but the close
@@ -4021,7 +4056,7 @@ for (const width of [1280, 375]) {
 				expect(await axeOf(page), `${colorScheme}: axe with More open`).toEqual([]);
 			} else {
 				const lit = page.locator('.release-landed');
-				await expect(lit, 'the tag lit').toHaveText(`v${NEW_RELEASE}`);
+				await expect(lit, 'the row lit').toHaveText(`What's new in v${NEW_RELEASE}`);
 				await lit.evaluate((el) => el.getAnimations().forEach((x) => (x.pause(), (x.currentTime = 0))));
 				await page.screenshot({ path: info.outputPath(`a182-menu-${width}-${colorScheme}.png`) });
 				expect(await axeOf(page), `${colorScheme}: axe after it went`).toEqual([]);
@@ -4033,7 +4068,11 @@ for (const width of [1280, 375]) {
 		{
 			const { page, notice } = await newReleasePage(browser, width);
 			await opens(page, 'a tap on its words', () => press(notice.locator('strong')));
-			if (phone) await expect(more(page), 'opened: no dot on More').toHaveAccessibleName('More');
+			if (phone) {
+				await expect(more(page), 'opened: no dot on More').toHaveAccessibleName('More');
+				await more(page).click();
+			}
+			await rowIs(page, false, 'opened from the notice');
 			await page.context().close();
 		}
 		{
@@ -4056,8 +4095,8 @@ for (const width of [1280, 375]) {
 			await pointsToNotes(page, 'Esc');
 			await page.context().close();
 		}
-		// Its 12 seconds close it; More's dot lasts a reload, and goes once the
-		// notes are opened from More's tag.
+		// Its 12 seconds close it; the dots last a reload, and go once the
+		// notes are opened from the "What's new" row.
 		{
 			const { page, shownAt } = await newReleasePage(browser, width);
 			await closes(page, 'its time', async () => {}, 15_000);
@@ -4065,25 +4104,14 @@ for (const width of [1280, 375]) {
 			expect(after, 'it stayed its 12 seconds').toBeGreaterThanOrEqual(11_950);
 			report.push(`closed by its time after ${Math.round(after)} ms`);
 			await pointsToNotes(page, 'its time');
-			if (phone) {
-				await page.reload();
-				await waitLive(page);
-				await pointsToNotes(page, 'after a reload');
-				const tag = await openMore(page);
-				const [tab] = await Promise.all([page.context().waitForEvent('page'), tag.click()]);
-				await tab.waitForLoadState();
-				expect(tab.url(), "More's tag: the release's notes").toBe(NOTES);
-				await tab.close();
-				await page.keyboard.press('Escape');
-				await expect(more(page), 'opened from More: no dot').toHaveAccessibleName('More');
-				await page.reload();
-				await waitLive(page);
-				await expect(more(page), 'nor after a reload').toHaveAccessibleName('More');
-				await expect(page.getByTestId('release-notice')).toHaveCount(0);
-			}
+			await page.reload();
+			await waitLive(page);
+			await pointsToNotes(page, 'after a reload');
+			if (phone) await openMore(page);
+			await opensFromRow(page);
 			await page.context().close();
 		}
-		console.log(`A182 at ${width} px: its words, a blank spot beside the close button, Enter and Space open the notes in a new tab; the close button (${phone ? 'tapped' : 'clicked'} at its edge), Esc and its time close it, opening nothing; ${report.join('; ')}; ${phone ? "More's dot and lit tag until the notes are opened, kept over a reload" : 'the tag at the foot of the menu lit'}; axe clean, light and dark`);
+		console.log(`A182 at ${width} px: its words, a blank spot beside the close button, Enter and Space open the notes in a new tab; the close button (${phone ? 'tapped' : 'clicked'} at its edge), Esc and its time close it, opening nothing; ${report.join('; ')}; ${phone ? "More's dot, and the \"What's new\" row first in More (in sight unscrolled, lit, its dot)" : "the \"What's new\" row in the side menu lit, with its dot"} until the notes are opened from it, kept over a reload; axe clean, light and dark`);
 	});
 }
 

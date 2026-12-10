@@ -8,10 +8,10 @@
 	// close button, a target of its own. After 12 seconds, counted down by a
 	// line along its foot (longer while a pointer or finger or focus is on it;
 	// at once when opened, closed or on Esc) it shrinks into what it's about:
-	// the version's tag at the foot of the side menu, or More on a phone,
-	// whichever is on screen, which then lights up (ArchiveUx's
-	// .release-landed). Gone unopened, More keeps a dot until the notes are
-	// opened (releaseUnread.svelte.ts). With reduced motion it fades where it
+	// the "What's new" row in the side menu, or More on a phone, whichever is
+	// on screen (ArchiveUx's data-release-target), which then lights up
+	// (.release-landed). Gone unopened, the row and More keep a dot until the
+	// notes are opened (releaseUnread.svelte.ts). With reduced motion it fades where it
 	// is instead. It's announced politely, and never takes focus.
 	import { onMount } from 'svelte';
 	import { Icon } from 'archiveux/components';
