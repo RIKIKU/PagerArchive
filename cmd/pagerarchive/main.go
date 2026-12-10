@@ -535,7 +535,7 @@ func serve(stderr io.Writer) error {
 		},
 		AppURL:                auth.appURL,
 		AccountURL:            auth.authentikURL.JoinPath("/if/user/").String() + "#/settings",
-		PasskeyURL:            passkeyAdd,
+		PasskeySetupURL:       passkeyAdd,
 		PasskeysURL:           passkeyManage,
 		Nightly:               job,
 		Reparse:               &worker.Progress,
@@ -848,7 +848,8 @@ func liveChannelsClient(radio, internal string, log *slog.Logger) (*livechannels
 }
 
 // passkeyURLs are Authentik's page for adding a passkey (R44d, ADR 0059),
-// which returns to the app's Profile afterwards, and Authentik's user
+// which returns to the app's Profile afterwards (Profile reaches it through
+// the app's /auth/passkey, which signs in first), and Authentik's user
 // settings, where the user's passkeys are listed and removed.
 func passkeyURLs(authentik, app *url.URL) (add, manage string) {
 	ret := url.Values{"return": {app.JoinPath("/account/profile").String()}}

@@ -145,7 +145,7 @@ After 5 wrong passwords or emailed codes for one account, Authentik refuses furt
 
 People can add a passkey and sign in with it alone, with no address or password typed (SPEC.md R44d, ADR 0059). It's optional: nobody is asked to, and for someone without one the sign-in page is unchanged. Nothing to set up: it comes with the blueprint, on a new install and on an upgrade.
 
-- **Adding one.** **Profile → Passkeys → Add a passkey** opens Authentik's page for it, which comes back to Profile. It makes a discoverable passkey on the person's device, phone or security key, with a fingerprint, face or PIN (user verification) required.
+- **Adding one.** **Profile → Passkeys → Add a passkey** signs in through Authentik first (straight through if Authentik's session is still live, else its sign-in page), then opens Authentik's page for it, which comes back to Profile. It makes a discoverable passkey on the person's device, phone or security key, with a fingerprint, face or PIN (user verification) required.
 - **Signing in with one.** On Authentik's sign-in page, choosing the email field makes the browser offer the passkey (its autofill). That skips the password page; the lock (above) still applies, and a deactivated account is refused.
 - **Removing one.** **Profile → See or remove your passkeys** opens Authentik's user settings at **Credentials** (`AUTHENTIK_URL/if/user/settings/credentials`), where passkeys are listed under MFA devices and deleted. The email device listed there is what password reset uses: leave it.
 - **A lost passkey.** Forgot-password, with its emailed code, sets a new password as before; then delete the lost passkey there.
@@ -157,7 +157,7 @@ People can add a passkey and sign in with it alone, with no address or password 
 AUTHENTIK_URL/if/flow/pagerarchive-passkey-setup/?return=https://radio.example.org/account
 ```
 
-- The slug is `pagerarchive-passkey-setup`; the person must be signed in to Authentik (they're sent to the sign-in first if not, and on to the page after).
+- The slug is `pagerarchive-passkey-setup`; the person must be signed in to Authentik. Authentik refuses the page ("Flow does not apply to current user") rather than asking for the sign-in, and its session lasts only as long as the browser's, so send the browser through your own OIDC sign-in first (it passes straight through when Authentik's session is live) and on to this page from its callback, as PagerArchive's own `/auth/passkey` does.
 - `return` is the URL to come back to when the passkey is made. It's followed only when it's a plain `http`/`https` URL, with no user name, whitespace, backslash, control or non-ASCII character, whose scheme, host and port are PagerArchive's (`APP_URL`) or those of an **exact** (`matching_mode: strict`) redirect URI of an OAuth2 provider that signs in with `pagerarchive-authentication`. So the companion app's own OIDC client, from its blueprint in `deploy/authentik/blueprints.d/`, already allows its site: no setting to add. A provider's regex redirect URIs never count.
 - Anything else (another site, a look-alike host, `//host`, `javascript:`, Authentik's own host) returns to PagerArchive's Profile instead, never elsewhere, so it can't be used as an open redirect. Without `return`, Authentik's own `next` (a path on Authentik's host, which Authentik's own pages pass) is kept, else it's Profile.
 - Removing is Authentik's, as above: link to `AUTHENTIK_URL/if/user/settings/credentials`.

@@ -131,6 +131,7 @@ func (e *env) get(path string, cookies ...*http.Cookie) *http.Response {
 type loginState struct {
 	State, Nonce string
 	Silent       bool
+	Passkey      bool
 }
 
 func readLoginCookie(t *testing.T, cs []*http.Cookie) (loginState, *http.Cookie) {
@@ -142,12 +143,12 @@ func readLoginCookie(t *testing.T, cs []*http.Cookie) (loginState, *http.Cookie)
 	b, err := base64.RawURLEncoding.DecodeString(c.Value)
 	var st struct {
 		S, N string
-		Q    bool
+		Q, P bool
 	}
 	if err != nil || json.Unmarshal(b, &st) != nil {
 		t.Fatalf("the sign-in cookie: %q", c.Value)
 	}
-	return loginState{State: st.S, Nonce: st.N, Silent: st.Q}, c
+	return loginState{State: st.S, Nonce: st.N, Silent: st.Q, Passkey: st.P}, c
 }
 
 // A149 (R92c): beside RadioArchive, the first sign-in of a browser session

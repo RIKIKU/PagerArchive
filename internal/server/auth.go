@@ -255,6 +255,9 @@ type loginState struct {
 	Return   string `json:"r"`
 	// Silent is the silent sign-in check (R92c): sent with prompt=none.
 	Silent bool `json:"q,omitempty"`
+	// Passkey is the sign-in before adding a passkey (R44d): it ends on
+	// Authentik's page for that instead of Return.
+	Passkey bool `json:"p,omitempty"`
 }
 
 // signInFailed sends the browser to the app's sign-in page with a reason.
@@ -270,7 +273,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := loginState{State: randomString(), Nonce: randomString(), Verifier: oauth2.GenerateVerifier(), Return: localPath(r.URL.Query().Get("return"))}
-	opts := []oauth2.AuthCodeOption{oidc.Nonce(st.Nonce), oauth2.S256ChallengeOption(st.Verifier)}
+	var opts []oauth2.AuthCodeOption
 	// R92c: beside RadioArchive, the first sign-in of a browser session
 	// first asks Authentik, without a prompt, whether it's already signed
 	// in. Marked before it's made, so it's made once whatever comes back.
@@ -280,6 +283,47 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, oauth2.SetAuthURLParam("prompt", "none"))
 		s.setCookie(w, silentCookie, "1", "/auth/", 0)
 	}
+	s.startSignIn(w, r, cfg, st, opts...)
+}
+
+// passkeyReturn is where adding a passkey from Profile comes back to.
+const passkeyReturn = "/account/profile"
+
+// passkeyLink is where Profile's Add a passkey goes (R44d), or "" when
+// there's no page for adding one.
+func (s *Server) passkeyLink() string {
+	if s.PasskeySetupURL == "" {
+		return ""
+	}
+	return "/auth/passkey"
+}
+
+// passkey starts Profile's Add a passkey (R44d, ADR 0059). Authentik's page
+// for it needs Authentik's own browser session, which can end (with the
+// browser, its sign-in's session_duration being 0) while the app's goes on;
+// Authentik then refuses the page instead of asking the person to sign in.
+// So it goes through a normal sign-in first, which passes straight through
+// while Authentik's session is live and asks for the sign-in otherwise, and
+// the callback sends the browser on to the page. The page's return is fixed
+// (Profile), set by the server.
+func (s *Server) passkey(w http.ResponseWriter, r *http.Request) {
+	if s.PasskeySetupURL == "" {
+		http.NotFound(w, r)
+		return
+	}
+	cfg, _, err := s.OIDC.setup()
+	if err != nil {
+		s.Log.Error("oidc discovery", "error", err.Error())
+		signInFailed(w, r, "directory_unavailable")
+		return
+	}
+	s.startSignIn(w, r, cfg, loginState{State: randomString(), Nonce: randomString(), Verifier: oauth2.GenerateVerifier(), Return: passkeyReturn, Passkey: true})
+}
+
+// startSignIn keeps st in the sign-in cookie and sends the browser to
+// Authentik's authorize endpoint, with st's nonce and PKCE challenge.
+func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request, cfg *oauth2.Config, st loginState, opts ...oauth2.AuthCodeOption) {
+	opts = append([]oauth2.AuthCodeOption{oidc.Nonce(st.Nonce), oauth2.S256ChallengeOption(st.Verifier)}, opts...)
 	b, _ := json.Marshal(st)
 	s.setCookie(w, loginCookie, base64.RawURLEncoding.EncodeToString(b), "/auth/", 10*time.Minute)
 	http.Redirect(w, r, cfg.AuthCodeURL(st.State, opts...), http.StatusFound)
@@ -387,6 +431,17 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	// look cookie, so both apps' next pages are drawn in it.
 	s.setLookCookie(w, pickLook("", u.Look))
 	s.Log.Info("signed in", "user", u.ID)
+	if st.Passkey && s.PasskeySetupURL != "" {
+		// R44d: the new session replaces the one Add a passkey was opened
+		// from, so the app's session and Authentik's are the same person's.
+		if old, err := r.Cookie(sessionCookie); err == nil && old.Value != token {
+			if _, err := s.Accounts.EndSession(r.Context(), old.Value); err != nil {
+				s.Log.Warn("passkey sign-in: the previous session wasn't ended", "error", err.Error())
+			}
+		}
+		http.Redirect(w, r, s.PasskeySetupURL, http.StatusSeeOther)
+		return
+	}
 	// Checked again here: the cookie may be from before an upgrade.
 	http.Redirect(w, r, localPath(st.Return), http.StatusSeeOther)
 }
