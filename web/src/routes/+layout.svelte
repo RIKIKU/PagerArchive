@@ -18,14 +18,15 @@
 	import { api, type Look, type Me, type Meta } from '#lib/api.ts';
 	import { albums, refreshAlbums } from '#lib/albums.svelte.ts';
 	import Crumbs from '#lib/Crumbs.svelte';
-	import { bottomCurrent, bottomEntries, menuCurrent, menuGroups, menuTop, moreGroups, NEW_GROUP, type Marks } from '#lib/frame.ts';
+	import { bottomCurrent, bottomEntries, menuCurrent, menuGroups, menuTop, moreGroups, NEW_GROUP, NEW_RELEASE, type Marks } from '#lib/frame.ts';
 	import { here } from '#lib/here.svelte.ts';
 	import { icons } from '#lib/icons.ts';
 	import { followLargeEventDot, largeEventDot } from '#lib/largeEventDot.svelte.ts';
 	import { list, listHref } from '#lib/listState.svelte.ts';
 	import ReceiverAlert from '#lib/ReceiverAlert.svelte';
-	import { releaseHref } from '#lib/release.ts';
+	import { lightUp, releaseHref } from '#lib/release.ts';
 	import ReleaseNotice from '#lib/ReleaseNotice.svelte';
+	import { forgetOthers, markRead, unreadFor } from '#lib/releaseUnread.svelte.ts';
 	import { menu as menuState, toggleGroup, toggleShrunk } from '#lib/menu.svelte.ts';
 	import { crumbs } from '#lib/nav.ts';
 	import SearchBox from '#lib/SearchBox.svelte';
@@ -106,7 +107,29 @@
 		const unfollowTopBar = followTopBar();
 		// R77c: the new-large-event dot, live.
 		const unfollowDot = signedOut ? () => {} : followLargeEventDot();
+		// R77b: a release the user hasn't opened yet. Opening its notes from
+		// anywhere (the "What's new" row, or the version's tag, in the side
+		// menu or More) clears the dots; until then, opening More lights up the
+		// row at the top of its sheet, as the notice lit More.
+		const notes = (e: MouseEvent) => {
+			const v = version;
+			if (!v || !(e.target instanceof Element)) return;
+			const href = releaseHref(v);
+			if ([...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === href && a.contains(e.target as Node))) markRead();
+			else if (unreadFor(v) && e.target.closest('button[data-release-target]'))
+				// Once the sheet is open and laid out.
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => {
+						const row = document.querySelector<HTMLElement>('dialog[open] [data-whats-new]');
+						if (row) lightUp(row);
+					})
+				);
+		};
+		document.addEventListener('click', notes);
+		document.addEventListener('auxclick', notes);
 		return () => {
+			document.removeEventListener('click', notes);
+			document.removeEventListener('auxclick', notes);
 			window.removeEventListener('pagerarchive:meta', update);
 			unfollow();
 			unfollowTopBar();
@@ -174,6 +197,15 @@
 	const marks: Marks = $derived({ admin, waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
 	const home = $derived(listHref());
 	const version = $derived(meta?.version ?? '');
+	// R77b: More's dot while a release the user was told of goes unopened.
+	const releaseNew = $derived(unreadFor(version));
+	$effect(() => forgetOthers(version));
+	const moreDot = $derived(largeEventDot.on || releaseNew);
+	const moreSays = $derived(`${largeEventDot.on ? NEW_GROUP : ''}${releaseNew ? NEW_RELEASE : ''}`);
+	// R77b: "What's new in v1.36.0" in the side menu's foot and first in More,
+	// with its dot until the notes are opened; a release only (a build that
+	// isn't one has no notes of its own).
+	const whatsNew = $derived(/^\d+\.\d+\.\d+$/.test(version) ? { href: releaseHref(version), version, unseen: releaseNew, onopen: markRead } : null);
 	// An album's page keeps the Albums group open, listed yet or not.
 	const opened = $derived(path.startsWith('/albums/') ? { ...menuState.open, albums: true } : menuState.open);
 	// R77e, R77f: the switcher, when RadioArchive is set and the server says
@@ -217,6 +249,7 @@
 				onshrink={toggleShrunk}
 				{version}
 				versionHref={version ? releaseHref(version) : undefined}
+				{whatsNew}
 			>
 				{#snippet foot({ shrunk }: { shrunk: boolean })}
 					{#if admin && quiet > 0}<ReceiverAlert {quiet} {shrunk} />{/if}
@@ -249,10 +282,11 @@
 				entries={bottomEntries(home, mapHref)}
 				groups={moreGroups(marks)}
 				current={bottomCurrent(path, home, mapHref)}
-				moreDot={largeEventDot.on}
-				moreSays={largeEventDot.on ? NEW_GROUP : ''}
+				{moreDot}
+				{moreSays}
 				{version}
 				versionHref={version ? releaseHref(version) : undefined}
+				{whatsNew}
 			/>
 		{/snippet}
 		{@render children()}
