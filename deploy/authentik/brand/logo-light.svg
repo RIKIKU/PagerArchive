@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 129.26 32" width="129.26" height="32">
+	<!-- Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.8.3: do not edit by hand (R44e). -->
+	<rect width="32" height="32" rx="7" fill="#1b6a46"/>
+	<path fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.4 25.5L16 11L22.6 25.5M11.78 20.28H20.22M11.06 8.37A5.6 5.6 0 0 0 11.06 13.63M20.94 8.37A5.6 5.6 0 0 1 20.94 13.63M7.69 6.2A9.6 9.6 0 0 0 7.69 15.8M24.31 6.2A9.6 9.6 0 0 1 24.31 15.8"/>
+	<g transform="translate(42 1)">
+		<path fill="none" stroke="#0d3a25" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M1.2 22.8L8.3 7.2L15.4 22.8M3.76 17.18H12.84M19.8 12.7V22.8M19.8 17.5C19.8 14.3 22.2 12.7 25.4 12.7M38.26 14.27A5.2 5.2 0 1 0 38.26 21.23M42.56 7.2V22.8M42.56 22.8V17.8A5.1 5.1 0 0 1 52.76 17.8V22.8M57.66 12.7V22.8M62.06 12.7L67.06 22.8L72.06 12.7M75.66 17.75H86.06A5.2 5.2 0 1 0 84.85 21.09"/>
+		<circle cx="57.66" cy="7.8" r="1.44" fill="#1b6a46"/>
+	</g>
+</svg>
