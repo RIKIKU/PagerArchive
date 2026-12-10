@@ -41,7 +41,7 @@ x-authentik: &authentik
   # so a release's new files take effect (R84a, ADR 0019). A test checks it
   # and prints the right value.
   labels:
-    pagerarchive.config: "d4b742e90cd97f50"
+    pagerarchive.config: "9ab49b2967a3e418"
   environment:
     AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in .env}
     # The database's own name, besides `db` (R92d): Authentik can also be on
@@ -86,11 +86,13 @@ x-authentik: &authentik
     - ./deploy/authentik/templates/pagerarchive/code.txt:/templates/pagerarchive/code.txt:ro
     - ./deploy/authentik/templates/pagerarchive/invitation.html:/templates/pagerarchive/invitation.html:ro
     - ./deploy/authentik/templates/pagerarchive/invitation.txt:/templates/pagerarchive/invitation.txt:ro
-    # The sign-in card's mark, light and dark (R44e), written from ArchiveUx
-    # by web/scripts/authentik-brand.mjs: in Authentik's own static folder,
+    # The family's lockup on the sign-in card, light and dark, and the mark
+    # alone, the tab's icon (R44e), written from ArchiveUx by
+    # web/scripts/authentik-brand.mjs: in Authentik's own static folder,
     # which it serves at /static/dist/, so the brand names them by path.
     - ./deploy/authentik/brand/logo-light.svg:/web/dist/assets/archive/logo-light.svg:ro
     - ./deploy/authentik/brand/logo-dark.svg:/web/dist/assets/archive/logo-dark.svg:ro
+    - ./deploy/authentik/brand/mark.svg:/web/dist/assets/archive/mark.svg:ro
   depends_on:
     db:
       condition: service_healthy
