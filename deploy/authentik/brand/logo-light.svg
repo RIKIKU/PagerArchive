@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 129.26 32" width="129.26" height="32">
-	<!-- Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.8.3: do not edit by hand (R44e). -->
+	<!-- Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.9.0: do not edit by hand (R44e). -->
 	<rect width="32" height="32" rx="7" fill="#1b6a46"/>
 	<path fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.4 25.5L16 11L22.6 25.5M11.78 20.28H20.22M11.06 8.37A5.6 5.6 0 0 0 11.06 13.63M20.94 8.37A5.6 5.6 0 0 1 20.94 13.63M7.69 6.2A9.6 9.6 0 0 0 7.69 15.8M24.31 6.2A9.6 9.6 0 0 1 24.31 15.8"/>
 	<g transform="translate(42 1)">

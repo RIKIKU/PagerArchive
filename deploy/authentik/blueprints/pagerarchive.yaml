@@ -974,10 +974,10 @@ entries:
       # The ArchiveUx look (R44e, ADR 0060). Authentik's background images
       # are left as they are: neither the brand's nor a flow's is set here.
       # brand: written by web/scripts/authentik-brand.mjs from ArchiveUx's tokens; do not edit by hand (R44e)
-      branding_logo: /static/dist/assets/archive/logo-%(theme)s.svg?v=b8d2885d84fe
-      branding_favicon: /static/dist/assets/archive/mark.svg?v=b8d2885d84fe
+      branding_logo: /static/dist/assets/archive/logo-%(theme)s.svg?v=ce113867085a
+      branding_favicon: /static/dist/assets/archive/mark.svg?v=ce113867085a
       branding_custom_css: |
-        /* Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.8.3's tokens: do not edit by hand (R44e). */
+        /* Written by web/scripts/authentik-brand.mjs from ArchiveUx 0.9.0's tokens: do not edit by hand (R44e). */
         :root,
         :host {
         	--bg: light-dark(#f6f8f7, #0f1614);
