@@ -1085,3 +1085,206 @@ test('A181 adding a passkey from Profile signs in first when Authentik\'s sessio
 	await ctx.close();
 	await admin.context().close();
 });
+
+// A183 (R44e, ADR 0060; owner, 2026-12-11): the form's side of the sign-in
+// card has its fill on every one of Authentik's pages, not only on most. The
+// owner found "Stay signed in?" (Authentik's user_login stage) with its
+// heading, its user and its buttons on the background picture: Authentik
+// marks a stage's element part="challenge" only for its "standard" stages,
+// and the user_login stage isn't one. So for every stage the blueprint's
+// flows show (enrolment, the code, "Stay signed in?" after a password and
+// after a passkey, the sign-in and its password with "Not you?", adding a
+// passkey, the device code, "Your details", the password reset, and the
+// refusals), at 1,280, 800 (the panel a band over the form) and 375 px,
+// light and dark, the first coloured thing behind the stage's heading,
+// inside the card, is --surface. And on every frame while Authentik swaps
+// one stage for the next (its loading card between them too), the form's
+// side is never without a fill.
+test('A183 every one of Authentik\'s pages has the form\'s fill behind its heading, while it changes too', async ({ browser, browserName, request, baseURL }) => {
+	test.setTimeout(420_000);
+	const app = new URL(baseURL!).origin;
+	const tokens = readFileSync(join(process.cwd(), 'node_modules', 'archiveux', 'src', 'tokens.css'), 'utf8');
+	const m = /^\s*--surface:\s*light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)/im.exec(tokens);
+	expect(m, '--surface in archiveux/tokens.css').toBeTruthy();
+	const surface = { light: rgb(m![1]), dark: rgb(m![2]) };
+
+	/**
+	 * The stage's heading (the card's title, Authentik's first visible
+	 * .pf-c-title, through every shadow root) and the first background colour
+	 * behind it, walking out through slots and shadow hosts as far as the
+	 * card (.pf-c-login__main): "none" if there's none inside the card.
+	 */
+	const behindHeading = (page: Page) =>
+		page.evaluate(() => {
+			const main = document.querySelector('ak-flow-executor')?.shadowRoot?.querySelector('.pf-c-login__main');
+			if (!main) return { heading: '', fill: 'no card', on: '' };
+			const all = (r: ParentNode): Element[] => [...r.querySelectorAll('*')].flatMap((e) => [e, ...(e.shadowRoot ? all(e.shadowRoot) : [])]);
+			const heading = all(main).find((e) => /^H[1-3]$/.test(e.tagName) && e.classList.contains('pf-c-title') && e.getClientRects().length > 0);
+			for (let e: Element | null = heading ?? null; e; ) {
+				const bg = getComputedStyle(e).backgroundColor;
+				if (bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') return { heading: heading!.textContent!.trim(), fill: bg, on: e.tagName.toLowerCase() };
+				if (e === main) break;
+				e = (e as HTMLElement).assignedSlot ?? e.parentElement ?? ((e.getRootNode() as ShadowRoot).host || null);
+			}
+			return { heading: heading?.textContent?.trim() ?? '', fill: 'none', on: '' };
+		});
+
+	// While Authentik swaps stages: every frame, the stage's element (the
+	// card's child after the panel) and what's behind it, as far as the card.
+	const unfilled = new Set<string>();
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+	await ctx.exposeBinding('a183Unfilled', (_, tag: string) => void unfilled.add(tag));
+	await ctx.addInitScript(() => {
+		const tick = () => {
+			const main = document.querySelector('ak-flow-executor')?.shadowRoot?.querySelector('.pf-c-login__main');
+			const stage = main && [...main.children].filter((c) => !c.matches('[part="branding"], slot')).pop();
+			if (main && stage && stage.getBoundingClientRect().width > 0) {
+				let filled = false;
+				for (let e: Element | null = stage; e && !filled; e = e === main ? null : e.parentElement) filled = !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(getComputedStyle(e).backgroundColor);
+				// Only once the brand's CSS is in the card: before Authentik has
+				// adopted it (a page's first frames), no rule of ours can apply.
+				const branded = getComputedStyle(main).getPropertyValue('--surface').trim() !== '';
+				if (!filled && branded) (window as unknown as { a183Unfilled: (t: string) => void }).a183Unfilled(`${stage.tagName.toLowerCase()} on ${location.pathname}`);
+			}
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+		// Adding a passkey waits here until the test has looked at the page.
+		const create = navigator.credentials?.create?.bind(navigator.credentials);
+		if (create) navigator.credentials.create = async (o) => { await new Promise<void>((r) => ((window as unknown as { a183Release: () => void }).a183Release = r)); return create(o); };
+	});
+	const page = await ctx.newPage();
+	const flow = page.locator('ak-flow-executor');
+	const checked: string[] = [];
+	const settled = async (text: string | RegExp) => {
+		await expect(flow.getByText(text).first()).toBeVisible({ timeout: 30_000 });
+		await expect(page.locator('ak-loading-overlay, .ak-c-flow-overlay').filter({ visible: true })).toHaveCount(0, { timeout: 30_000 });
+	};
+	/** The stage now shown, in light and dark at both widths: --surface behind its heading. */
+	const check = async (name: string, text: string | RegExp) => {
+		await settled(text);
+		const seen: string[] = [];
+		for (const scheme of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: scheme });
+			for (const width of [1280, 800, 375]) {
+				await page.setViewportSize({ width, height: width > 400 ? 800 : 760 });
+				// Authentik redraws for the theme and the width: a moment, then judge.
+				await expect.poll(async () => (await behindHeading(page)).fill, { timeout: 5_000 }).toBe(surface[scheme]).catch(() => {});
+				const got = await behindHeading(page);
+				expect.soft(got.fill, `${name}, ${scheme}, ${width} px: --surface behind "${got.heading}"`).toBe(surface[scheme]);
+				seen.push(`${scheme} ${width}: ${got.fill} on ${got.on || 'nothing'}`);
+				await page.screenshot({ path: test.info().outputPath(`a183-${name}-${scheme}-${width}.png`) });
+			}
+		}
+		await page.emulateMedia({ colorScheme: 'light' });
+		await page.setViewportSize({ width: 1280, height: 800 });
+		checked.push(name);
+		console.log(`A183 (${browserName}) ${name} ("${(await behindHeading(page)).heading}"): ${seen.join('; ')}`);
+	};
+	const submit = () => flow.locator('button[type="submit"]').first().click();
+
+	// "Stay signed in?" is shown only when the login stage offers to keep the
+	// session longer (its remember_me_offset): offered for this test only.
+	// Saved, not updated, so Authentik drops the flow plans it has cached.
+	const offer = (offset: string) => authentikShell(`from authentik.stages.user_login.models import UserLoginStage as S\ns = S.objects.get(name="pagerarchive-login")\ns.remember_me_offset = "${offset}"\ns.save()`);
+	const admin = await signIn(browser, app, OWNER, 'Owner Person');
+	const address = `alex.example.${browserName[0]}${Date.now().toString(36)}@${DOMAIN}`; // made up; its own on a retry
+	const name = 'Alex Example';
+	const link = await inviteFrom(admin, request, address);
+	offer('days=30');
+	try {
+		// Enrolment: name and password, the emailed code, then "Stay signed in?".
+		await page.goto(link);
+		await check('enrolment', 'Name');
+		const since = new Date(Date.now() - 2000);
+		await flow.locator('input[name="name"]').fill(name);
+		await flow.locator('input[name="password"]').fill(passwordOf(name));
+		await flow.locator('input[name="password_repeat"]').fill(passwordOf(name));
+		await submit();
+		await expect(flow.locator('input[name="code"]')).toBeVisible({ timeout: 30_000 });
+		await check('enrolment-code', /code/i);
+		await flow.locator('input[name="code"]').fill(/\b\d{6}\b/.exec(await mail(request, address, 'code', since))![0]);
+		await submit();
+		await check('stay-signed-in-enrolment', 'Stay signed in?');
+		await flow.getByRole('button', { name: 'No' }).click();
+		await inApp(page, app);
+
+		// The sign-in: the address, the password with "Not you?", back to the
+		// address, then "Stay signed in?" after the password.
+		await signOutOfApp(page, app);
+		await page.goto('/');
+		await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+		const authentik = new URL(page.url()).origin;
+		await expect(flow.locator('input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+		await check('sign-in', 'Log in to continue to PagerArchive.');
+		await answer(page, 'uidField', address);
+		await expect(flow.locator('input[name="password"]')).toBeVisible({ timeout: 30_000 });
+		await check('password', 'Not you?');
+		await flow.getByText('Not you?').click();
+		await expect(flow.locator('input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+		await check('sign-in-not-you', 'Log in to continue to PagerArchive.');
+		await answer(page, 'uidField', address);
+		await answer(page, 'password', passwordOf(name));
+		await check('stay-signed-in', 'Stay signed in?');
+		await flow.getByRole('button', { name: 'No' }).click();
+		await inApp(page, app);
+
+		// Adding a passkey, from Profile (/auth/passkey): its page, held until
+		// looked at. Only Chromium has a virtual authenticator to finish it.
+		const authenticator = browserName === 'chromium' ? await virtualAuthenticator(page) : null;
+		await page.goto('/account/profile');
+		await page.getByRole('region', { name: 'Passkeys' }).getByRole('link', { name: 'Add a passkey' }).click();
+		await page.waitForURL((u) => u.origin === authentik && u.pathname === '/if/flow/pagerarchive-passkey-setup/', { timeout: 30_000 });
+		await check('add-a-passkey', 'Add a passkey');
+		if (authenticator) {
+			await page.evaluate(() => (window as unknown as { a183Release: () => void }).a183Release());
+			await page.waitForURL((u) => u.origin === app && u.pathname === '/account/profile', { timeout: 30_000 });
+			expect((await authenticator.passkeys()).length, 'the passkey made').toBe(1);
+			// "Stay signed in?" after the passkey.
+			await signOutOfApp(page, app);
+			await page.goto('/');
+			await page.waitForURL((u) => u.origin !== app, { timeout: 30_000 });
+			await passkeyAttempt(page);
+			await check('stay-signed-in-passkey', 'Stay signed in?');
+			await flow.getByRole('button', { name: 'No' }).click();
+			await inApp(page, app);
+		}
+
+		// Signed in: the device code page (R60) and "Your details".
+		await page.goto(`${authentik}/device`);
+		await check('device-code', 'Sign in PowerShell');
+		await page.goto(`${authentik}/if/flow/pagerarchive-user-settings/`);
+		await check('your-details', 'Your details');
+
+		// The refusals: the passkey page once Authentik's session has ended,
+		// and the used invitation.
+		const ours = (await ctx.cookies()).filter((c) => c.name.startsWith('pa_') || c.name === 'look');
+		await ctx.clearCookies();
+		await ctx.addCookies(ours);
+		await page.goto(`${authentik}/if/flow/pagerarchive-passkey-setup/`);
+		await check('refused-session-ended', 'Flow does not apply to current user');
+		await page.goto(link);
+		await check('refused-used-invitation', /invalid invite|not found|no longer works/i);
+
+		// The password reset: the address, the emailed code, the new password.
+		await ctx.clearCookies();
+		await page.goto('/');
+		await page.waitForURL((u) => u.origin !== app && u.pathname.startsWith('/if/flow/'));
+		await flow.getByRole('link', { name: /forgot/i }).click();
+		await expect(flow.locator('input[name="uidField"]')).toBeVisible({ timeout: 30_000 });
+		await check('reset', 'Reset your password');
+		const asked = new Date(Date.now() - 2000);
+		await answer(page, 'uidField', address);
+		await expect(flow.locator('input[name="code"]')).toBeVisible({ timeout: 30_000 });
+		await check('reset-code', 'Reset your password');
+		await answer(page, 'code', /\b\d{6}\b/.exec(await mail(request, address, 'code', asked))![0]);
+		await expect(flow.locator('input[name="password_repeat"]')).toBeVisible({ timeout: 30_000 });
+		await check('reset-password', 'Reset your password');
+	} finally {
+		offer('seconds=0');
+	}
+	expect([...unfilled], "stages whose form side had no fill on some frame while Authentik changed pages").toEqual([]);
+	console.log(`A183 (${browserName}): --surface behind the heading of ${checked.length} pages (${checked.join(', ')}), light and dark, 1,280, 800 and 375 px; no frame without the form's fill`);
+	await ctx.close();
+	await admin.context().close();
+});

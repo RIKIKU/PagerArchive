@@ -317,17 +317,24 @@ const rules = `
 	--ak-c-login__main--Color: var(--fg);
 }
 
-/* The card: the brand's panel, then the form. Each part has its own fill,
-   and the card rounds both and lifts them off the picture. */
+/* The card: the brand's panel, then the form. The card itself is the
+   form's colour, so the form's side has its fill on every page and while
+   one page gives way to the next; the panel has its own over it. The card
+   rounds both and lifts them off the picture.
+   The form is whatever the card holds besides the panel (and the empty
+   slot Authentik adds while it loads): the stage's own element, or the
+   loading card between stages. Not [part="challenge"]: Authentik marks
+   only some stages so ("Stay signed in?" isn't one). */
 .pf-c-login__main {
-	--pf-c-login__main--BackgroundColor: transparent;
+	--pf-c-login__main--BackgroundColor: var(--surface);
 	--ak-c-login__main--BoxShadow: var(--notice-shadow);
 	color: var(--fg);
+	background-color: var(--surface);
 	border-radius: var(--radius);
 	overflow: hidden;
 	font-family: var(--font-ui);
 }
-[part="challenge"] {
+.pf-c-login__main > :not([part="branding"], slot) {
 	position: relative;
 	background-color: var(--surface);
 }
@@ -534,7 +541,7 @@ a:hover,
 		font-weight: var(--weight-strong);
 		text-align: start;
 	}
-	[part="challenge"] {
+	.pf-c-login__main > :not([part="branding"], slot) {
 		flex: 1 1 auto;
 		min-width: 0;
 	}
@@ -553,7 +560,7 @@ a:hover,
 	.pf-c-login__main-header.pf-c-brand {
 		padding-bottom: calc(var(--space-3xl) + var(--radius) * 2);
 	}
-	[part="challenge"] {
+	.pf-c-login__main > :not([part="branding"], slot) {
 		margin-top: calc(var(--radius) * -2);
 		border-radius: calc(var(--radius) * 2) calc(var(--radius) * 2) 0 0;
 	}
