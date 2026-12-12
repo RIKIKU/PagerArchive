@@ -8,7 +8,11 @@ package stations
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -224,7 +228,8 @@ func Normalize(s string) string {
 	return b.String()
 }
 
-// Matcher matches alias names to stations (R35j).
+// Matcher matches alias names to stations (R35j), and holds them as the
+// map's Stations layer draws them (R35k).
 type Matcher struct {
 	suffix *regexp.Regexp
 	byKey  map[string]Station
@@ -232,6 +237,11 @@ type Matcher struct {
 	Count int
 	// Attribution is the stations' credit, shown in the map's credits.
 	Attribution string
+	// Map is every station as a GeoJSON FeatureCollection of points, each
+	// with its name (R35k), and MapGzip the same gzipped. Version names
+	// them in the map's URL, so a browser keeps them until they change.
+	Map, MapGzip []byte
+	Version      string
 }
 
 // NewMatcher matches alias names against the file's stations. With a
@@ -245,7 +255,39 @@ func NewMatcher(f *File, suffix *regexp.Regexp, attribution string) *Matcher {
 		m.byKey[Normalize(s.Name)] = s
 	}
 	m.Count = len(m.byKey)
+	m.Map, m.MapGzip, m.Version = mapOf(f.Stations)
 	return m
+}
+
+// mapOf is the stations as the map's GeoJSON (R35k), in file order, gzipped
+// too, and its version: the first 16 hex digits of its SHA-256.
+func mapOf(list []Station) (plain, gz []byte, version string) {
+	type feature struct {
+		Type       string `json:"type"`
+		Properties struct {
+			Name string `json:"name"`
+		} `json:"properties"`
+		Geometry struct {
+			Type        string     `json:"type"`
+			Coordinates [2]float64 `json:"coordinates"`
+		} `json:"geometry"`
+	}
+	features := make([]feature, len(list))
+	for i, s := range list {
+		f := &features[i]
+		f.Type, f.Properties.Name = "Feature", s.Name
+		f.Geometry.Type, f.Geometry.Coordinates = "Point", [2]float64{s.Lon, s.Lat}
+	}
+	plain, _ = json.Marshal(struct {
+		Type     string    `json:"type"`
+		Features []feature `json:"features"`
+	}{"FeatureCollection", features})
+	var b bytes.Buffer
+	w, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+	_, _ = w.Write(plain)
+	_ = w.Close()
+	sum := sha256.Sum256(plain)
+	return plain, b.Bytes(), hex.EncodeToString(sum[:8])
 }
 
 // Match is the station an alias name names, and whether there is one: its

@@ -34,6 +34,16 @@
 	   apart from a placed point and an approximate one's ring. */
 	--map-station-dot: 4px;
 	--map-station-ring: 11px;
+	/* R35k: the Stations layer, every station as the printed map books
+	   mark one: a filled red square of this side, outlined in the
+	   background so it never looks like a high-priority page (a red too),
+	   and its name beside it from zoom 12 (MapView), drawn as the areas'
+	   labels are. The red is ArchiveUx's LED red, the same in both looks
+	   (its contrast on the street map: ADR 0062). */
+	--map-station-fill: var(--led-red);
+	--map-station-outline: var(--bg);
+	--map-station-size: 14px;
+	--map-station-label: var(--fg);
 	--map-cluster-distance: 36px;
 	--map-font: 'Noto Sans Medium';
 	--map-height-small: 16rem;
@@ -88,6 +98,16 @@
 	   apart from a placed point and an approximate one's ring. */
 	--map-station-dot: 4px;
 	--map-station-ring: 11px;
+	/* R35k: the Stations layer, every station as the printed map books
+	   mark one: a filled red square of this side, outlined in the
+	   background so it never looks like a high-priority page (a red too),
+	   and its name beside it from zoom 12 (MapView), drawn as the areas'
+	   labels are. The red is ArchiveUx's LED red, the same in both looks
+	   (its contrast on the street map: ADR 0062). */
+	--map-station-fill: var(--led-red);
+	--map-station-outline: var(--bg);
+	--map-station-size: 14px;
+	--map-station-label: var(--fg);
 	--map-cluster-distance: 36px;
 	--map-font: 'Noto Sans Medium';
 	--map-height-small: 16rem;

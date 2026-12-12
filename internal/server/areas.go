@@ -139,9 +139,7 @@ func (s *Server) getJobAreas(w http.ResponseWriter, r *http.Request) {
 }
 
 // mapAreas serves one layer's outlines and label points for the map, as
-// GeoJSON (R88c), gzipped for a browser that takes it. Asked for by its
-// version (?v=, from meta), it's kept for a year: a change of areas changes
-// the version. Asked for without it, the browser checks again each time.
+// GeoJSON (R88c): a change of areas changes the version.
 func (s *Server) mapAreas(w http.ResponseWriter, r *http.Request) {
 	var l *areas.Layer
 	for _, x := range s.shownAreas() {
@@ -153,12 +151,20 @@ func (s *Server) mapAreas(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusNotFound, "the network profile names no such areas")
 		return
 	}
-	etag := `"` + l.Version + `"`
+	serveMapData(w, r, l.Version, l.Map, l.MapGzip)
+}
+
+// serveMapData serves GeoJSON for the map at a version: an areas layer's
+// (R88c) or the stations' (R35k). Asked for by its version (?v=, from
+// meta), it's kept for a year; asked for without it, the browser checks
+// again each time (its ETag). Gzipped for a browser that takes it.
+func serveMapData(w http.ResponseWriter, r *http.Request, version string, plain, gz []byte) {
+	etag := `"` + version + `"`
 	h := w.Header()
 	h.Set("Content-Type", "application/geo+json")
 	h.Set("ETag", etag)
 	h.Set("Vary", "Accept-Encoding")
-	if r.URL.Query().Get("v") == l.Version {
+	if r.URL.Query().Get("v") == version {
 		h.Set("Cache-Control", "private, max-age=31536000, immutable")
 	} else {
 		h.Set("Cache-Control", "private, no-cache")
@@ -167,10 +173,10 @@ func (s *Server) mapAreas(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	body := l.Map
+	body := plain
 	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		h.Set("Content-Encoding", "gzip")
-		body = l.MapGzip
+		body = gz
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)

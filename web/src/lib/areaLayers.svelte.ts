@@ -4,6 +4,7 @@
 // in the browser's other tabs (the storage event). Storage that can't be
 // read or written leaves the choice working for this page's life. And each
 // layer's outlines, fetched once per version for every map this page opens.
+// The Stations layer (R35k) too, under its own key, with its points.
 
 import type { FeatureCollection } from 'geojson';
 
@@ -47,11 +48,53 @@ export function showArea(id: string, shown: boolean) {
 	changed++;
 }
 
+// R35k: the Stations layer is chosen the same way, under its own key (an
+// areas layer's id can be any name, "stations" too).
+const stationsKey = 'pagerarchive.map.stations';
+let stationsChosen: boolean | undefined;
+if (typeof window !== 'undefined') {
+	window.addEventListener('storage', (e) => {
+		if (e.key !== null && e.key !== stationsKey) return;
+		stationsChosen = undefined;
+		changed++;
+	});
+}
+
+/** Whether the Stations layer is shown on this browser's maps (by default, yes). */
+export function stationsShown(): boolean {
+	void changed;
+	if (stationsChosen !== undefined) return stationsChosen;
+	try {
+		return localStorage.getItem(stationsKey) !== 'hidden';
+	} catch {
+		return true;
+	}
+}
+
+/** Shows or hides the Stations layer on every map in this browser. */
+export function showStations(shown: boolean) {
+	stationsChosen = shown;
+	try {
+		localStorage.setItem(stationsKey, shown ? 'shown' : 'hidden');
+	} catch {
+		// Not remembered: this page's maps follow it all the same.
+	}
+	changed++;
+}
+
 const outlines = new Map<string, Promise<FeatureCollection>>();
 
 /** A layer's outlines at a version (R88c): fetched once, then the same for every map. */
 export function areaOutlines(id: string, version: string): Promise<FeatureCollection> {
-	const url = `/api/v1/map/areas/${encodeURIComponent(id)}?v=${encodeURIComponent(version)}`;
+	return mapData(`/api/v1/map/areas/${encodeURIComponent(id)}?v=${encodeURIComponent(version)}`);
+}
+
+/** The stations at a version (R35k): fetched once, then the same for every map. */
+export function stationPoints(version: string): Promise<FeatureCollection> {
+	return mapData(`/api/v1/map/stations?v=${encodeURIComponent(version)}`);
+}
+
+function mapData(url: string): Promise<FeatureCollection> {
 	let got = outlines.get(url);
 	if (!got) {
 		got = fetch(url).then((r) => {

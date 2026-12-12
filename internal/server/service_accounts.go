@@ -77,6 +77,7 @@ var serviceReads = map[string]serviceAccess{
 	"GET /api/v1/map":                     serviceAllowed,
 	"GET /api/v1/map/tiles.pmtiles":       serviceAllowed,
 	"GET /api/v1/map/areas/{layer}":       serviceAllowed,
+	"GET /api/v1/map/stations":            serviceAllowed,
 	"GET /api/v1/icons/{file}":            serviceAllowed,
 	"GET /api/v1/templates":               serviceAllowed,
 	"GET /api/v1/capcodes/unaliased":      serviceAllowed,

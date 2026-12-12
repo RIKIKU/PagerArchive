@@ -345,7 +345,7 @@ Two optional files in your profile directory add to the map (SPEC.md R88, R35j).
   Example Hill,-34.8340,-140.8700
   ```
 
-  A page the address dataset can't place, whose alias names one of these stations, is shown at the station on the map page, as a ring around a small dot, and listed as "Located at station, no address". Name the file in the network profile's `stations`, with the pattern that cuts an alias name down to the station's name:
+  A page the address dataset can't place, whose alias names one of these stations, is shown at the station on the map page, as a ring around a small dot, and listed as "Located at station, no address". Every station is also drawn as a small red square with its name, on a **Stations** layer the map's "Map layers" control turns on and off. Name the file in the network profile's `stations`, with the pattern that cuts an alias name down to the station's name:
 
   ```json
   "stations": { "path": "stations.csv", "alias_suffix": "(?i)\s+brigade\s+-\s+.*$", "attribution": "Stations: your data's credit" }

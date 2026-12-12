@@ -446,6 +446,7 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"GET /api/v1/map":                     s.mapMessages,
 		"GET /api/v1/map/tiles.pmtiles":       s.mapTiles,
 		"GET /api/v1/map/areas/{layer}":       s.mapAreas,
+		"GET /api/v1/map/stations":            s.mapStations,
 		"GET /api/v1/reports/capcode":         s.capcodeReport,
 		"GET /api/v1/reports/options":         s.reportOptions,
 		"GET /api/v1/reports/busiest":         s.busiestReport,
