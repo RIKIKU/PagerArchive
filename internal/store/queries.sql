@@ -531,7 +531,10 @@ WHERE (cardinality(sqlc.arg(only_ids)::bigint[]) = 0 OR m.id = ANY(sqlc.arg(only
        OR ('parse_failed' = ANY(sqlc.arg(flags)::text[]) AND m.parse_failed)
        OR ('address_unsplit' = ANY(sqlc.arg(flags)::text[]) AND m.address_unsplit)
        OR ('location_mismatch' = ANY(sqlc.arg(flags)::text[]) AND m.location_mismatch))
-  AND (NOT sqlc.arg(located)::bool OR m.location IS NOT NULL)
+  -- R35j: with located, a page that isn't placed is kept too when its alias
+  -- names a station (located_alias_ids, matched by the API; ADR 0061).
+  AND (NOT sqlc.arg(located)::bool OR m.location IS NOT NULL
+       OR m.alias_id = ANY(sqlc.arg(located_alias_ids)::bigint[]))
   -- R82, R87c: an album's or a large event's pages, looked up first in this
   -- query's own snapshot (Store.searchWith; ADR 0027), so the planner finds
   -- them by id (messages_pkey) and sorts them. From album_id or event_id

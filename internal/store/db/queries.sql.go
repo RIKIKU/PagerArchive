@@ -6917,28 +6917,31 @@ WHERE (cardinality($1::bigint[]) = 0 OR m.id = ANY($1::bigint[]))
        OR ('parse_failed' = ANY($37::text[]) AND m.parse_failed)
        OR ('address_unsplit' = ANY($37::text[]) AND m.address_unsplit)
        OR ('location_mismatch' = ANY($37::text[]) AND m.location_mismatch))
-  AND (NOT $38::bool OR m.location IS NOT NULL)
+  -- R35j: with located, a page that isn't placed is kept too when its alias
+  -- names a station (located_alias_ids, matched by the API; ADR 0061).
+  AND (NOT $38::bool OR m.location IS NOT NULL
+       OR m.alias_id = ANY($39::bigint[]))
   -- R82, R87c: an album's or a large event's pages, looked up first in this
   -- query's own snapshot (Store.searchWith; ADR 0027), so the planner finds
   -- them by id (messages_pkey) and sorts them. From album_id or event_id
   -- alone, an EXISTS behind an OR that it can't make a join, it read every
   -- newer page in order until it had a page of results: for an event or album
   -- with fewer pages, the whole table.
-  AND (NOT $39::bool OR m.id = ANY($40::bigint[]))
+  AND (NOT $40::bool OR m.id = ANY($41::bigint[]))
   -- R82: one album's messages. Only the album's owner is given it (ADR 0026).
-  AND ($41::bigint IS NULL
-       OR EXISTS (SELECT 1 FROM album_messages am WHERE am.album_id = $41::bigint AND am.message_id = m.id))
-  -- R87c: one large event's pages (ADR 0027).
   AND ($42::bigint IS NULL
-       OR EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.event_id = $42::bigint AND lem.message_id = m.id))
-  AND ($43::timestamptz IS NULL
-       OR (m.sent_at, m.id) < ($43, $44::bigint))
+       OR EXISTS (SELECT 1 FROM album_messages am WHERE am.album_id = $42::bigint AND am.message_id = m.id))
+  -- R87c: one large event's pages (ADR 0027).
+  AND ($43::bigint IS NULL
+       OR EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.event_id = $43::bigint AND lem.message_id = m.id))
+  AND ($44::timestamptz IS NULL
+       OR (m.sent_at, m.id) < ($44, $45::bigint))
   -- R81b: after a jump, the messages newer than the list's first, which
   -- Store.SearchNewer reads oldest first (ADR 0026).
-  AND ($45::timestamptz IS NULL
-       OR (m.sent_at, m.id) > ($45, $46::bigint))
+  AND ($46::timestamptz IS NULL
+       OR (m.sent_at, m.id) > ($46, $47::bigint))
 ORDER BY m.sent_at DESC, m.id DESC
-LIMIT $47::int
+LIMIT $48::int
 `
 
 type SearchMessagesParams struct {
@@ -6980,6 +6983,7 @@ type SearchMessagesParams struct {
 	LocationMismatch   bool
 	Flags              []string
 	Located            bool
+	LocatedAliasIds    []int64
 	InIdsResolved      bool
 	InIds              []int64
 	AlbumID            *int64
@@ -7071,6 +7075,7 @@ func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) 
 		arg.LocationMismatch,
 		arg.Flags,
 		arg.Located,
+		arg.LocatedAliasIds,
 		arg.InIdsResolved,
 		arg.InIds,
 		arg.AlbumID,

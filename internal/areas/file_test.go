@@ -73,3 +73,20 @@ func TestReadFileChecks(t *testing.T) {
 		}
 	}
 }
+
+// A huge areas file is refused, as a broken one is (R88d), without being
+// read whole (R35j).
+func TestReadFileTooLarge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "huge.geojson")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxFileBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := ReadFile(path, "zone"); err == nil || err.Error() != "huge.geojson: is larger than 64 MiB" {
+		t.Errorf("a huge file: %v", err)
+	}
+}

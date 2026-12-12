@@ -20,6 +20,7 @@ A JSON file is a profile when its top-level `kind` is `network` or `agency`. Key
 | `street_types` | Spelling to abbreviation, e.g. `"STREET": "ST"`, used to match streets |
 | `grid_reference` | `{system}`: how grid references are read (R25). `mgrs-6-digit-in-locality-square`: 3 digits of easting then 3 of northing, in 100 m, with no zone or 100 km square. The app completes them from the UTM zone and 100 km square that the page's locality lies in, and uses the centre of the 100 m cell |
 | `areas` | Optional. A list of layers, each `{id, path, label, name_property, attribution, outline, dispatch_channel, dispatch_channels}`: a GeoJSON file of named polygons a located page can fall in, such as districts, outlined on the map (R88). See [Areas](#areas) |
+| `stations` | Optional. `{path, alias_suffix, attribution}`: a CSV file of named points, such as stations, where a page that isn't placed but whose alias names one is shown on the map (R35j). See [Stations](#stations) |
 
 ## Address dataset
 
@@ -84,6 +85,39 @@ The example's [`example-areas.geojson`](../profiles/example/example-areas.geojso
 The API loads each layer into the database before it starts listening, when its file or `name_property` has changed, and then works out every located page's area of that layer again in the background, a batch at a time (pages keep the area they had until then); the other layers aren't worked out again, so adding a layer costs only that layer. Changing the areas, their label, attribution or outline re-parses no page: the `areas` key is left out of what decides a re-parse. Removing a layer removes every page's area of it. The map gets each layer's outlines simplified to under 400 KB (the area a page is in is worked out from the full detail), gzipped, and the browser keeps them until they change. Administration's start page says which layers are loaded.
 
 **A layer's file that's missing or broken doesn't stop the API** (R88d): it starts without that layer's changes, logs an error naming the layer and the problem, and Administration says so; a layer loaded before keeps showing the areas it had until the file is put right. `validate-profile` checks every layer's file as the server does, and fails on one that's missing or broken, so check a profile with it before you deploy it.
+
+## Stations
+
+A network profile may name a **stations** file (R35j, ADR 0061): named points, such as the stations a network's brigades or units are based at. A page the address dataset can't place (no address, or one it doesn't have), whose alias names one of them, is shown at that station on the map page: a ring in its priority's colour around a small dot, listed as "Located at station, no address". It isn't placed: its detail view still says it isn't on the map, it's in no area, and nothing else changes.
+
+```json
+"stations": {
+  "path": "example-stations.csv",
+  "alias_suffix": "(?i)\s+brigade\s+-\s+.*$",
+  "attribution": "Example stations, made up for PagerArchive"
+}
+```
+
+- `path`: relative to the profile file. A CSV file (UTF-8, a byte order mark allowed) with a header row naming `name`, `lat` and `lon`, in any order and any case, and a row for each station, its position in WGS84 decimal degrees. Other columns are ignored, so a source's own codes can stay. At most 8 MiB and 50,000 stations. Name it `.csv`.
+- `alias_suffix`: optional. An RE2 pattern: only an alias name it matches names a station, and only the part of the name before its first match is compared. Without it, the whole alias name is compared. Anchor it to the end (`$`), and make it specific enough that groups', districts' and other aliases don't match.
+- `attribution`: optional. The data's credit, shown in the map's credits.
+
+**The matching rule.** An alias names a station when its name, cut down by `alias_suffix`, and the station's name are the same once both are lower-cased, apostrophes are dropped (`Example's` is `Examples`), `&` is read as "and", and every run of characters other than letters and digits is read as one space. With the example's pattern:
+
+| Alias name | Station |
+|---|---|
+| `Example Hill Brigade - All` | Example Hill |
+| `EXAMPLE-HILL brigade - BMT` | Example Hill |
+| `Vale and Ridge Brigade - All` | Vale & Ridge |
+| `North Vale Group - GMT` | none: the pattern doesn't match |
+| `District 5 - Operations` | none: the pattern doesn't match |
+| `Example Hills Brigade - All` | none: no station "Example Hills" |
+
+An alias is matched each time the map is asked for, from its name as it is then: nothing is stored, so renaming an alias takes effect at once, and changing the file takes effect when the API restarts, with nothing worked out again. Stations re-parse no page: the `stations` key is left out of what decides a re-parse, as `areas` is.
+
+**A file that's wrong doesn't stop the API**: one that's missing, too large, not CSV, without the three columns or without a station is logged (`stations didn't load`, with the file and the reason) and no page is shown at a station. A row with no name, a name over 80 characters, or a position that isn't a number or is out of range is skipped and logged by its row number (`stations row skipped`); so are two rows whose names compare equal at different positions, as either could be wrong. The logs name the file, row numbers and counts, never a station. `validate-profile` reads the file as the API does: it fails on a file the API wouldn't load, and prints `stations: <path> (<stations>, <skipped> rows skipped)` and a warning for each row skipped.
+
+The example's [`example-stations.csv`](../profiles/example/example-stations.csv) has three made-up stations near MADEUPTON. A real network's stations belong in its private profile repository, with their attribution; convert your source (a points file and a names table, say) to this CSV with your own script, and keep the script with your profiles.
 
 ## Agency profile (attached to alias templates)
 

@@ -125,6 +125,18 @@
         "patternProperties": { "^_": {} },
         "additionalProperties": false
       }
+    },
+    "stations": {
+      "description": "Optional (R35j, ADR 0061). Named points, such as the stations a network's brigades are based at: a page that isn't placed on the map, but whose alias names one of them, is shown at that station, marked as placed at a station and not at an address. path is a CSV file relative to this file, with a header row naming name, lat and lon (WGS84 decimal degrees; other columns ignored), at most 8 MiB; alias_suffix is an RE2 pattern: only an alias name it matches is looked up, as the part before its first match (\"(?i)\\s+brigade\\s+-\\s+.*$\" looks up \"Example Hill Brigade - All\" as \"Example Hill\"); without it the whole name is. Names are compared ignoring case and punctuation (apostrophes dropped), with & read as and. attribution is shown in the map's credits while station pins are shown. Changing them re-parses no pages.",
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "alias_suffix": { "type": "string", "minLength": 1 },
+        "attribution": { "type": "string", "minLength": 1 }
+      },
+      "patternProperties": { "^_": {} },
+      "additionalProperties": false
     }
   },
   "patternProperties": { "^_": {} },

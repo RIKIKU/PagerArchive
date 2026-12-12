@@ -6,7 +6,8 @@ import { test, expect, type Browser, type BrowserContext, type BrowserContextOpt
 import AxeBuilder from '@axe-core/playwright';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listen, listenChannels, listenHref, listenName } from '../src/lib/listen.ts';
 import { icons as uxIcons } from 'archiveux/components/icons.js';
@@ -8434,4 +8435,129 @@ test("A154 no inline script but the build's", async ({ browser, request }, info)
 		await page.context().close();
 	}
 	console.log(`A154 (${info.project.name}): ${scriptSrc}; booted signed out and as ${opened.join(' and ')}`);
+});
+
+// A184 (R35j, ADR 0061): a page with no address whose alias names one of the
+// example profile's made-up stations is on the map at that station, as a
+// ring round a dot, listed "Located at station, no address"; a placed page
+// is as it was; the made-up areas are outlined faintly, labelled, and turned
+// off and on from "Map layers"; and a second API on the same database whose
+// profile names no stations shows nothing of it. Chromium only: the map
+// needs WebGL, which headless Firefox lacks.
+test('A184 pages at their station, quiet outlines', async ({ browser, request }, info) => {
+	test.skip(info.project.name !== 'chromium', 'the map needs WebGL; one browser is enough for what the map draws');
+	test.setTimeout(240_000);
+	const capcode = '0184001';
+	sql(`INSERT INTO aliases (pattern, name, template_id)
+	     SELECT '${capcode}', 'Example Hill Brigade - All', id FROM templates WHERE name = 'Example Fire'
+	     AND NOT EXISTS (SELECT 1 FROM aliases WHERE pattern = '${capcode}');`);
+	const job = uniqueJob();
+	const atStation = await postId(request, capcode, `@@${job} GRS3 GRASS FIRE NEAR THE HILL #STN1`);
+	const placed = await postId(request, '0100003', `@@${job} HSF1 SMOKE FROM ROOF @ 3 FICTION ST, MADEUPTON #STN3`);
+
+	// The API: the page at the station has no location and its station; the
+	// placed page has its location and no station.
+	type Msg = { id: number; location: unknown; station?: { name: string; lon: number; lat: number }; areas?: { name: string }[] };
+	const mapAt = async (base: string) => {
+		const res = await request.get(`${base}/api/v1/map?job=${job}`, { headers: asRole('user') });
+		expect(res.status()).toBe(200);
+		return (await res.json()).messages as Msg[];
+	};
+	const withStations = await mapAt(URL);
+	expect(withStations.map((m) => m.id)).toEqual([placed, atStation]);
+	expect(withStations[1].location).toBeNull();
+	expect(withStations[1].station).toEqual({ name: 'Example Hill', lon: -140.87, lat: -34.834 });
+	expect(withStations[0].station).toBeUndefined();
+	expect(withStations[0].areas?.map((a) => a.name)).toEqual(['A', 'North']);
+
+	const shot = (page: Page, name: string, fullPage = false) =>
+		process.env.SHOTS_DIR ? page.screenshot({ path: join(process.env.SHOTS_DIR, `a184-${name}.png`), fullPage }) : Promise.resolve(Buffer.from(''));
+	for (const width of [1280, 375]) {
+		for (const colorScheme of ['light', 'dark'] as const) {
+			const where = `${width} px, ${colorScheme}`;
+			const ctx = await signedIn(browser, 'user', { viewport: { width, height: width < 768 ? 740 : 900 }, colorScheme });
+			const page = await ctx.newPage();
+			await page.goto(`/map?job=${job}`);
+			const onMap = (await layersOf(page, info))!;
+			const map = onMap.map;
+			// Both pages drawn: one at the station, as a station's ring.
+			await expect(map, where).toHaveAttribute('data-stations', '1', { timeout: 10_000 });
+			expect(JSON.parse((await map.getAttribute('data-drawn'))!), where).toMatchObject({ stationDot: 4, stationRing: 11 });
+			const list = page.getByTestId('located-list');
+			await expect(list.locator('li'), where).toHaveCount(2);
+			await expect(list.locator('li').filter({ hasText: 'GRASS FIRE NEAR THE HILL' }).getByTestId('located-station')).toHaveText('Located at station, no address');
+			const placedRow = list.locator('li').filter({ hasText: 'SMOKE FROM ROOF' });
+			await expect(placedRow.locator('.where').first()).toHaveText('Address');
+			await expect(placedRow.getByTestId('located-area')).toHaveText(['Zone A', 'Region North']);
+			await expect(placedRow.getByTestId('located-station')).toHaveCount(0);
+			await expect(onMap.credits).toContainText('Stations: Example stations, made up for PagerArchive');
+			// Selecting the station's pin lists that page alone.
+			await expect(map).toHaveAttribute('data-station-at', /^\d+,\d+$/);
+			const [x, y] = (await map.getAttribute('data-station-at'))!.split(',').map(Number);
+			await map.click({ position: { x, y } });
+			await expect(page.getByRole('heading', { name: 'Selected on the map (1)' })).toBeVisible();
+			await expect(list.locator('li')).toHaveCount(1);
+			await expect(list.getByTestId('located-station')).toHaveText('Located at station, no address');
+			await shot(page, `station-${width}-${colorScheme}`, true);
+			expect(await axeOf(page), `${where}: axe, the station's page selected`).toEqual([]);
+			await page.getByRole('button', { name: 'Show all' }).click();
+			await expect(list.locator('li')).toHaveCount(2);
+
+			// The outlines, faint, and their labels, in sight a few zooms out.
+			const look = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--map-area-opacity').trim());
+			expect(Number(look), `${where}: outlines drawn faintly`).toBeLessThan(1);
+			await onMap.present();
+			const out = page.getByRole('button', { name: 'Zoom out' });
+			for (const z of width < 768 ? ['14', '13', '12', '11'] : ['14', '13', '12']) {
+				await out.click();
+				await expect(map).toHaveAttribute('data-view', new RegExp(`,${z}\\.00$`));
+			}
+			await onMap.open();
+			await onMap.drawn(onMap.zones).toBeGreaterThan(0);
+			await expect.poll(() => onMap.zones.getAttribute('data-labels'), { timeout: 10_000 }).toMatch(/\b[AB]\b/);
+			await shot(page, `toggle-${width}-${colorScheme}`);
+			expect(await axeOf(page), `${where}: axe, the layers panel open`).toEqual([]);
+			// Off and on again.
+			await onMap.zones.uncheck();
+			await onMap.drawn(onMap.zones).toBe(0);
+			await expect(onMap.zones).toHaveAttribute('data-labels', '');
+			await onMap.zones.check();
+			await onMap.drawn(onMap.zones).toBeGreaterThan(0);
+			await onMap.close();
+			await shot(page, `outlines-${width}-${colorScheme}`);
+			expect(await axeOf(page), `${where}: axe`).toEqual([]);
+			await ctx.close();
+		}
+	}
+
+	// No stations file: a second API on the same database, with the example
+	// profile less its stations (which re-parses nothing and leaves the areas
+	// as they are): the placed page exactly as before, and nothing at a station.
+	const dir = mkdtempSync(join(tmpdir(), 'pa-a184-'));
+	cpSync(process.env.PA_E2E_PROFILES!, dir, { recursive: true });
+	const profile = JSON.parse(readFileSync(join(dir, 'example-network.json'), 'utf8'));
+	delete profile.stations;
+	writeFileSync(join(dir, 'example-network.json'), JSON.stringify(profile, null, 2));
+	rmSync(join(dir, 'example-stations.csv'));
+	const plain = await combinedApi({ PROFILES_DIR: dir, RADIOARCHIVE_URL: '' });
+	try {
+		const without = await mapAt(plain.url);
+		expect(without, 'no stations: only the placed page, as it was').toEqual([withStations[0]]);
+		const meta = await (await request.get(`${plain.url}/api/v1/meta`, { headers: asRole('user') })).json();
+		expect(meta.stations).toBeUndefined();
+		const ctx = await signedIn(browser, 'user', { viewport: { width: 1280, height: 900 } });
+		await ctx.addCookies([{ name: 'pa_session', value: SESSIONS.user, url: plain.url }]);
+		const page = await ctx.newPage();
+		await page.goto(`${plain.url}/map?job=${job}`);
+		await expect(page.getByTestId('map')).toHaveAttribute('data-ready', 'true', { timeout: 15_000 });
+		await expect(page.getByTestId('located-list').locator('li')).toHaveCount(1);
+		await expect(page.getByTestId('located-list')).toContainText('SMOKE FROM ROOF');
+		await expect(page.locator('body')).not.toContainText(/station, no address/i);
+		await expect(page.getByTestId('map')).not.toHaveAttribute('data-stations', /.*/);
+		await expect(page.locator('.maplibregl-ctrl-attrib-inner')).not.toContainText('Stations:');
+		await ctx.close();
+	} finally {
+		await plain.stop();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

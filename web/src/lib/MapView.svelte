@@ -162,7 +162,10 @@
 	// map's and each shown layer of areas' come with their sources, so a
 	// hidden layer's credit goes with it (R88c).
 	function credits(): string[] | undefined {
-		return meta.attribution ? [`Address data: ${meta.attribution}`] : undefined;
+		const out = meta.attribution ? [`Address data: ${meta.attribution}`] : [];
+		// R35j: the stations' credit, on the maps that show messages.
+		if (variant !== 'heat' && meta.stations?.attribution) out.push(`Stations: ${meta.stations.attribution}`);
+		return out.length ? out : undefined;
 	}
 
 	// R35g: the credits are MapLibre's compact attribution (it gathers each
@@ -251,6 +254,11 @@
 		return v.endsWith('rem') ? rem(name) : parseFloat(v);
 	}
 
+	// A plain number token, such as an opacity.
+	function number(name: string): number {
+		return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+	}
+
 	// A font token, its quotes removed: the name of one of the map's own
 	// fonts (static/map/fonts).
 	function font(name: string): string {
@@ -299,20 +307,39 @@
 		return base;
 	}
 
-	type Props = { id: number; priority: string; approximate: boolean };
+	type Props = { id: number; priority: string; approximate: boolean; station: boolean };
+
+	/** Where a message is drawn: where it's placed, or else (R35j) at the
+	 * station its alias names, which only the map page's messages have. */
+	function placeOf(m: Message): [number, number] | undefined {
+		if (m.location) return [m.location.lon, m.location.lat];
+		if (m.station && !single) return [m.station.lon, m.station.lat];
+		return undefined;
+	}
 
 	function geojson(): FeatureCollection<Point, Props> {
 		return {
 			type: 'FeatureCollection',
 			features: messages
-				.filter((m) => m.location)
+				.filter((m) => placeOf(m))
 				.map((m) => ({
 					type: 'Feature',
 					id: m.id,
-					geometry: { type: 'Point', coordinates: [m.location!.lon, m.location!.lat] },
-					properties: { id: m.id, priority: m.priority ?? 'none', approximate: m.location!.approximate }
+					geometry: { type: 'Point', coordinates: placeOf(m)! },
+					properties: { id: m.id, priority: m.priority ?? 'none', approximate: m.location?.approximate ?? false, station: !m.location }
 				}))
 		};
+	}
+	// The pages drawn at a station (R35j), and where the first is in the
+	// map's pixels, kept on the map's element for a test.
+	let atStations = $state(0);
+	let stationAt = $state('');
+	function stationsAt() {
+		if (!map?.getLayer('station-rings')) return;
+		const rings = map.queryRenderedFeatures({ layers: ['station-rings'] });
+		atStations = new Set(rings.map((f) => f.properties.id)).size;
+		const p = rings[0] ? map.project((rings[0].geometry as Point).coordinates as [number, number]) : undefined;
+		stationAt = p ? `${Math.round(p.x)},${Math.round(p.y)}` : '';
 	}
 
 	function heatGeojson(): FeatureCollection<Point, { name: string; jobs: number; label: string }> {
@@ -366,6 +393,8 @@
 	const areaLayers = $derived(meta.areas ?? []);
 	// How many outlines of each layer are drawn, kept on its checkbox for a test.
 	let areasDrawn: Record<string, number> = $state({});
+	// The names each layer's labels show, kept on its checkbox for a test.
+	let areasLabelled: Record<string, string> = $state({});
 
 	// A dash token as MapLibre's line-dasharray (in multiples of the line's
 	// width), or undefined for a solid line.
@@ -382,6 +411,8 @@
 				line: token(`--map-area-${o}-line`),
 				width: px(`--map-area-${o}-stroke`),
 				dash: dashes(`--map-area-${o}-dash`),
+				// R35j: faint, so the pages stay the focus.
+				opacity: number('--map-area-opacity'),
 				label: token(`--map-area-${o}-label`),
 				font: font('--map-font'),
 				size: rem('--text-sm'),
@@ -408,7 +439,7 @@
 				source,
 				filter: ['!', ['has', 'label']],
 				layout: { visibility, 'line-join': 'round', 'line-cap': o === 'dotted' ? 'round' : 'butt' },
-				paint: { 'line-color': look.line, 'line-width': look.width, ...(look.dash ? { 'line-dasharray': look.dash } : {}) }
+				paint: { 'line-color': look.line, 'line-width': look.width, 'line-opacity': look.opacity, ...(look.dash ? { 'line-dasharray': look.dash } : {}) }
 			});
 			map.addLayer({
 				id: `area-labels-${l.id}`,
@@ -497,7 +528,7 @@
 		if (variant === 'heat') addHeatLayers();
 		else addMessageLayers();
 		// The app's own layers, bottom first, kept on the map's element for a test.
-		stacked = map?.getLayersOrder().filter((id) => /^(area-|heat|clusters$|cluster-count$|points$)/.test(id)).join(' ') ?? '';
+		stacked = map?.getLayersOrder().filter((id) => /^(area-|heat|clusters$|cluster-count$|station-rings$|points$)/.test(id)).join(' ') ?? '';
 	}
 	let stacked = $state('');
 	// Where the page's marker is on a message's map, in the map's pixels, for a test.
@@ -517,6 +548,8 @@
 			distance: px('--map-cluster-distance'),
 			stroke: px('--map-stroke'),
 			ring: px('--map-ring-stroke'),
+			stationDot: px('--map-station-dot'),
+			stationRing: px('--map-station-ring'),
 			font: font('--map-font'),
 			label: rem('--text-sm'),
 			colours: [token('--accent'), token('--bg'), token('--emergency-bg'), token('--nonemergency-bg'), token('--admin-bg')]
@@ -560,6 +593,21 @@
 			layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': [look.font], 'text-size': look.label },
 			paint: { 'text-color': token('--bg') }
 		});
+		// R35j: a page shown at its alias's station, not at an address: a ring
+		// in its priority's colour with a small dot inside (below), so it tells
+		// apart from a placed point and from an approximate one's ring.
+		map.addLayer({
+			id: 'station-rings',
+			type: 'circle',
+			source: 'messages',
+			filter: ['all', ['!', ['has', 'point_count']], ['==', ['get', 'station'], true]],
+			paint: {
+				'circle-radius': look.stationRing,
+				'circle-opacity': 0,
+				'circle-stroke-color': fill,
+				'circle-stroke-width': look.stroke
+			}
+		});
 		// An approximate location (the street's centroid) is drawn as a ring.
 		map.addLayer({
 			id: 'points',
@@ -567,9 +615,9 @@
 			source: 'messages',
 			filter: ['!', ['has', 'point_count']],
 			paint: {
-				'circle-radius': look.point,
+				'circle-radius': ['case', ['get', 'station'], look.stationDot, look.point],
 				'circle-color': ['case', ['get', 'approximate'], token('--bg'), fill],
-				'circle-stroke-color': fill,
+				'circle-stroke-color': ['case', ['get', 'station'], token('--bg'), fill],
 				'circle-stroke-width': ['case', ['get', 'approximate'], look.ring, look.stroke]
 			}
 		});
@@ -585,14 +633,14 @@
 			fitted = true;
 			return;
 		}
-		const pts = messages.filter((m) => m.location);
+		const pts = messages.filter((m) => placeOf(m));
 		const target = focus != null ? pts.find((m) => m.id === focus) : undefined;
 		if (target) {
-			map.jumpTo({ center: [target.location!.lon, target.location!.lat], zoom: 16 });
+			map.jumpTo({ center: placeOf(target)!, zoom: 16 });
 			onselect([target.id]);
 		} else if (pts.length) {
 			const b = new maplibregl.LngLatBounds();
-			for (const m of pts) b.extend([m.location!.lon, m.location!.lat]);
+			for (const m of pts) b.extend(placeOf(m)!);
 			map.fitBounds(b, { padding: 48, maxZoom: 15, duration: 0 });
 		} else return;
 		fitted = true;
@@ -633,9 +681,17 @@
 		map.once('idle', () => map?.triggerRepaint());
 		map.on('idle', () => {
 			markerAt();
+			stationsAt();
 			for (const l of areaLayers) {
 				const id = `area-lines-${l.id}`;
 				if (map?.getLayer(id)) areasDrawn[l.id] = map.getLayoutProperty(id, 'visibility') === 'none' ? 0 : map.queryRenderedFeatures({ layers: [id] }).length;
+				// R35j: the names its labels show, for a test.
+				const labels = `area-labels-${l.id}`;
+				if (map?.getLayer(labels))
+					areasLabelled[l.id] =
+						map.getLayoutProperty(labels, 'visibility') === 'none'
+							? ''
+							: [...new Set(map.queryRenderedFeatures({ layers: [labels] }).map((f) => String(f.properties.name)))].sort().join(' ');
 			}
 		});
 		// R35g: the viewer moving, zooming or clicking the map closes the
@@ -660,8 +716,8 @@
 				map.easeTo({ center: (f.geometry as Point).coordinates as [number, number], zoom });
 			}
 		});
-		map.on('click', 'points', (e) => onselect((e.features ?? []).map((f) => f.properties.id as number)));
-		for (const id of ['clusters', 'points']) {
+		for (const id of ['station-rings', 'points']) map.on('click', id, (e) => onselect([...new Set((e.features ?? []).map((f) => f.properties.id as number))]));
+		for (const id of ['clusters', 'station-rings', 'points']) {
 			map.on('mouseenter', id, () => (map!.getCanvas().style.cursor = 'pointer'));
 			map.on('mouseleave', id, () => (map!.getCanvas().style.cursor = ''));
 		}
@@ -750,6 +806,8 @@
 				data-view={view || undefined}
 				data-layers={stacked || undefined}
 				data-marker={marker || undefined}
+				data-stations={atStations || undefined}
+				data-station-at={stationAt || undefined}
 			>
 				{#if unavailable}
 					<p>
@@ -801,6 +859,7 @@
 										checked={areaShown(l.id)}
 										data-layer={l.id}
 										data-drawn={areasDrawn[l.id] ?? 0}
+										data-labels={areasLabelled[l.id] ?? ''}
 										onchange={(e) => showArea(l.id, e.currentTarget.checked)}
 									/><span class="swatch" data-outline={l.outline} aria-hidden="true"></span>{l.label} outlines</label
 								>

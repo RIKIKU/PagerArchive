@@ -18,7 +18,7 @@ You don't need a copy of the source repository. A deployment is one folder holdi
 - **Two hostnames** behind your reverse proxy, which handles TLS: one for the app (e.g. `pager.example.org`) and one for Authentik (e.g. `auth.example.org`).
 - **An SMTP account** Authentik can send mail through.
 - **Docker with Compose 2.24 or later.**
-- **A profile directory** for your network (see [profiles](profiles.md)), with its **address dataset** and any **areas** files it names (a missing one is logged and left off the map; `validate-profile` catches it). Without one, the API uses the made-up example profile built into its image and warns on every start: its redaction rules aren't your network's, so details your network's rules would remove are stored (SPEC.md P1). Use it only to try PagerArchive out.
+- **A profile directory** for your network (see [profiles](profiles.md)), with its **address dataset** and any **areas** and **stations** files it names (a missing one is logged and left off the map; `validate-profile` catches it). Without one, the API uses the made-up example profile built into its image and warns on every start: its redaction rules aren't your network's, so details your network's rules would remove are stored (SPEC.md P1). Use it only to try PagerArchive out.
 - **A map extract** of your area (see [Map](#map)). Without one, the made-up example map built into the image is used.
 
 ## Install
@@ -326,6 +326,48 @@ Then set `MAP_TILES_FILE=/path/to/map.pmtiles` in `.env`. The credit line comes 
 
 Browsers without WebGL can't draw the map. The map page tells them so, and still lists the located messages.
 
+### Area outlines and station pins
+
+Two optional files in your profile directory add to the map (SPEC.md R88, R35j). Both are your network's data, so they belong with your profile, never in PagerArchive's repository. Without them the map is as it is.
+
+- **Area outlines**: a GeoJSON `FeatureCollection` of `Polygon` and `MultiPolygon` features in WGS84 longitude and latitude, each with a property naming it (`"name": "5"`), at most 64 MiB. Each map draws them faintly under the pages, labelled ("District 5"), with a **Map layers** control to hide and show them. Name the file in the network profile's `areas`, one entry per layer:
+
+  ```json
+  "areas": [
+    { "id": "districts", "path": "districts.geojson", "label": "District", "name_property": "name", "attribution": "Districts: your data's credit" }
+  ]
+  ```
+
+- **Station pins**: a CSV file with a header row naming `name`, `lat` and `lon` (WGS84 decimal degrees; other columns are ignored), at most 8 MiB:
+
+  ```csv
+  name,lat,lon
+  Example Hill,-34.8340,-140.8700
+  ```
+
+  A page the address dataset can't place, whose alias names one of these stations, is shown at the station on the map page, as a ring around a small dot, and listed as "Located at station, no address". Name the file in the network profile's `stations`, with the pattern that cuts an alias name down to the station's name:
+
+  ```json
+  "stations": { "path": "stations.csv", "alias_suffix": "(?i)\s+brigade\s+-\s+.*$", "attribution": "Stations: your data's credit" }
+  ```
+
+  With that pattern, aliases named `Example Hill Brigade - All` and `Example Hill Brigade - BMT` are both shown at Example Hill; `North Vale Group - GMT` and `District 5 - Operations` aren't, because the pattern doesn't match them. Names are compared ignoring case, spaces, apostrophes and other punctuation, with `&` read as "and". An alias is matched each time the map asks, so renaming one takes effect at once, and nothing is re-parsed. [profiles.md](profiles.md#stations) has the details.
+
+**Mounting them.** They're files in the profile directory that `PROFILES_DIR` already mounts, at paths relative to the network profile, so there's nothing to add to `.env` or `compose.yaml`. Compose doesn't notice a changed file in that directory, so after adding or changing one:
+
+```sh
+docker compose run --rm --no-deps api validate-profile /profiles   # checks both files as the API reads them
+docker compose restart api
+```
+
+**Checking they loaded.** `validate-profile` prints `areas districts: … (N, each a "District", solid outline)` and `stations: … (N, M rows skipped)`, with a warning for each row it would skip, and fails on a file the API wouldn't load. After the restart, the API's log says so:
+
+```sh
+docker compose logs --since 5m api | grep -E 'areas|stations'
+# msg="stations loaded" file=stations.csv stations=1120 skipped=0
+```
+
+A file that's missing or broken doesn't stop the API: it logs `stations didn't load` (or the layer's error, which Administration's start page also shows) with the reason, and the map goes without it. A row it skips is logged as `stations row skipped` with its row number. The logs never name a station or an area.
 ## Beside RadioArchive
 
 RadioArchive, the live radio listening and archive, can run beside PagerArchive, each on its own subdomain of one parent domain (SPEC.md section 7.30). Set `RADIOARCHIVE_URL` in `.env` to the radio's address, such as `https://radio.example.com`, and recreate `api`. Unset, PagerArchive stands alone and shows nothing of the radio. A value that isn't an absolute `http` or `https` URL stops the API at start with an error naming it.

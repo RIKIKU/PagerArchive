@@ -66,7 +66,7 @@
 		};
 		es.addEventListener('message', (ev) => {
 			const m: Message = JSON.parse((ev as MessageEvent).data);
-			if (m.location && !messages.some((x) => x.id === m.id)) messages = [m, ...messages];
+			if ((m.location || m.station) && !messages.some((x) => x.id === m.id)) messages = [m, ...messages];
 		});
 		return () => es.close();
 	});
@@ -80,6 +80,8 @@
 			case 'grid':
 				return 'Grid reference';
 		}
+		// R35j: shown at its alias's station: not where it happened.
+		if (m.station) return 'Located at station, no address';
 		return '';
 	}
 </script>
@@ -118,7 +120,7 @@
 					<span class="when"><time datetime={isoAttr(m.sent_at)}>{dateTime(m.sent_at, tz)}</time></span>
 					{#if m.icon}<AgencyIcon src={m.icon} alt={m.agency ?? ''} />{/if}
 					<span class="who">{m.alias ?? m.capcode}</span>
-					<span class="where">{where(m)}</span>
+					<span class="where" data-testid={m.station && !m.location ? 'located-station' : undefined}>{where(m)}</span>
 					{#if meta?.areas}{#each m.areas ?? [] as a (a.layer)}<span class="where" data-testid="located-area">{areaName(meta, a)}</span>{/each}{/if}
 					<span class="text">{m.display_text}</span>
 				</a>

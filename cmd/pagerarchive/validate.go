@@ -10,6 +10,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/golden"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
+	"github.com/RIKIKU/PagerArchive/internal/stations"
 	"github.com/RIKIKU/PagerArchive/internal/streets"
 )
 
@@ -82,6 +83,19 @@ func validateProfile(args []string, stdout, stderr io.Writer) error {
 				return fmt.Errorf("areas %q:\n%w", l.ID, err)
 			}
 			fmt.Fprintf(stdout, "areas %s: %s (%d, each a %q, %s outline)\n", l.ID, l.Path, len(f.Areas), l.Label, l.Outline)
+		}
+		// R35j: the stations file, checked as the server reads it. The server
+		// starts without one that's wrong; this fails. Rows it would skip are
+		// listed by row number.
+		if s := net.Stations; s != nil {
+			f, err := stations.ReadFile(s.Path)
+			if err != nil {
+				return fmt.Errorf("stations:\n%w", err)
+			}
+			fmt.Fprintf(stdout, "stations: %s (%d, %d rows skipped)\n", s.Path, len(f.Stations), f.Skipped)
+			for _, w := range f.Warnings {
+				fmt.Fprintln(stdout, "warning: stations "+w)
+			}
 		}
 	}
 

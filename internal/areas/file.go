@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,6 +41,32 @@ type Area struct {
 // MaxName is the longest name an area may have, in characters.
 const MaxName = 40
 
+// MaxFileBytes is the largest areas file read (R35j: never crash on a huge
+// file). A larger one is refused, as a broken one is (R88d), before it's
+// read whole: a network's districts are well under a megabyte simplified,
+// and a few tens of megabytes in full detail.
+const MaxFileBytes = 64 << 20
+
+// readCapped reads a file of at most MaxFileBytes.
+func readCapped(path, name string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > MaxFileBytes {
+		return nil, &Problem{File: name, Msg: fmt.Sprintf("is larger than %d MiB", MaxFileBytes>>20)}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > MaxFileBytes {
+		return nil, &Problem{File: name, Msg: fmt.Sprintf("is larger than %d MiB", MaxFileBytes>>20)}
+	}
+	return data, nil
+}
+
 // Problem is what's wrong with an areas file, where (a JSON Pointer).
 type Problem struct {
 	File, Path, Msg string
@@ -67,11 +94,11 @@ var wgs84 = map[string]bool{
 // named by its nameProperty (a string or a number), every name at most
 // MaxName characters. Every problem is returned, joined.
 func ReadFile(path, nameProperty string) (*File, error) {
-	data, err := os.ReadFile(path)
+	name := filepath.Base(path)
+	data, err := readCapped(path, name)
 	if err != nil {
 		return nil, err
 	}
-	name := filepath.Base(path)
 	var doc struct {
 		Type string `json:"type"`
 		CRS  *struct {
