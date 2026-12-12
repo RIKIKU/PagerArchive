@@ -1,6 +1,6 @@
 # The test receiver (scripts/test-receiver), for test and LAN-only copies.
 #   docker build -f scripts/test-receiver/Dockerfile -t pagerarchive-test-receiver .
-FROM golang:1.27.5@sha256:6fe2543c0b54c17b8b2f76b53fa15c6b4136bcf5bbb2f3f142546d688ca39ae8 AS build
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
