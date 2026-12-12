@@ -75,5 +75,11 @@
       "attribution": "Example regions, made up for PagerArchive",
       "outline": "dashed"
     }
-  ]
+  ],
+  "stations": {
+    "_comment": "Made-up stations (R35j): a page with no location whose alias is one of them followed by \" Brigade - \" and anything, such as \"Example Hill Brigade - All\", is shown at that station on the map.",
+    "path": "example-stations.csv",
+    "alias_suffix": "(?i)\\s+brigade\\s+-\\s+.*$",
+    "attribution": "Example stations, made up for PagerArchive"
+  }
 }

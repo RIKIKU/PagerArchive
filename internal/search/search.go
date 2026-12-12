@@ -39,6 +39,9 @@ type Filter struct {
 	Unaliased    bool       // "capcodes with no alias"
 	Ignored      bool       // include pages to ignored aliases (R27)
 	Located      bool       // only messages placed on the map (R35)
+	// LocatedAliases, with Located, also keeps the pages of these aliases
+	// that aren't placed: the aliases naming a station (R35j), shown there.
+	LocatedAliases []int64
 	// Album keeps one album's messages (R82). The server sets it, for the
 	// album's owner only; it never comes from the address alone (ADR 0026).
 	Album *int64
@@ -344,6 +347,7 @@ func (f Filter) Params(n *profile.Network, before *Cursor, limit int) (db.Search
 		LocationMismatch: f.LocationMismatch,
 		Flags:            orEmpty(f.Flags),
 		Located:          f.Located,
+		LocatedAliasIds:  orEmpty(f.LocatedAliases),
 		AlbumID:          f.Album,
 		EventID:          f.Event,
 		CatCodes:         []string{},

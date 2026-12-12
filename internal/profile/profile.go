@@ -84,6 +84,22 @@ type Network struct {
 	// of Hash: they don't change what a page says, so changing them
 	// re-parses nothing (R88d).
 	Areas []*Areas
+	// Stations are where a page with no location, whose alias names one of
+	// them, is shown on the map (R35j, ADR 0061); nil when the profile names
+	// none. Left out of Hash, as Areas are: they change no page.
+	Stations *Stations
+}
+
+// Stations is a network profile's stations file (R35j): a CSV file of named
+// points, how an alias name is cut down to a station's name, and the data's
+// credit.
+type Stations struct {
+	Path string // absolute or relative to the working directory
+	// AliasSuffix, if set, is what's cut off an alias name (its first match
+	// and everything after it) to leave the station's name; an alias name it
+	// doesn't match names no station. nil: the whole name is compared.
+	AliasSuffix *regexp.Regexp
+	Attribution string
 }
 
 // Areas is one layer of a network profile's areas (R88): a GeoJSON file of
@@ -457,13 +473,19 @@ type networkJSON struct {
 		DispatchChannel  string           `json:"dispatch_channel"`
 		DispatchChannels map[string]int64 `json:"dispatch_channels"`
 	} `json:"areas"`
+	Stations *struct {
+		Path        string `json:"path"`
+		AliasSuffix string `json:"alias_suffix"`
+		Attribution string `json:"attribution"`
+	} `json:"stations"`
 }
 
 // parseHash is a network profile's hash, which decides whether pages are
 // re-parsed (R23a): the file's, with its top-level "areas" member cut out,
-// so adding, changing or removing areas re-parses nothing (R88d).
+// so adding, changing or removing areas re-parses nothing (R88d), and its
+// "stations" member too, which change no page either (R35j).
 func parseHash(data []byte) string {
-	return hashOf(withoutMembers(data, func(key string) bool { return key == "areas" }))
+	return hashOf(withoutMembers(data, func(key string) bool { return key == "areas" || key == "stations" }))
 }
 
 // agencyHash is an agency profile's hash, which decides whether pages are
@@ -701,6 +723,26 @@ func loadNetwork(path string, data []byte) (*Network, []error) {
 				n.FiregroundGroup = g
 			}
 		}
+	}
+	if j.Stations != nil {
+		st := &Stations{Path: j.Stations.Path, Attribution: j.Stations.Attribution}
+		if st.Path == "" {
+			fail("/stations/path", "stations need a path")
+		} else if !filepath.IsAbs(st.Path) {
+			st.Path = filepath.Join(filepath.Dir(path), st.Path)
+		}
+		if j.Stations.AliasSuffix != "" {
+			re, err := regexp.Compile(j.Stations.AliasSuffix)
+			switch {
+			case err != nil:
+				fail("/stations/alias_suffix", err.Error())
+			case re.MatchString(""):
+				fail("/stations/alias_suffix", "pattern matches empty text")
+			default:
+				st.AliasSuffix = re
+			}
+		}
+		n.Stations = st
 	}
 	for _, c := range j.Categories {
 		n.Categories = append(n.Categories, Category{Name: c.Category, Codes: c.Codes})

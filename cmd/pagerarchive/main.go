@@ -48,6 +48,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
 	"github.com/RIKIKU/PagerArchive/internal/reports"
 	"github.com/RIKIKU/PagerArchive/internal/server"
+	"github.com/RIKIKU/PagerArchive/internal/stations"
 	"github.com/RIKIKU/PagerArchive/internal/store"
 	"github.com/RIKIKU/PagerArchive/internal/streets"
 	"github.com/RIKIKU/PagerArchive/internal/telemetry"
@@ -315,6 +316,10 @@ func serve(stderr io.Writer) error {
 	// of every page stored before worked out in the background. A layer whose
 	// file is missing or broken is logged and left out: it doesn't stop the API
 	// (an automatic upgrade must come up), and Administration says so.
+	// The profile's stations (R35j, ADR 0061): read now, matched to aliases
+	// as the API answers. A file that's missing or broken is logged and left
+	// out, as a layer of areas is.
+	stationMatcher := stations.Load(net.Stations, log)
 	areaLayers := areas.Start(ctx, st, net.Areas, log)
 	if len(areaLayers) > 0 {
 		go func() {
@@ -551,6 +556,7 @@ func serve(stderr io.Writer) error {
 		LiveChannels:          live,
 		LookCookieDomain:      lookDomain,
 		Areas:                 areaLayers,
+		Stations:              stationMatcher,
 		Integrations:          integ,
 		MetricsToken:          os.Getenv("METRICS_TOKEN"),
 		Locks:                 locks,

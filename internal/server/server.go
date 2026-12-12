@@ -32,6 +32,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
 	"github.com/RIKIKU/PagerArchive/internal/reports"
+	"github.com/RIKIKU/PagerArchive/internal/stations"
 	"github.com/RIKIKU/PagerArchive/internal/store"
 	"github.com/RIKIKU/PagerArchive/internal/telemetry"
 )
@@ -110,6 +111,9 @@ type Server struct {
 	// Areas are the network profile's layers of areas (R88), in its order;
 	// none when it names none. A layer that didn't load has its Error.
 	Areas []*areas.Layer
+	// Stations matches aliases to the network profile's stations (R35j, ADR
+	// 0061); nil when it names none or they didn't load.
+	Stations *stations.Matcher
 	// Integrations forwards new pages to users' systems (R47-R51c); nil
 	// leaves them out.
 	Integrations *integrations.Service

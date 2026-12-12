@@ -55,6 +55,8 @@ export interface Message {
 	location: Location | null;
 	/** The areas it's in, one of each layer at most, in the profile's order (R88b), derived from where it's placed: left out when it's in none. */
 	areas?: AreaRef[];
+	/** R35j: where a page that isn't placed (location null) is shown on the map, because its alias names that station; left out otherwise. */
+	station?: StationRef;
 	flags?: Flags;
 	/** Its note in the album listed, if it has one (R82f). */
 	note?: string;
@@ -68,6 +70,13 @@ export interface Location {
 	lat: number;
 	source: 'address' | 'street' | 'grid';
 	approximate: boolean;
+}
+
+/** R35j: the station a page that isn't placed is shown at on the map. */
+export interface StationRef {
+	name: string;
+	lon: number;
+	lat: number;
 }
 
 export interface MapPage {
@@ -246,6 +255,8 @@ export interface Meta {
 	version: string;
 	/** R88: the network profile's layers of areas with some to show, in its order. */
 	areas?: MetaAreas[];
+	/** R35j: the network profile's stations, left out when it names none: how many, and their credit for the map's credits. */
+	stations?: { count: number; attribution?: string };
 	/** R92: the radio beside PagerArchive, without a trailing slash; left out when it stands alone. The fireground chips (R92a) and the app switcher read it. */
 	radioarchive_url?: string;
 	/** R77e: the name the app switcher shows (RADIOARCHIVE_NAME, "Radio" by default), with radioarchive_url only. */

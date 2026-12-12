@@ -97,10 +97,21 @@ type Message struct {
 	// field (P3). Left out when it's in none: no location, in no area, or the
 	// network profile names none.
 	Areas []AreaRef `json:"areas,omitempty"`
+	// Station is where a page that isn't placed (Location null) is shown on
+	// the map, because its alias names that station (R35j, ADR 0061): matched
+	// as the API answers, never stored. Left out otherwise.
+	Station *StationRef `json:"station,omitempty"`
 
 	Flags      *Flags      `json:"flags,omitempty"`      // admins only (R35c)
 	Note       *string     `json:"note,omitempty"`       // its note in the album listed (R82f)
 	Receptions []Reception `json:"receptions,omitempty"` // detail view only
+}
+
+// StationRef is the station a page is shown at on the map (R35j).
+type StationRef struct {
+	Name string  `json:"name"`
+	Lon  float64 `json:"lon"`
+	Lat  float64 `json:"lat"`
 }
 
 // Location is where a message is placed and from what: "address",
@@ -175,6 +186,10 @@ func (s *Server) toMessage(m db.SearchMessagesRow, admin bool) Message {
 	}
 	if m.Lon != nil && m.Lat != nil && m.LocationSource != nil {
 		out.Location = &Location{Lon: *m.Lon, Lat: *m.Lat, Source: *m.LocationSource, Approximate: *m.LocationSource == geocode.FromStreet}
+	} else if m.AliasName != nil {
+		if st, ok := s.Stations.Match(*m.AliasName); ok {
+			out.Station = &StationRef{Name: st.Name, Lon: st.Lon, Lat: st.Lat}
+		}
 	}
 	if admin {
 		out.Flags = &Flags{ParseFailed: m.ParseFailed, AddressUnsplit: m.AddressUnsplit, LocationMismatch: m.LocationMismatch}
@@ -208,6 +223,9 @@ type Meta struct {
 	// The network profile's layers of areas that have some to show (R88), in
 	// its order; left out when there are none.
 	Areas []MetaAreas `json:"areas,omitempty"`
+	// The network profile's stations (R35j), left out when it names none or
+	// they didn't load: their credit, for the map's credits.
+	Stations *MetaStations `json:"stations,omitempty"`
 	// The radio beside it (R92), left out when it stands alone: the chips
 	// linking to a page's fireground channels (R92a) and the app switcher.
 	RadioArchiveURL string `json:"radioarchive_url,omitempty"`
@@ -218,7 +236,7 @@ type Meta struct {
 
 func (s *Server) getMeta(w http.ResponseWriter, r *http.Request) {
 	m := Meta{Role: currentUser(r).Role, AccountURL: s.AccountURL, PasskeyURL: s.passkeyLink(), PasskeysURL: s.PasskeysURL, Domains: s.Accounts.AllowedDomains, TimeZone: s.Location.String(), Attribution: s.Ingest.Network.Attribution,
-		MapTiles: s.MapTiles != "", MapAttribution: s.MapAttribution, Version: s.Version, Areas: s.metaAreas(), RadioArchiveURL: s.RadioArchiveURL}
+		MapTiles: s.MapTiles != "", MapAttribution: s.MapAttribution, Version: s.Version, Areas: s.metaAreas(), Stations: s.metaStations(), RadioArchiveURL: s.RadioArchiveURL}
 	if s.RadioArchiveURL != "" {
 		m.RadioArchiveName = s.RadioArchiveName
 	}

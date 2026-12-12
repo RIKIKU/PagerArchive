@@ -29,6 +29,11 @@
 	--map-cluster-radius-large: 24px;
 	--map-stroke: 2px;
 	--map-ring-stroke: 4px;
+	/* R35j: a page shown at its alias's station (no address): a small dot
+	   inside a ring of this radius, in its priority's colour, so it tells
+	   apart from a placed point and an approximate one's ring. */
+	--map-station-dot: 4px;
+	--map-station-ring: 11px;
 	--map-cluster-distance: 36px;
 	--map-font: 'Noto Sans Medium';
 	--map-height-small: 16rem;
@@ -55,6 +60,9 @@
 	--map-area-dotted-dash: 0.1 2;
 	--map-area-dotted-label: var(--muted);
 	--map-area-halo: var(--bg);
+	/* R35j: the outlines drawn faintly, so the pages stay the focus; their
+	   labels stay at full strength. */
+	--map-area-opacity: 0.6;
 	--area-tag-bg: var(--surface-2);
 	--area-tag-border: var(--control-border);
 	/* R88c: the map layers panel lifted off the map. */
@@ -75,6 +83,11 @@
 	--map-cluster-radius-large: 22px;
 	--map-stroke: 2px;
 	--map-ring-stroke: 4px;
+	/* R35j: a page shown at its alias's station (no address): a small dot
+	   inside a ring of this radius, in its priority's colour, so it tells
+	   apart from a placed point and an approximate one's ring. */
+	--map-station-dot: 4px;
+	--map-station-ring: 11px;
 	--map-cluster-distance: 36px;
 	--map-font: 'Noto Sans Medium';
 	--map-height-small: 16rem;
@@ -101,6 +114,9 @@
 	--map-area-dotted-dash: 0.1 2;
 	--map-area-dotted-label: var(--muted);
 	--map-area-halo: var(--bg);
+	/* R35j: the outlines drawn faintly, so the pages stay the focus; their
+	   labels stay at full strength. */
+	--map-area-opacity: 0.6;
 	--area-tag-bg: var(--surface-2);
 	--area-tag-border: var(--control-border);
 	/* R88c: the map layers panel lifted off the map. */

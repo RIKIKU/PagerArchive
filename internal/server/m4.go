@@ -49,6 +49,17 @@ func (s *Server) mapMessages(w http.ResponseWriter, r *http.Request) {
 		f.From = &from
 	}
 	f.Located = true
+	// R35j: pages that aren't placed, but whose alias names a station, are
+	// shown there (toMessage gives each its station).
+	f.LocatedAliases, err = s.stationAliases(r.Context())
+	if err != nil {
+		if s.abandoned(w, r, err) {
+			return
+		}
+		s.Log.Error("map", "error", store.SafeError(err))
+		problem(w, http.StatusInternalServerError, "search failed")
+		return
+	}
 	rows, err := s.search(r.Context(), f, nil, mapLimit+1, nil)
 	if err != nil {
 		if s.abandoned(w, r, err) {

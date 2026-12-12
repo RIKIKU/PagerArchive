@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -324,12 +325,66 @@ func TestParseHashLeavesOutAreas(t *testing.T) {
 		t.Fatal("the example names no areas")
 	}
 	j := strings.Index(s[i:], "\n  ]") + i + len("\n  ]")
+	// Its stations too (R35j), added later still.
+	k := strings.Index(s, ",\n  \"stations\": {")
+	if k < j {
+		t.Fatal("the example names no stations after its areas")
+	}
+	l := strings.Index(s[k:], "\n  }") + k + len("\n  }")
 	n, errs := loadNetwork("example-network.json", b)
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	if n.Hash != hashOf([]byte(s[:i]+s[j:])) || len(n.Areas) != 2 || n.Areas[0].Label != "Zone" || filepath.Base(n.Areas[0].Path) != "example-areas.geojson" || n.Areas[1].ID != "regions" || n.Areas[1].Outline != "dashed" {
+	if n.Hash != hashOf([]byte(s[:i]+s[j:k]+s[l:])) || len(n.Areas) != 2 || n.Areas[0].Label != "Zone" || filepath.Base(n.Areas[0].Path) != "example-areas.geojson" || n.Areas[1].ID != "regions" || n.Areas[1].Outline != "dashed" {
 		t.Errorf("the example: hash %s, areas %+v", n.Hash, n.Areas)
+	}
+}
+
+// R35j: a network profile's stations: the file relative to the profile, the
+// alias suffix pattern compiled, and left out of the parse hash wherever
+// they are; a wrong pattern or no path is an error naming where.
+func TestStations(t *testing.T) {
+	b, err := os.ReadFile("../../profiles/example/example-network.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, errs := loadNetwork("profiles/example/example-network.json", b)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	st := n.Stations
+	if st == nil || st.Path != filepath.Join("profiles", "example", "example-stations.csv") || st.AliasSuffix == nil || st.Attribution == "" {
+		t.Fatalf("the example's stations: %+v", st)
+	}
+	if !st.AliasSuffix.MatchString("Example Hill Brigade - All") || st.AliasSuffix.MatchString("District 5 - Operations") {
+		t.Errorf("the example's alias suffix %q", st.AliasSuffix)
+	}
+
+	const stations = `"stations": { "path": "s.csv", "alias_suffix": " - .*$" }`
+	without := "{\n  \"kind\": \"network\",\n  \"name\": \"n\",\n  \"street_types\": {}\n}\n"
+	with := "{\n  \"kind\": \"network\",\n  " + stations + ",\n  \"name\": \"n\",\n  \"street_types\": {}\n}\n"
+	if parseHash([]byte(with)) != hashOf([]byte(without)) {
+		t.Error("stations: the hash isn't the profile's without them")
+	}
+	// The example without them has none.
+	s := string(b)
+	k := strings.Index(s, ",\n  \"stations\": {")
+	l := strings.Index(s[k:], "\n  }") + k + len("\n  }")
+	n, errs = loadNetwork("example-network.json", []byte(s[:k]+s[l:]))
+	if len(errs) > 0 || n.Stations != nil {
+		t.Errorf("no stations: %+v, %v", n, errs)
+	}
+
+	for _, c := range []struct{ doc, want string }{
+		{`"stations": { "alias_suffix": " - .*$" }`, "path"},
+		{`"stations": { "path": "s.csv", "alias_suffix": "(" }`, "/stations/alias_suffix"},
+		{`"stations": { "path": "s.csv", "alias_suffix": "x*" }`, "matches empty text"},
+	} {
+		doc := s[:k] + ",\n  " + c.doc + s[l:]
+		_, errs := loadNetwork("example-network.json", []byte(doc))
+		if len(errs) == 0 || !strings.Contains(fmt.Sprint(errs), c.want) {
+			t.Errorf("%s: %v, want an error with %q", c.doc, errs, c.want)
+		}
 	}
 }
 

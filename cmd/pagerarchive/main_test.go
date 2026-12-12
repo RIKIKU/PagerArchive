@@ -182,6 +182,48 @@ func TestValidateProfileAreas(t *testing.T) {
 	}
 }
 
+// R35j: validate-profile checks the stations file, and fails on one that's
+// broken or missing; it lists rows the server would skip, by row number.
+func TestValidateProfileStations(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"validate-profile", "../../profiles/example"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "example-stations.csv (3, 0 rows skipped)") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	for _, c := range []struct {
+		name, doc string
+		code      int
+		want      string
+	}{
+		{"broken", "a,b\n1,2\n", 1, "stations:\nexample-stations.csv: its header row has no name, lat, lon column"},
+		{"missing", "", 1, "stations:\n"},
+		{"a row skipped", "name,lat,lon\nExample Hill,-34.8,-140.9\nBad,x,1\n", 0, "warning: stations row 3: has a lat or lon that isn't a number"},
+	} {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS("../../profiles/example")); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "example-stations.csv")
+		var err error
+		if c.doc == "" {
+			err = os.Remove(path)
+		} else {
+			err = os.WriteFile(path, []byte(c.doc), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := run([]string{"validate-profile", dir}, &out, &errOut)
+		msg := out.String() + errOut.String()
+		if (code == 0) != (c.code == 0) || !strings.Contains(msg, c.want) {
+			t.Errorf("%s: exit %d, output:\n%s\nwant %q", c.name, code, msg, c.want)
+		}
+	}
+}
+
 // A54 (R59): pagerarchive keeps only the server's jobs; templates and
 // aliases are the PowerShell module's.
 func TestA54HelpListsNoTemplateOrAliasCommands(t *testing.T) {
