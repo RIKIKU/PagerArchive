@@ -1014,7 +1014,7 @@
 									{#each key as k (k.id)}
 										<li data-key={k.id}
 											><span class="mark" data-mark={k.id} data-priority={k.priority} aria-hidden="true"
-												>{#if k.id === 'cluster'}<span class="count">3</span>{:else if k.id === 'station'}<span class="dot"></span>{/if}</span
+												><span class="shape">{#if k.id === 'cluster'}<span class="count">3</span>{:else if k.id === 'station'}<span class="dot"></span>{/if}</span></span
 											>{k.label}</li
 										>
 									{/each}
@@ -1238,13 +1238,15 @@
 		padding-block: var(--space-2xs);
 		font-size: var(--text-sm);
 	}
+	/* Each sample in a column as wide as the widest (a group's circle and
+	   its edge), centred, so every entry's words line up. */
 	.mark {
 		display: inline-flex;
 		flex: none;
 		align-items: center;
 		justify-content: center;
-		width: var(--space-lg);
-		height: var(--space-lg);
+		width: calc(2 * var(--map-cluster-radius-small) + 2 * var(--map-stroke));
+		height: calc(2 * var(--map-cluster-radius-small) + 2 * var(--map-stroke));
 		color: var(--accent);
 	}
 	.mark[data-priority='Emergency'] {
@@ -1257,9 +1259,11 @@
 		color: var(--admin-bg);
 	}
 	/* A page's point: a filled circle with the background's edge. */
-	.mark::before {
-		content: '';
-		box-sizing: border-box;
+	.shape {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: content-box;
 		width: calc(2 * var(--map-point-radius));
 		height: calc(2 * var(--map-point-radius));
 		border-radius: 50%;
@@ -1267,23 +1271,16 @@
 		border: var(--map-stroke) solid var(--bg);
 	}
 	/* The street only: a ring filled with the background. */
-	.mark[data-mark='approximate']::before {
+	.mark[data-mark='approximate'] .shape {
+		box-sizing: border-box;
 		background: var(--bg);
 		border: var(--map-ring-stroke) solid currentColor;
 	}
 	/* Pages close together: a numbered circle. */
-	.mark[data-mark='cluster']::before,
-	.mark[data-mark='station']::before {
-		display: none;
-	}
-	.mark[data-mark='cluster'] {
-		border-radius: 50%;
-		background: var(--accent);
-		border: var(--map-stroke) solid var(--bg);
-		box-sizing: content-box;
+	.mark[data-mark='cluster'] .shape {
 		width: calc(2 * var(--map-cluster-radius-small));
 		height: calc(2 * var(--map-cluster-radius-small));
-		margin-inline: calc((var(--space-lg) - 2 * var(--map-cluster-radius-small)) / 2 - var(--map-stroke));
+		background: var(--accent);
 	}
 	.count {
 		color: var(--bg);
@@ -1292,12 +1289,11 @@
 		line-height: var(--leading-tight);
 	}
 	/* A page at its station: a ring round a small dot. */
-	.mark[data-mark='station'] {
+	.mark[data-mark='station'] .shape {
 		box-sizing: border-box;
 		width: calc(2 * var(--map-station-ring));
 		height: calc(2 * var(--map-station-ring));
-		margin-inline: calc((var(--space-lg) - 2 * var(--map-station-ring)) / 2);
-		border-radius: 50%;
+		background: transparent;
 		border: var(--map-stroke) solid currentColor;
 	}
 	.dot {
