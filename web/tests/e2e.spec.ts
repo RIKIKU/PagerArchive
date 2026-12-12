@@ -6069,19 +6069,33 @@ for (const width of [1280, 375]) {
 	});
 }
 
-// R88c: a network with no layers of areas has no layers control on its map.
-test('A111 no layers, no layers control', async ({ browser }) => {
+// R88c, R35k, R35l: a network with no layers of areas and no stations has no
+// layer switches: a message's map has no layers control, and the map page's
+// holds only its key.
+test('A111 no layers, no layers control', async ({ browser, request }) => {
+	const job = uniqueJob();
+	const id = await postId(request, '0100003', `@@${job} HSF1 SMOKE FROM ROOF @ 3 FICTION ST, MADEUPTON #STN3`);
 	const ctx = await signedIn(browser, 'user');
 	const page = await ctx.newPage();
 	await page.route('**/api/v1/meta', async (r) => {
 		const meta = await (await r.fetch()).json();
 		delete meta.areas;
+		delete meta.stations;
 		await r.fulfill({ json: meta });
 	});
-	await page.goto('/map');
+	await page.goto(`/messages/${id}`);
 	await expect(page.getByTestId('map')).toHaveAttribute('data-ready', /^(true|unavailable)$/, { timeout: 15_000 });
-	if ((await page.getByTestId('map').getAttribute('data-ready')) === 'true') await expect(page.getByRole('button', { name: 'Full screen map' })).toBeVisible();
+	const drawn = (await page.getByTestId('map').getAttribute('data-ready')) === 'true';
+	if (drawn) await expect(page.getByRole('button', { name: 'Full screen map' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Map layers' })).toHaveCount(0);
+	await page.goto(`/map?job=${job}`);
+	await expect(page.getByTestId('map')).toHaveAttribute('data-ready', /^(true|unavailable)$/, { timeout: 15_000 });
+	if (drawn) {
+		await page.getByRole('button', { name: 'Map layers' }).click();
+		await expect(page.getByTestId('map-key')).toBeVisible();
+		await expect(page.getByTestId('map-layers-panel').getByRole('checkbox')).toHaveCount(0);
+		await expect(page.getByTestId('map-key').locator('li')).toHaveText(['Emergency page']);
+	} else await expect(page.getByRole('button', { name: 'Map layers' })).toHaveCount(0);
 	await ctx.close();
 });
 
@@ -8515,6 +8529,18 @@ test('A184 pages at their station, quiet outlines', async ({ browser, request },
 			await onMap.open();
 			await onMap.drawn(onMap.zones).toBeGreaterThan(0);
 			await expect.poll(() => onMap.zones.getAttribute('data-labels'), { timeout: 10_000 }).toMatch(/\b[AB]\b/);
+			// R35l: the key, after the layers, names the marks the map draws: the
+			// placed page's priority, a group, and the page at its station.
+			const key = page.getByTestId('map-key');
+			await expect(key, where).toBeVisible();
+			await expect(key.locator('li[data-key="emergency"]')).toHaveText('Emergency page');
+			// Its sample's number is hidden from screen readers (aria-hidden), not from the text.
+			await expect(key.locator('li[data-key="cluster"]')).toHaveText(/^3?Pages close together: select or zoom in$/);
+			await expect(key.locator('li[data-key="station"]')).toHaveText('Page at its station, no address');
+			await expect(key.locator('li[data-key="approximate"]')).toHaveCount(0);
+			const keyBox = (await key.boundingBox())!;
+			const mapBox = (await map.boundingBox())!;
+			expect(keyBox.x + keyBox.width, `${where}: the key inside the map`).toBeLessThanOrEqual(mapBox.x + mapBox.width);
 			await shot(page, `toggle-${width}-${colorScheme}`);
 			expect(await axeOf(page), `${where}: axe, the layers panel open`).toEqual([]);
 			// Off and on again.
@@ -8555,9 +8581,111 @@ test('A184 pages at their station, quiet outlines', async ({ browser, request },
 		await expect(page.locator('body')).not.toContainText(/station, no address/i);
 		await expect(page.getByTestId('map')).not.toHaveAttribute('data-stations', /.*/);
 		await expect(page.locator('.maplibregl-ctrl-attrib-inner')).not.toContainText('Stations:');
+		// R35k: and no Stations layer, nor its switch.
+		await expect(page.getByTestId('map')).not.toHaveAttribute('data-layers', /station-squares/);
+		await expect(page.getByTestId('map-stations-layer')).toHaveCount(0);
 		await ctx.close();
 	} finally {
 		await plain.stop();
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// A185 (R35k, R35l, ADR 0062): the map's Stations layer draws every one of the
+// example profile's made-up stations as a filled square in the token's
+// colour, one per station, named beside it, under the pages, so a page at
+// its station (R35j) is its ring round the square; the "Stations" switch in
+// "Map layers" hides and shows it, remembered in this browser. With no
+// stations file there's no such layer (A184's second API). Chromium only:
+// the map needs WebGL.
+test('A185 the Stations layer', async ({ browser, request }, info) => {
+	test.skip(info.project.name !== 'chromium', 'the map needs WebGL; one browser is enough for what the map draws');
+	test.setTimeout(240_000);
+	const capcode = '0185001';
+	sql(`INSERT INTO aliases (pattern, name, template_id)
+	     SELECT '${capcode}', 'Example Hill Brigade - Duty', id FROM templates WHERE name = 'Example Fire'
+	     AND NOT EXISTS (SELECT 1 FROM aliases WHERE pattern = '${capcode}');`);
+	const job = uniqueJob();
+	await postId(request, capcode, `@@${job} GRS3 GRASS FIRE NEAR THE HILL #STN1`);
+	// A high-priority page placed near the station: a red point, never like the square.
+	await postId(request, '0100003', `@@${job} HSF1 SMOKE FROM ROOF @ 3 FICTION ST, MADEUPTON #STN3`);
+
+	// The API: every station, with its name.
+	const meta = await (await request.get(`${URL}/api/v1/meta`, { headers: asRole('user') })).json();
+	const res = await request.get(`${URL}/api/v1/map/stations?v=${meta.stations.version}`, { headers: asRole('user') });
+	expect(res.status()).toBe(200);
+	const names = ((await res.json()).features as { properties: { name: string } }[]).map((f) => f.properties.name).sort();
+	expect(names).toEqual(['East Ridge', 'Example Hill', 'Vale & Ridge']);
+
+	const shot = (page: Page, name: string) => (process.env.SHOTS_DIR ? page.screenshot({ path: join(process.env.SHOTS_DIR, `a185-${name}.png`) }) : Promise.resolve(Buffer.from('')));
+	for (const width of [1280, 375]) {
+		for (const colorScheme of ['light', 'dark'] as const) {
+			const where = `${width} px, ${colorScheme}`;
+			const ctx = await signedIn(browser, 'user', { viewport: { width, height: width < 768 ? 740 : 900 }, colorScheme, deviceScaleFactor: 2 });
+			const page = await ctx.newPage();
+			await page.goto(`/map?job=${job}`);
+			const onMap = (await layersOf(page, info))!;
+			const map = onMap.map;
+			const stations = page.getByRole('checkbox', { name: 'Stations' });
+			// The page at the station is drawn (R35j), over the squares.
+			await expect(map, where).toHaveAttribute('data-stations', '1', { timeout: 10_000 });
+			const order = (await map.getAttribute('data-layers'))!.split(' ');
+			expect(order.indexOf('station-squares'), `${where}: ${order}`).toBeGreaterThan(Math.max(...order.map((id, i) => (id.startsWith('area-') ? i : -1))));
+			expect(order.indexOf('station-labels'), `${where}: ${order}`).toBeGreaterThan(order.indexOf('station-squares'));
+			expect(order.indexOf('station-rings'), `${where}: the ring over the square: ${order}`).toBeGreaterThan(order.indexOf('station-labels'));
+			expect(order.indexOf('clusters'), `${where}: ${order}`).toBeGreaterThan(order.indexOf('station-labels'));
+			await expect(onMap.credits).toContainText('Stations: Example stations, made up for PagerArchive');
+
+			// The switch, on by default; one square per station in sight, the
+			// station's among them, named; its colour the token's.
+			await onMap.control.click();
+			await expect(onMap.panel).toBeVisible();
+			await expect(stations).toBeChecked();
+			const drawnOf = () => stations.getAttribute('data-drawn').then(Number);
+			await expect.poll(drawnOf, { timeout: 10_000 }).toBeGreaterThan(0);
+			await expect.poll(() => stations.getAttribute('data-names')).toContain('Example Hill');
+			const drawnNames = (await stations.getAttribute('data-names'))!.split('|');
+			expect(await drawnOf(), `${where}: one square per station: ${drawnNames}`).toBe(drawnNames.length);
+			expect(names, `${where}: only the file's stations`).toEqual(expect.arrayContaining(drawnNames));
+			await expect.poll(() => stations.getAttribute('data-labels'), { timeout: 10_000 }).toContain('Example Hill');
+			const fill = await page.evaluate(() => {
+				const probe = document.createElement('span');
+				probe.style.color = 'var(--map-station-fill)';
+				document.body.append(probe);
+				const c = getComputedStyle(probe).color;
+				probe.remove();
+				return c;
+			});
+			await expect(stations).toHaveAttribute('data-fill', fill);
+			// R35l: the key names the page at its station; the Stations switch's square is its key.
+			await expect(page.getByTestId('map-key').locator('li[data-key="station"]')).toHaveText('Page at its station, no address');
+			await shot(page, `panel-${width}-${colorScheme}`);
+			expect(await axeOf(page), `${where}: axe, the layers panel open`).toEqual([]);
+
+			// Off, remembered on reload, and on again.
+			await stations.uncheck();
+			await expect.poll(drawnOf).toBe(0);
+			await expect(stations).toHaveAttribute('data-labels', '');
+			await expect(map, `${where}: the page at the station still drawn`).toHaveAttribute('data-stations', '1');
+			await page.reload();
+			await expect(map).toHaveAttribute('data-ready', 'true', { timeout: 15_000 });
+			await onMap.control.click();
+			await expect(stations).not.toBeChecked();
+			await expect(map).toHaveAttribute('data-layers', /station-squares/);
+			await stations.check();
+			await expect.poll(drawnOf, { timeout: 10_000 }).toBeGreaterThan(0);
+			await page.keyboard.press('Escape');
+			await expect(onMap.panel).toBeHidden();
+			await page.waitForTimeout(500);
+			await shot(page, `map-${width}-${colorScheme}`);
+			// Close up (twice the pixels): the page's ring round the station's square.
+			const [sx, sy] = (await map.getAttribute('data-station-at'))!.split(',').map(Number);
+			const box = (await map.boundingBox())!;
+			const cx = Math.max(box.x, Math.min(box.x + box.width - 240, box.x + sx - 60));
+			const cy = Math.max(box.y, Math.min(box.y + box.height - 160, box.y + sy - 80));
+			if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a185-ring-${width}-${colorScheme}.png`), clip: { x: cx, y: cy, width: 240, height: 160 } });
+			expect(await axeOf(page), `${where}: axe`).toEqual([]);
+			await ctx.close();
+		}
 	}
 });

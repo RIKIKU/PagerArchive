@@ -255,8 +255,8 @@ export interface Meta {
 	version: string;
 	/** R88: the network profile's layers of areas with some to show, in its order. */
 	areas?: MetaAreas[];
-	/** R35j: the network profile's stations, left out when it names none: how many, and their credit for the map's credits. */
-	stations?: { count: number; attribution?: string };
+	/** R35j: the network profile's stations, left out when it names none: how many, their credit for the map's credits, and the version of the map's Stations layer (R35k). */
+	stations?: { count: number; attribution?: string; version: string };
 	/** R92: the radio beside PagerArchive, without a trailing slash; left out when it stands alone. The fireground chips (R92a) and the app switcher read it. */
 	radioarchive_url?: string;
 	/** R77e: the name the app switcher shows (RADIOARCHIVE_NAME, "Radio" by default), with radioarchive_url only. */

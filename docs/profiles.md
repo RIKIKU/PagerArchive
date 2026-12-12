@@ -20,7 +20,7 @@ A JSON file is a profile when its top-level `kind` is `network` or `agency`. Key
 | `street_types` | Spelling to abbreviation, e.g. `"STREET": "ST"`, used to match streets |
 | `grid_reference` | `{system}`: how grid references are read (R25). `mgrs-6-digit-in-locality-square`: 3 digits of easting then 3 of northing, in 100 m, with no zone or 100 km square. The app completes them from the UTM zone and 100 km square that the page's locality lies in, and uses the centre of the 100 m cell |
 | `areas` | Optional. A list of layers, each `{id, path, label, name_property, attribution, outline, dispatch_channel, dispatch_channels}`: a GeoJSON file of named polygons a located page can fall in, such as districts, outlined on the map (R88). See [Areas](#areas) |
-| `stations` | Optional. `{path, alias_suffix, attribution}`: a CSV file of named points, such as stations, where a page that isn't placed but whose alias names one is shown on the map (R35j). See [Stations](#stations) |
+| `stations` | Optional. `{path, alias_suffix, attribution}`: a CSV file of named points, such as stations, where a page that isn't placed but whose alias names one is shown on the map (R35j); each is also on the map's Stations layer (R35k). See [Stations](#stations) |
 
 ## Address dataset
 
@@ -88,7 +88,7 @@ The API loads each layer into the database before it starts listening, when its 
 
 ## Stations
 
-A network profile may name a **stations** file (R35j, ADR 0061): named points, such as the stations a network's brigades or units are based at. A page the address dataset can't place (no address, or one it doesn't have), whose alias names one of them, is shown at that station on the map page: a ring in its priority's colour around a small dot, listed as "Located at station, no address". It isn't placed: its detail view still says it isn't on the map, it's in no area, and nothing else changes.
+A network profile may name a **stations** file (R35j, ADR 0061): named points, such as the stations a network's brigades or units are based at. A page the address dataset can't place (no address, or one it doesn't have), whose alias names one of them, is shown at that station on the map page: a ring in its priority's colour around a small dot, listed as "Located at station, no address". It isn't placed: its detail view still says it isn't on the map, it's in no area, and nothing else changes. Every station is also drawn on the map as a small red square with its name, the usual map symbol for a station, on a **Stations** layer that "Map layers" turns on and off (R35k, ADR 0062).
 
 ```json
 "stations": {

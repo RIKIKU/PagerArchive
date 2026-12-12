@@ -25,7 +25,7 @@
 	import Icon from './Icon.svelte';
 	import { icons } from './icons.ts';
 	import { screen } from './screen.svelte.ts';
-	import { areaOutlines, areaShown, showArea } from './areaLayers.svelte.ts';
+	import { areaOutlines, areaShown, showArea, showStations, stationPoints, stationsShown } from './areaLayers.svelte.ts';
 
 	// variant 'single': the small map in a message's detail view (R35c), one
 	// point and no clusters, below the text on phones (P2). variant 'heat':
@@ -458,15 +458,127 @@
 		}
 	}
 
+	// R35k: the Stations layer, every station in the network profile's
+	// stations file, on the maps that show messages (not the heat map), over
+	// the areas and under the messages, so a page at its station (R35j) is a
+	// ring round the square. Shown or hidden from the layers panel, one
+	// choice for every map in this browser, as an areas layer is. Not
+	// clustered, and not selectable: a station isn't a page.
+	const stationsOn = $derived(variant !== 'heat' && !!meta.stations?.version);
+	// The image's colour, how many squares are drawn and of which stations
+	// (one each), and which labels, kept on the layer's checkbox for a test.
+	let stationsFill = $state('');
+	let stationsDrawn = $state(0);
+	let stationsLabelled = $state('');
+	let stationsNamed = $state('');
+	// The labels from this zoom (data, not look): the names would crowd a
+	// whole network's map.
+	const stationLabelZoom = 12;
+
+	// The square, drawn now from the tokens at the screen's pixel density: a
+	// symbol layer's icon (a circle layer draws only circles), drawn again
+	// whenever the layers are (a theme or look change restyles the map).
+	function stationImage(m: maplibregl.Map, look: { fill: string; outline: string; size: number; stroke: number }) {
+		const ratio = Math.max(1, Math.round(devicePixelRatio || 1));
+		const side = Math.round((look.size + 2 * look.stroke) * ratio);
+		const inset = Math.round(look.stroke * ratio);
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = side;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return false;
+		ctx.fillStyle = look.outline;
+		ctx.fillRect(0, 0, side, side);
+		ctx.fillStyle = look.fill;
+		ctx.fillRect(inset, inset, side - 2 * inset, side - 2 * inset);
+		if (m.hasImage('station-square')) m.removeImage('station-square');
+		m.addImage('station-square', ctx.getImageData(0, 0, side, side), { pixelRatio: ratio });
+		return true;
+	}
+
+	function addStationLayers() {
+		if (!map || !stationsOn) return;
+		const look = {
+			fill: token('--map-station-fill'),
+			outline: token('--map-station-outline'),
+			size: px('--map-station-size'),
+			stroke: px('--map-stroke'),
+			label: token('--map-station-label'),
+			halo: px('--map-stroke'),
+			font: font('--map-font'),
+			text: rem('--text-sm'),
+			gap: px('--space-xs')
+		};
+		if (!stationImage(map, look)) return;
+		stationsFill = look.fill;
+		const visibility = stationsShown() ? 'visible' : 'none';
+		map.addSource('stations', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+		const drawnOn = map;
+		stationPoints(meta.stations!.version)
+			.then((data) => (drawnOn.getSource('stations') as maplibregl.GeoJSONSource | undefined)?.setData(data))
+			.catch(() => {
+				// Not drawn: the map works without them.
+			});
+		map.addLayer({
+			id: 'station-squares',
+			type: 'symbol',
+			source: 'stations',
+			layout: { visibility, 'icon-image': 'station-square', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+			paint: {}
+		});
+		// The name beside the square, as the areas' labels are drawn.
+		map.addLayer({
+			id: 'station-labels',
+			type: 'symbol',
+			source: 'stations',
+			minzoom: stationLabelZoom,
+			layout: {
+				visibility,
+				'text-field': ['get', 'name'],
+				'text-font': [look.font],
+				'text-size': look.text,
+				'text-anchor': 'left',
+				'text-offset': [(look.size / 2 + look.stroke + look.gap) / look.text, 0],
+				'text-allow-overlap': false
+			},
+			paint: { 'text-color': look.label, 'text-halo-color': token('--map-area-halo'), 'text-halo-width': look.halo }
+		});
+	}
+
+	// R35l: the map page's key, in the layers panel after the layers: what
+	// each mark the map draws of the pages means, only those it draws now
+	// (each priority's point, a street-only ring, a numbered group, a page at
+	// its station). The layers' own switches are the key to the outlines and
+	// the stations: each has its sample beside it. Each sample is drawn with
+	// the tokens the map draws with.
+	type KeyEntry = { id: string; label: string; priority?: string };
+	const key: KeyEntry[] = $derived.by(() => {
+		if (variant !== 'full') return [];
+		const shown = messages.filter((m) => placeOf(m));
+		if (!shown.length) return [];
+		const out: KeyEntry[] = [];
+		const has = (p: string) => shown.some((m) => (m.priority ?? 'none') === p);
+		if (has('Emergency')) out.push({ id: 'emergency', label: 'Emergency page', priority: 'Emergency' });
+		if (has('Non-emergency')) out.push({ id: 'nonemergency', label: 'Non-emergency page', priority: 'Non-emergency' });
+		if (has('Admin')) out.push({ id: 'admin', label: 'Admin page', priority: 'Admin' });
+		if (shown.some((m) => !['Emergency', 'Non-emergency', 'Admin'].includes(m.priority ?? 'none'))) out.push({ id: 'other', label: 'Page, no priority' });
+		if (shown.some((m) => m.location?.approximate)) out.push({ id: 'approximate', label: 'Street only, no number' });
+		if (shown.length > 1) out.push({ id: 'cluster', label: 'Pages close together: select or zoom in' });
+		if (shown.some((m) => !m.location)) out.push({ id: 'station', label: 'Page at its station, no address' });
+		return out;
+	});
+
 	// The choice, made on this map, another one or in another tab, drawn.
 	$effect(() => {
 		const shown = areaLayers.map((l) => [l.id, areaShown(l.id)] as const);
+		const stations = stationsShown();
 		if (!ready || !map) return;
+		const show = (layer: string, on: boolean) => {
+			if (map?.getLayer(layer) && map.getLayoutProperty(layer, 'visibility') !== (on ? 'visible' : 'none')) map.setLayoutProperty(layer, 'visibility', on ? 'visible' : 'none');
+		};
 		for (const [id, on] of shown) {
-			for (const layer of [`area-lines-${id}`, `area-labels-${id}`]) {
-				if (map.getLayer(layer) && map.getLayoutProperty(layer, 'visibility') !== (on ? 'visible' : 'none')) map.setLayoutProperty(layer, 'visibility', on ? 'visible' : 'none');
-			}
+			for (const layer of [`area-lines-${id}`, `area-labels-${id}`]) show(layer, on);
 		}
+		for (const layer of ['station-squares', 'station-labels']) show(layer, stations);
 	});
 
 	// The layers control (R88c): one small button in the map's corner that
@@ -480,6 +592,9 @@
 	let layersTipOff = $state(false);
 	function openLayers(next: boolean) {
 		layersOpen = next;
+		// R35g: opening the panel is the viewer acting on the map: the credits
+		// close, so they never cover the panel (or its key, R35l).
+		if (next) collapseCredits();
 		if (next)
 			requestAnimationFrame(() => {
 				layersPanel?.querySelector('input')?.focus();
@@ -522,13 +637,19 @@
 		layersButton?.focus();
 	}
 
-	// The areas first: what the map shows is drawn over them.
+	// The areas first: what the map shows is drawn over them, the stations
+	// (R35k) next, then the messages.
 	function addLayers() {
 		addAreaLayers();
+		addStationLayers();
 		if (variant === 'heat') addHeatLayers();
 		else addMessageLayers();
 		// The app's own layers, bottom first, kept on the map's element for a test.
-		stacked = map?.getLayersOrder().filter((id) => /^(area-|heat|clusters$|cluster-count$|station-rings$|points$)/.test(id)).join(' ') ?? '';
+		stacked =
+			map
+				?.getLayersOrder()
+				.filter((id) => /^(area-|heat|station-squares$|station-labels$|clusters$|cluster-count$|station-rings$|points$)/.test(id))
+				.join(' ') ?? '';
 	}
 	let stacked = $state('');
 	// Where the page's marker is on a message's map, in the map's pixels, for a test.
@@ -682,6 +803,14 @@
 		map.on('idle', () => {
 			markerAt();
 			stationsAt();
+			// R35k: the squares and the labels drawn, for a test.
+			if (map?.getLayer('station-squares')) {
+				const off = map.getLayoutProperty('station-squares', 'visibility') === 'none';
+				const squares = off ? [] : map.queryRenderedFeatures({ layers: ['station-squares'] });
+				stationsDrawn = squares.length;
+				stationsNamed = [...new Set(squares.map((f) => String(f.properties.name)))].sort().join('|');
+				stationsLabelled = off ? '' : [...new Set(map.queryRenderedFeatures({ layers: ['station-labels'] }).map((f) => String(f.properties.name)))].sort().join('|');
+			}
 			for (const l of areaLayers) {
 				const id = `area-lines-${l.id}`;
 				if (map?.getLayer(id)) areasDrawn[l.id] = map.getLayoutProperty(id, 'visibility') === 'none' ? 0 : map.queryRenderedFeatures({ layers: [id] }).length;
@@ -829,7 +958,7 @@
 					>
 					<span class="tooltip" aria-hidden="true">Full screen map</span>
 				</span>
-				{#if areaLayers.length}
+				{#if areaLayers.length || stationsOn || key.length}
 					<!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the panel and hides the tooltip: WCAG 1.4.13) -->
 					<div class="layers" bind:this={layersBox} onkeydown={layersKey}>
 						<span
@@ -864,6 +993,33 @@
 									/><span class="swatch" data-outline={l.outline} aria-hidden="true"></span>{l.label} outlines</label
 								>
 							{/each}
+							{#if stationsOn}
+								<label class="layer"
+									><input
+										type="checkbox"
+										checked={stationsShown()}
+										data-testid="map-stations-layer"
+										data-fill={stationsFill || undefined}
+										data-drawn={stationsDrawn}
+										data-names={stationsNamed}
+										data-labels={stationsLabelled}
+										onchange={(e) => showStations(e.currentTarget.checked)}
+									/><span class="station-swatch" aria-hidden="true"></span>Stations</label
+								>
+							{/if}
+							{#if key.length}
+								<!-- R35l: what the marks for the pages mean, only those on the map. -->
+								<p class="key-title" id="{uid}-key">Key</p>
+								<ul class="key" aria-labelledby="{uid}-key" data-testid="map-key">
+									{#each key as k (k.id)}
+										<li data-key={k.id}
+											><span class="mark" data-mark={k.id} data-priority={k.priority} aria-hidden="true"
+												>{#if k.id === 'cluster'}<span class="count">3</span>{:else if k.id === 'station'}<span class="dot"></span>{/if}</span
+											>{k.label}</li
+										>
+									{/each}
+								</ul>
+							{/if}
 						</fieldset>
 					</div>
 				{/if}
@@ -1055,5 +1211,112 @@
 	}
 	.swatch[data-outline='dotted'] {
 		border-top: var(--map-area-dotted-stroke) dotted var(--map-area-dotted-line);
+	}
+	/* R35l: the key, under the layers: each mark as the map draws it (the
+	   same tokens), in the room an outline's sample takes, then its words. */
+	.key-title {
+		clear: both;
+		margin: 0;
+		padding: var(--space-xs) 0 var(--space-2xs);
+		border-top: var(--border-width) solid var(--border);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-strong);
+	}
+	.layers-panel > legend + .key-title {
+		border-top: 0;
+	}
+	.key {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.key li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-xs);
+		min-height: var(--space-lg);
+		padding-block: var(--space-2xs);
+		font-size: var(--text-sm);
+	}
+	.mark {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: var(--space-lg);
+		height: var(--space-lg);
+		color: var(--accent);
+	}
+	.mark[data-priority='Emergency'] {
+		color: var(--emergency-bg);
+	}
+	.mark[data-priority='Non-emergency'] {
+		color: var(--nonemergency-bg);
+	}
+	.mark[data-priority='Admin'] {
+		color: var(--admin-bg);
+	}
+	/* A page's point: a filled circle with the background's edge. */
+	.mark::before {
+		content: '';
+		box-sizing: border-box;
+		width: calc(2 * var(--map-point-radius));
+		height: calc(2 * var(--map-point-radius));
+		border-radius: 50%;
+		background: currentColor;
+		border: var(--map-stroke) solid var(--bg);
+	}
+	/* The street only: a ring filled with the background. */
+	.mark[data-mark='approximate']::before {
+		background: var(--bg);
+		border: var(--map-ring-stroke) solid currentColor;
+	}
+	/* Pages close together: a numbered circle. */
+	.mark[data-mark='cluster']::before,
+	.mark[data-mark='station']::before {
+		display: none;
+	}
+	.mark[data-mark='cluster'] {
+		border-radius: 50%;
+		background: var(--accent);
+		border: var(--map-stroke) solid var(--bg);
+		box-sizing: content-box;
+		width: calc(2 * var(--map-cluster-radius-small));
+		height: calc(2 * var(--map-cluster-radius-small));
+		margin-inline: calc((var(--space-lg) - 2 * var(--map-cluster-radius-small)) / 2 - var(--map-stroke));
+	}
+	.count {
+		color: var(--bg);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-strong);
+		line-height: var(--leading-tight);
+	}
+	/* A page at its station: a ring round a small dot. */
+	.mark[data-mark='station'] {
+		box-sizing: border-box;
+		width: calc(2 * var(--map-station-ring));
+		height: calc(2 * var(--map-station-ring));
+		margin-inline: calc((var(--space-lg) - 2 * var(--map-station-ring)) / 2);
+		border-radius: 50%;
+		border: var(--map-stroke) solid currentColor;
+	}
+	.dot {
+		box-sizing: content-box;
+		width: calc(2 * var(--map-station-dot));
+		height: calc(2 * var(--map-station-dot));
+		border-radius: 50%;
+		background: currentColor;
+		border: var(--map-stroke) solid var(--bg);
+	}
+	/* R35k: the station's square, as the map draws it, centred in the room
+	   an outline's sample takes. */
+	.station-swatch {
+		flex: none;
+		box-sizing: content-box;
+		width: var(--map-station-size);
+		height: var(--map-station-size);
+		margin-inline: calc((var(--space-lg) - var(--map-station-size)) / 2 - var(--map-stroke));
+		background: var(--map-station-fill);
+		border: var(--map-stroke) solid var(--map-station-outline);
 	}
 </style>

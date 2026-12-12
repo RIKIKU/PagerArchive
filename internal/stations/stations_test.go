@@ -1,7 +1,10 @@
 package stations
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -228,6 +231,33 @@ func TestMatch(t *testing.T) {
 	var none *Matcher
 	if _, ok := none.Match("Example Hill Brigade - All"); ok {
 		t.Error("a nil matcher matched")
+	}
+}
+
+// R35k: every station, in file order, as the map's GeoJSON points with
+// their names, gzipped the same, and a version that changes with them.
+func TestMap(t *testing.T) {
+	f := &File{Stations: []Station{{"Example Hill", -140.87, -34.834}, {"Vale & Ridge", -140.855, -34.829}}}
+	m := NewMatcher(f, nil, "")
+	want := `{"type":"FeatureCollection","features":[` +
+		`{"type":"Feature","properties":{"name":"Example Hill"},"geometry":{"type":"Point","coordinates":[-140.87,-34.834]}},` +
+		`{"type":"Feature","properties":{"name":"Vale ` + "\\u0026" + ` Ridge"},"geometry":{"type":"Point","coordinates":[-140.855,-34.829]}}]}`
+	if string(m.Map) != want {
+		t.Errorf("map:\n%s\nwant\n%s", m.Map, want)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(m.MapGzip))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, _ := io.ReadAll(zr); string(plain) != want {
+		t.Errorf("gzipped: %s", plain)
+	}
+	if len(m.Version) != 16 {
+		t.Errorf("version %q", m.Version)
+	}
+	f.Stations[1].Lat = -34.83
+	if NewMatcher(f, nil, "").Version == m.Version {
+		t.Error("a moved station kept the version")
 	}
 }
 
