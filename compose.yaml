@@ -232,7 +232,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [serve]
     labels:
-      pagerarchive.config: "0541e609ee7fa377"
+      pagerarchive.config: "ced0c7943dfe8ac4"
     environment:
       PGHOST: db
       # The superuser, unlike the API (R84i): it dumps everything in both
@@ -272,7 +272,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [check-serve]
     labels:
-      pagerarchive.config: "40a433dbf8f3572a"
+      pagerarchive.config: "f8941a0feb5f9371"
     environment:
       BACKUP_UID: ${BACKUP_UID:-0}
       BACKUP_GID: ${BACKUP_GID:-0}

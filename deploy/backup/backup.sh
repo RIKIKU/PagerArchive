@@ -651,9 +651,14 @@ restore_dump() {
 		toc_of "$_role" <"$_rl/all" >"$_rl/2" &&
 		{ pgr -l --section=data <"$_rf" && pgr -l --section=post-data <"$_rf"; } 2>/dev/null | toc_not "$_role" >"$_rl/3" &&
 		{ [ ! -s "$_rl/1" ] || pgr -d "$_rdb" --exit-on-error --no-privileges "$@" -L "$_rl/1" <"$_rf" >/dev/null 2>&1; } &&
-		pgc psql -X -q -v ON_ERROR_STOP=1 -v r="$_role" -d "$_rdb" >/dev/null 2>&1 <<'SQL' &&
+		pgc psql -X -q -v ON_ERROR_STOP=1 -v r="$_role" -v throwaway="$INTO" -d "$_rdb" >/dev/null 2>&1 <<'SQL' &&
 SELECT format('CREATE ROLE %I NOLOGIN', :'r') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'r') \gexec
 SELECT format('GRANT USAGE, CREATE ON SCHEMA public TO %I', :'r') WHERE NOT has_schema_privilege(:'r', 'public', 'CREATE') \gexec
+-- In the throwaway server, the rights the role has on its own database in the
+-- install's (Authentik's owns its database, and makes schemas in it). The
+-- install's own are left as they are: a role gets no more there than it had.
+SELECT format('GRANT CREATE ON DATABASE %I TO %I', current_database(), :'r')
+WHERE :'throwaway' = 'throwaway' AND NOT has_database_privilege(:'r', current_database(), 'CREATE') \gexec
 SQL
 		pgr -d "$_rdb" --exit-on-error --no-privileges --role="$_role" "$@" -L "$_rl/2" <"$_rf" >/dev/null 2>&1 &&
 		{ [ ! -s "$_rl/3" ] || pgr -d "$_rdb" --exit-on-error --no-privileges "$@" -L "$_rl/3" <"$_rf" >/dev/null 2>&1; }; then
