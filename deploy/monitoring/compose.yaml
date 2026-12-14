@@ -30,7 +30,7 @@ name: pagerarchive-monitoring
 
 services:
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.22.1
     restart: unless-stopped
     # Our config.alloy and a companion app's include/alloy.d, as one (R76a):
     # include.sh puts them in one folder, and Alloy runs on that.
@@ -60,7 +60,7 @@ services:
     depends_on: [tempo, loki, prometheus]
 
   tempo:
-    image: grafana/tempo:3.1.1
+    image: grafana/tempo:3.1.2
     restart: unless-stopped
     command: [-config.file=/etc/tempo/tempo.yaml]
     labels:
