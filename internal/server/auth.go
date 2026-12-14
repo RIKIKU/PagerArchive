@@ -130,6 +130,12 @@ func tokenExpiry(r *http.Request) (t time.Time, ok bool) {
 // (R43b); tokens are checked against the user on every request.
 func (s *Server) signedIn(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// R40c: what a signed-in request gets is that person's, so no
+		// browser or cache keeps it, and nothing of theirs is left to show
+		// once they've signed out. A handler serving what's the same for
+		// everyone (the map's tiles, areas and stations, template icons)
+		// sets its own caching instead.
+		w.Header().Set("Cache-Control", "no-store")
 		c, err := r.Cookie(sessionCookie)
 		if raw, ok := bearerToken(r); ok {
 			// Both at once would leave it unclear who is acting.

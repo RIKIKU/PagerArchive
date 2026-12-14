@@ -65,10 +65,14 @@ SELECT pg_advisory_xact_lock(hashtextextended('dedup ' || sqlc.arg(capcode)::tex
 -- R19a: the messages to a capcode sent within 10 s of a copy's receive
 -- time, either side, nearest first, with what a near duplicate's choice and
 -- the swap need (ADR 0050). heard says the copy's client has a copy of it
--- already ('' for an import: never).
+-- already ('' for an import: never). fresh says the server stored the
+-- message within swap_secs by its own clock (ADR 0064): only then may a
+-- client's copy replace its text, as the copy's receive time is the
+-- client's to choose.
 SELECT m.id, m.text, m.priority, m.heartbeat, m.sent_at, m.job_number,
        EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.message_id = m.id) AS in_event,
-       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = sqlc.arg(client_id)::text) AS heard
+       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = sqlc.arg(client_id)::text) AS heard,
+       m.created_at >= now() - make_interval(secs => sqlc.arg(swap_secs)::float8) AS fresh
 FROM messages m
 WHERE m.capcode = sqlc.arg(capcode)::text
   AND m.sent_at BETWEEN sqlc.arg(received_at)::timestamptz - interval '10 seconds'
@@ -866,6 +870,13 @@ UPDATE users s SET status = 'deleted', deleted_at = now(), deactivated_at = NULL
 FROM (SELECT id, subject FROM users WHERE kind = 'service' AND invited_by = sqlc.arg(owner)::bigint AND status <> 'deleted' FOR UPDATE) old
 WHERE s.id = old.id
 RETURNING s.id, old.subject;
+
+-- name: ServiceAccountIDsOf :many
+-- The live service accounts the given admins own (ADR 0064): their live
+-- streams close with their owner's deactivation or demotion.
+SELECT id FROM users
+WHERE kind = 'service' AND invited_by = ANY(sqlc.arg(owners)::bigint[]) AND status <> 'deleted'
+ORDER BY id;
 
 -- name: ScrubInvitationsTo :exec
 -- The invitation that enrolled a deleted user names them: forget the address.
@@ -2035,13 +2046,29 @@ SELECT message_id, capcode, text, receptions FROM discarded_pages ORDER BY messa
 
 -- name: DiscardedOneForRedaction :many
 -- P1: one quarantined page's texts, locked, before it's restored.
-SELECT message_id, capcode, text, receptions FROM discarded_pages WHERE message_id = sqlc.arg(id)::bigint FOR UPDATE;
+-- fields_dropped says retroactive redaction changed its text in the
+-- quarantine and dropped what was parsed from the old one (RedactDiscarded),
+-- so restoring it parses it again (ADR 0064).
+SELECT message_id, capcode, text, receptions, NOT (page ? 'job_number') AS fields_dropped
+FROM discarded_pages WHERE message_id = sqlc.arg(id)::bigint FOR UPDATE;
 
 -- name: RedactDiscarded :exec
 -- P1, R45a: a quarantined page's new text and dedup hash, in the list's
 -- column and in the row restore puts back, and its copies' own texts.
+-- When its own text changes, what was parsed and placed from the old text
+-- goes with it (ADR 0064): its parsed fields and location are dropped from
+-- the row (restore then takes each column's default and parses it again),
+-- and its derived locality and areas are emptied, as a re-parse would
+-- write them again. Its alias, sent time, copies and badge stay.
 UPDATE discarded_pages
 SET text = sqlc.arg(text)::text,
-    page = jsonb_set(jsonb_set(page, '{text}', to_jsonb(sqlc.arg(text)::text)), '{dedup_key}', to_jsonb(sqlc.arg(dedup_key)::bytea)),
+    page = CASE WHEN page->>'text' = sqlc.arg(text)::text THEN page
+           ELSE jsonb_set(jsonb_set(page, '{text}', to_jsonb(sqlc.arg(text)::text)), '{dedup_key}', to_jsonb(sqlc.arg(dedup_key)::bytea))
+                - ARRAY['format', 'job_number', 'event_type', 'description', 'address', 'locality', 'grid_ref', 'call_sign',
+                        'units', 'call_signs', 'extra', 'parse_failed', 'address_unsplit', 'large_event_field',
+                        'fireground_channels', 'location', 'location_source', 'location_mismatch', 'lon', 'lat']
+           END,
+    localities = CASE WHEN page->>'text' = sqlc.arg(text)::text THEN localities ELSE '[]'::jsonb END,
+    areas = CASE WHEN page->>'text' = sqlc.arg(text)::text THEN areas ELSE '[]'::jsonb END,
     receptions = sqlc.arg(receptions)::jsonb
 WHERE message_id = sqlc.arg(id)::bigint;

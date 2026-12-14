@@ -1,5 +1,7 @@
 // Types and calls for the PagerArchive API (internal/server).
 
+import { veil } from './backForward.ts';
+
 export type Priority = 'Emergency' | 'Non-emergency' | 'Admin';
 
 export interface Flags {
@@ -1055,6 +1057,8 @@ export const api = {
 	},
 	signOut: async () => {
 		const r = await request<{ redirect: string }>('POST', '/auth/logout');
+		// R40c: the page leaves blank, so Back can't bring it back as it was.
+		veil();
 		location.assign(r.redirect);
 	}
 };

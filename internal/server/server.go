@@ -332,7 +332,7 @@ func (s *Server) postPage(w http.ResponseWriter, r *http.Request) {
 	if res.Dedup == ingest.Near {
 		// Counts and codes only (P1): never either copy's text.
 		s.Log.InfoContext(ctx, "page", "client", clientID, "outcome", string(outcome), "message_id", id,
-			"dedup", string(res.Dedup), "kept", string(res.Kept), "shape", string(res.Shape), "swapped", res.Swapped)
+			"dedup", string(res.Dedup), "kept", string(res.Kept), "shape", string(res.Shape), "swapped", res.Swapped, "late", res.Late)
 	} else {
 		s.Log.InfoContext(ctx, "page", "client", clientID, "outcome", string(outcome), "message_id", id)
 	}

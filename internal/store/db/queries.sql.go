@@ -2702,17 +2702,22 @@ func (q *Queries) DiscardedForRedaction(ctx context.Context) ([]DiscardedForReda
 }
 
 const discardedOneForRedaction = `-- name: DiscardedOneForRedaction :many
-SELECT message_id, capcode, text, receptions FROM discarded_pages WHERE message_id = $1::bigint FOR UPDATE
+SELECT message_id, capcode, text, receptions, NOT (page ? 'job_number') AS fields_dropped
+FROM discarded_pages WHERE message_id = $1::bigint FOR UPDATE
 `
 
 type DiscardedOneForRedactionRow struct {
-	MessageID  int64
-	Capcode    string
-	Text       string
-	Receptions []byte
+	MessageID     int64
+	Capcode       string
+	Text          string
+	Receptions    []byte
+	FieldsDropped *bool
 }
 
 // P1: one quarantined page's texts, locked, before it's restored.
+// fields_dropped says retroactive redaction changed its text in the
+// quarantine and dropped what was parsed from the old one (RedactDiscarded),
+// so restoring it parses it again (ADR 0064).
 func (q *Queries) DiscardedOneForRedaction(ctx context.Context, id int64) ([]DiscardedOneForRedactionRow, error) {
 	rows, err := q.db.Query(ctx, discardedOneForRedaction, id)
 	if err != nil {
@@ -2727,6 +2732,7 @@ func (q *Queries) DiscardedOneForRedaction(ctx context.Context, id int64) ([]Dis
 			&i.Capcode,
 			&i.Text,
 			&i.Receptions,
+			&i.FieldsDropped,
 		); err != nil {
 			return nil, err
 		}
@@ -5504,17 +5510,19 @@ func (q *Queries) NameDuplicateAliases(ctx context.Context) ([]NameDuplicateAlia
 const nearCandidates = `-- name: NearCandidates :many
 SELECT m.id, m.text, m.priority, m.heartbeat, m.sent_at, m.job_number,
        EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.message_id = m.id) AS in_event,
-       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = $1::text) AS heard
+       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = $1::text) AS heard,
+       m.created_at >= now() - make_interval(secs => $2::float8) AS fresh
 FROM messages m
-WHERE m.capcode = $2::text
-  AND m.sent_at BETWEEN $3::timestamptz - interval '10 seconds'
-                    AND $3::timestamptz + interval '10 seconds'
-ORDER BY abs(extract(epoch FROM m.sent_at - $3::timestamptz)), m.id
+WHERE m.capcode = $3::text
+  AND m.sent_at BETWEEN $4::timestamptz - interval '10 seconds'
+                    AND $4::timestamptz + interval '10 seconds'
+ORDER BY abs(extract(epoch FROM m.sent_at - $4::timestamptz)), m.id
 LIMIT 20
 `
 
 type NearCandidatesParams struct {
 	ClientID   string
+	SwapSecs   float64
 	Capcode    string
 	ReceivedAt time.Time
 }
@@ -5528,14 +5536,23 @@ type NearCandidatesRow struct {
 	JobNumber *string
 	InEvent   bool
 	Heard     bool
+	Fresh     bool
 }
 
 // R19a: the messages to a capcode sent within 10 s of a copy's receive
 // time, either side, nearest first, with what a near duplicate's choice and
 // the swap need (ADR 0050). heard says the copy's client has a copy of it
-// already (” for an import: never).
+// already (” for an import: never). fresh says the server stored the
+// message within swap_secs by its own clock (ADR 0064): only then may a
+// client's copy replace its text, as the copy's receive time is the
+// client's to choose.
 func (q *Queries) NearCandidates(ctx context.Context, arg NearCandidatesParams) ([]NearCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, nearCandidates, arg.ClientID, arg.Capcode, arg.ReceivedAt)
+	rows, err := q.db.Query(ctx, nearCandidates,
+		arg.ClientID,
+		arg.SwapSecs,
+		arg.Capcode,
+		arg.ReceivedAt,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -5552,6 +5569,7 @@ func (q *Queries) NearCandidates(ctx context.Context, arg NearCandidatesParams) 
 			&i.JobNumber,
 			&i.InEvent,
 			&i.Heard,
+			&i.Fresh,
 		); err != nil {
 			return nil, err
 		}
@@ -6001,7 +6019,14 @@ func (q *Queries) ReceptionsForMessages(ctx context.Context, ids []int64) ([]Rec
 const redactDiscarded = `-- name: RedactDiscarded :exec
 UPDATE discarded_pages
 SET text = $1::text,
-    page = jsonb_set(jsonb_set(page, '{text}', to_jsonb($1::text)), '{dedup_key}', to_jsonb($2::bytea)),
+    page = CASE WHEN page->>'text' = $1::text THEN page
+           ELSE jsonb_set(jsonb_set(page, '{text}', to_jsonb($1::text)), '{dedup_key}', to_jsonb($2::bytea))
+                - ARRAY['format', 'job_number', 'event_type', 'description', 'address', 'locality', 'grid_ref', 'call_sign',
+                        'units', 'call_signs', 'extra', 'parse_failed', 'address_unsplit', 'large_event_field',
+                        'fireground_channels', 'location', 'location_source', 'location_mismatch', 'lon', 'lat']
+           END,
+    localities = CASE WHEN page->>'text' = $1::text THEN localities ELSE '[]'::jsonb END,
+    areas = CASE WHEN page->>'text' = $1::text THEN areas ELSE '[]'::jsonb END,
     receptions = $3::jsonb
 WHERE message_id = $4::bigint
 `
@@ -6015,6 +6040,11 @@ type RedactDiscardedParams struct {
 
 // P1, R45a: a quarantined page's new text and dedup hash, in the list's
 // column and in the row restore puts back, and its copies' own texts.
+// When its own text changes, what was parsed and placed from the old text
+// goes with it (ADR 0064): its parsed fields and location are dropped from
+// the row (restore then takes each column's default and parses it again),
+// and its derived locality and areas are emptied, as a re-parse would
+// write them again. Its alias, sent time, copies and badge stay.
 func (q *Queries) RedactDiscarded(ctx context.Context, arg RedactDiscardedParams) error {
 	_, err := q.db.Exec(ctx, redactDiscarded,
 		arg.Text,
@@ -7223,6 +7253,34 @@ func (q *Queries) ServiceAccountByName(ctx context.Context, name string) (User, 
 		&i.SeenLargeEvents,
 	)
 	return i, err
+}
+
+const serviceAccountIDsOf = `-- name: ServiceAccountIDsOf :many
+SELECT id FROM users
+WHERE kind = 'service' AND invited_by = ANY($1::bigint[]) AND status <> 'deleted'
+ORDER BY id
+`
+
+// The live service accounts the given admins own (ADR 0064): their live
+// streams close with their owner's deactivation or demotion.
+func (q *Queries) ServiceAccountIDsOf(ctx context.Context, owners []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, serviceAccountIDsOf, owners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sessionUser = `-- name: SessionUser :one

@@ -100,8 +100,10 @@ func Serve(root fs.FS, look LookFunc, cookieDomain string) http.Handler {
 				page = withAttr(page, ` data-look-shared=""`)
 			}
 		}
-		// The page depends on who asks, so no cache may keep one person's.
-		w.Header().Set("Cache-Control", "no-cache, private")
+		// The page depends on who asks, so no cache may keep one person's;
+		// and no-store, so after signing out the browser has no copy of a
+		// signed-in page to show again on Back (R40c).
+		w.Header().Set("Cache-Control", "no-store, private")
 		w.Header().Set("Vary", "Cookie")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", pagePolicy)

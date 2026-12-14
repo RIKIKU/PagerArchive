@@ -371,10 +371,6 @@ func serve(stderr io.Writer) error {
 	// Live updates (R32), and the side menu's new-large-event dot (R77c),
 	// which a rebuild that opens an event tells too.
 	hub := live.NewHub()
-	// Discarding probably noise, while an admin has it on (off by default),
-	// and removing its quarantine's pages after 7 days (R35i, ADR 0056).
-	discarder := &noise.Discarder{Store: st, Network: net, Log: log, Now: time.Now, Changed: hub.PublishChange}
-	go discarder.Run(ctx, time.Minute)
 	worker := &reparse.Worker{
 		Store: st, Network: net, Agencies: set.Agencies, Streets: ix, Geo: geocoder,
 		ProfileHash: hash, LegacyProfileHash: legacyHash, Log: log, Poll: time.Minute, Tracer: tracer,
@@ -384,6 +380,12 @@ func serve(stderr io.Writer) error {
 		return fmt.Errorf("profile change check: %s", store.SafeError(err))
 	}
 	go worker.Run(ctx)
+	// Discarding probably noise, while an admin has it on (off by default),
+	// and removing its quarantine's pages after 7 days (R35i, ADR 0056).
+	// A restored page whose text the redaction rules changed is parsed again
+	// (ADR 0064).
+	discarder := &noise.Discarder{Store: st, Network: net, Log: log, Now: time.Now, Changed: hub.PublishChange, Reparse: worker}
+	go discarder.Run(ctx, time.Minute)
 	// Retroactive redaction (P1, R45a, ADR 0044): the nightly run starts and
 	// does it; this carries a run cut short by a restart or upgrade on from
 	// its last batch, and one an admin resumed or started again.

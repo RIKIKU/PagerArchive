@@ -17,6 +17,7 @@
 	import { applyTheme, isTheme, pickLook, pickTheme } from 'archiveux/look.js';
 	import { api, type Look, type Me, type Meta } from '#lib/api.ts';
 	import { albums, refreshAlbums } from '#lib/albums.svelte.ts';
+	import { guardBackForward } from '#lib/backForward.ts';
 	import Crumbs from '#lib/Crumbs.svelte';
 	import { bottomCurrent, bottomEntries, menuCurrent, menuGroups, menuTop, moreGroups, NEW_GROUP, NEW_RELEASE, type Marks } from '#lib/frame.ts';
 	import { here } from '#lib/here.svelte.ts';
@@ -107,6 +108,9 @@
 		const unfollowTopBar = followTopBar();
 		// R77c: the new-large-event dot, live.
 		const unfollowDot = signedOut ? () => {} : followLargeEventDot();
+		// R40c: a signed-in page brought back by Back shows itself only to the
+		// same person, still signed in.
+		const unguard = signedOut ? () => {} : guardBackForward(() => me?.id);
 		// R77b: a release the user hasn't opened yet. Opening its notes from
 		// anywhere (the "What's new" row, or the version's tag, in the side
 		// menu or More) clears the dots; until then, opening More lights up the
@@ -134,6 +138,7 @@
 			unfollow();
 			unfollowTopBar();
 			unfollowDot();
+			unguard();
 		};
 	});
 
@@ -294,6 +299,11 @@
 {/if}
 
 <style>
+	/* R40c: a page brought back by Back stays hidden until the server says
+	   who is signed in (backForward.ts). */
+	:global(html[data-veiled] body) {
+		visibility: hidden;
+	}
 	/* The frame is ArchiveUx's (R77d); these are PagerArchive's parts in it. */
 	:global(header.top .tools > .search) {
 		flex: 1 1 auto;

@@ -30,6 +30,15 @@ import (
 // still be one transmission (R19).
 const DedupWindow = 10 * time.Second
 
+// SwapWindow is how soon after the server stored a message, by the
+// server's own clock, a client's better copy may still replace its text
+// (R19a, ADR 0064): R19's 10 seconds between copies, and time for the
+// later copy to reach the server through a retry or two. A copy's receive
+// time is the client's to choose, so it can't be what bounds a swap: a
+// copy matched to an older message is kept as its client's copy, with its
+// own text, and changes nothing else.
+const SwapWindow = time.Minute
+
 const (
 	// MaxFuture is how far ahead of the server's clock a receive time may be.
 	MaxFuture = 60 * time.Second
@@ -80,6 +89,10 @@ type Result struct {
 	Swapped bool
 	// Variant: the copy was kept as its client's reception with its own text.
 	Variant bool
+	// Late: the copy would have replaced its message's text, but the server
+	// stored the message more than SwapWindow before (ADR 0064), so it was
+	// kept as its client's copy instead.
+	Late bool
 	// Variants are the clients whose earlier copies now keep the message's
 	// old text, after a swap.
 	Variants []string
@@ -362,7 +375,7 @@ func (s *Service) nearest(ctx context.Context, q *db.Queries, d Draft) (db.NearC
 	if ratio < 0 {
 		return db.NearCandidatesRow{}, neardup.Match{}, false, nil
 	}
-	rows, err := q.NearCandidates(ctx, db.NearCandidatesParams{ClientID: d.Client, Capcode: d.Params.Capcode, ReceivedAt: d.ReceivedAt})
+	rows, err := q.NearCandidates(ctx, db.NearCandidatesParams{ClientID: d.Client, Capcode: d.Params.Capcode, ReceivedAt: d.ReceivedAt, SwapSecs: SwapWindow.Seconds()})
 	if err != nil {
 		return db.NearCandidatesRow{}, neardup.Match{}, false, err
 	}
@@ -403,7 +416,8 @@ func OtherJob(a, b *string) bool {
 // copy that parses better, or the longer of a truncated pair, or the one it
 // has; the other is kept as its client's reception with its own text. A
 // better copy's text replaces the message's, which is then re-parsed,
-// placed and grouped as a live page is.
+// placed and grouped as a live page is; a client's copy does only while
+// the message is new (SwapWindow, ADR 0064).
 func (s *Service) merge(ctx context.Context, q *db.Queries, d Draft, c db.NearCandidatesRow, m neardup.Match, record func(id int64, text *string) error) (Result, error) {
 	prep := pipeline.Prepared{Capcode: d.Params.Capcode, Text: c.Text, Heartbeat: c.Heartbeat}
 	if c.Priority != nil {
@@ -411,7 +425,16 @@ func (s *Service) merge(ctx context.Context, q *db.Queries, d Draft, c db.NearCa
 	}
 	storedQ := QualityOf(pipeline.Parse(s.Network, d.Agency, s.Streets, prep))
 	swap, why := neardup.Choose(neardup.Copy{Text: c.Text, Quality: storedQ}, neardup.Copy{Text: d.Params.Text, Quality: d.Quality}, m)
-	res := Result{Outcome: Duplicate, MessageID: c.ID, Dedup: Near, Kept: why, Shape: m.Shape}
+	late := false
+	if swap && d.Client != "" && !c.Fresh {
+		// ADR 0064: a client's copy replaces only a message the server
+		// stored moments ago. Its receive time is the client's to choose, so
+		// without this a client's key could rewrite any message in the
+		// archive (a copy is near whatever text it starts with). An import
+		// is the server's own shell, and merges as ADR 0050 says.
+		swap, why, late = false, neardup.KeptFirst, true
+	}
+	res := Result{Outcome: Duplicate, MessageID: c.ID, Dedup: Near, Kept: why, Shape: m.Shape, Late: late}
 	if !swap {
 		if err := q.KeepEarliestSentAt(ctx, db.KeepEarliestSentAtParams{ID: c.ID, ReceivedAt: d.ReceivedAt}); err != nil {
 			return Result{}, err
