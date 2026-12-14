@@ -5,6 +5,8 @@
 #   serve         the `backup` service: dumps both databases each night at BACKUP_AT,
 #                 and when an admin asks (Back up now: the API's request file)
 #   databases     what's backed up, with BACKUP_EXTRA_DATABASES checked
+#   objects       what's in PagerArchive's database that its migrations didn't make
+#                 (R84q): nothing when all is well
 #   check-serve   the `backup-check` service, which has no network: restores each
 #                 new night's dumps into a throwaway database and compares them
 #   now           one backup, at once: docker compose exec backup pagerarchive-backup now
@@ -42,6 +44,18 @@
 # contents into a message or a log line.
 set -u
 
+# R84q, ADR 0063: every session here is the superuser's, in databases whose
+# public schema another role can create in (the API's role in PagerArchive's,
+# Authentik's in its own, a companion app's in its). So each one finds what it
+# calls (an operator, a function, a type) only in pg_catalog, never in public,
+# and expands no view and reads no foreign table: nothing another role made
+# can run as the superuser. pg_dump takes the same care itself. pg_restore
+# sets its own search path, and a dump's materialised view needs its views
+# restored, so it gets the first half only (RESTORE_PGOPTIONS); what a dump
+# holds runs as the role that owns it (restore_dump).
+export PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
+RESTORE_PGOPTIONS='-c search_path=pg_catalog,pg_temp'
+
 # PA_TEST_ROOT: the script's own checks (scripts/backup-checks.sh) run it in a
 # folder rather than a container.
 ROOT=${PA_TEST_ROOT:-}
@@ -66,7 +80,8 @@ TAB=$(printf '\t')
 DATABASES="postgres:pagerarchive authentik:authentik"
 
 # Every ordinary table, as "SELECT name, rows" queries psql then runs (\gexec).
-COUNT_SQL="SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
+# count(*) reads no column, so it runs nothing a table's owner made.
+COUNT_SQL="SELECT format('SELECT %L, count(*) FROM %I.%I', format('%s.%s', n.nspname, c.relname), n.nspname, c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind = 'r' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
 ORDER BY 1 \\gexec"
@@ -371,6 +386,27 @@ remove_partials() {
 	rm -f "$DIR"/*.dump.partial "$DIR"/*.counts.tsv.partial
 }
 
+# unexpected: what's in PagerArchive's database that its migrations didn't
+# make (R84q, ADR 0063: deploy/postgres/unexpected-objects.sql), one "kind
+# name" a line: a function, operator, view, cast or conversion. Names only,
+# never a row. Nothing, when there's none; fails when it can't look.
+unexpected() {
+	psql -X -q -At -v ON_ERROR_STOP=1 -d postgres <"$SQL_DIR/unexpected-objects.sql" 2>/dev/null | tr -d '\r'
+}
+
+# warn_unexpected: a warning in the log when there's anything, with how many
+# and their names (the first 20), each cut to what a name may hold.
+warn_unexpected() {
+	_u=$(unexpected) || {
+		say "warning: couldn't look for objects in PagerArchive's database that its migrations didn't make"
+		return 0
+	}
+	[ -n "$_u" ] || return 0
+	_n=$(printf '%s\n' "$_u" | grep -c .)
+	_names=$(printf '%s\n' "$_u" | head -n 20 | tr -cd 'A-Za-z0-9_.,()|&<>=!~+*/%@#^?:" \n-' | cut -c1-120 | paste -sd ';' - | sed 's/;/; /g')
+	say "warning: $_n objects in PagerArchive's database that its migrations didn't make (docs/deploy.md, \"Unexpected objects\"): $_names"
+}
+
 # run_backup <night> <at> [requested]: one night: dump, rename, wait for the
 # check, prune. "requested" is Back up now, answering the request file.
 run_backup() {
@@ -394,6 +430,7 @@ run_backup() {
 		backup_failed "$_at" "the database couldn't be reached"
 		return 1
 	fi
+	warn_unexpected
 	_counts=$(mktemp)
 	for _pair in $DATABASES; do
 		if ! dump_database "${_pair%%:*}" "${_pair##*:}" "$_night" "$_counts"; then
@@ -541,16 +578,101 @@ differs() {
 	rm -f "$_want" "$_got"
 }
 
+# ── Restoring a dump (R86b; R84q, ADR 0063) ────────────────────────────────
+# INTO: the server a restore goes into: the install's (PGHOST and PGUSER, in
+# the backup service), or "throwaway", backup-check's own, on its socket, as
+# its postgres user.
+INTO=""
+
+# pgc <program> [arguments]: a PostgreSQL program, against that server.
+pgc() {
+	_prog=$1
+	shift
+	if [ "$INTO" = throwaway ]; then
+		gosu postgres "$_prog" -h "$SOCKET" -U postgres "$@"
+	else
+		"$_prog" "$@"
+	fi
+}
+
+# pgr [arguments]: pg_restore, against that server, with the search path only
+# (RESTORE_PGOPTIONS). The dump comes on standard input, opened by the caller
+# (as root: the folder's files aren't the postgres user's).
+pgr() {
+	if [ "$INTO" = throwaway ]; then
+		PGOPTIONS=$RESTORE_PGOPTIONS gosu postgres pg_restore -h "$SOCKET" -U postgres "$@"
+	else
+		PGOPTIONS=$RESTORE_PGOPTIONS pg_restore "$@"
+	fi
+}
+
+# toc_of <role> | toc_not <role>: the entries of a dump's list (pg_restore -l,
+# on standard input) that role owns, or doesn't. The list puts an entry's
+# owner last; one with no owner (an extension) ends in a space.
+toc_of() { awk -v r="$1" '/^[0-9]+;/ { o = ($0 ~ / $/) ? "" : $NF; if (o == r) print }'; }
+toc_not() { awk -v r="$1" '/^[0-9]+;/ { o = ($0 ~ / $/) ? "" : $NF; if (o != r) print }'; }
+
+# restore_dump <database> <dump> [pg_restore options]: a dump into an empty
+# database, with what it holds running as the role that owns it, never as the
+# superuser (R84q, ADR 0063): a CHECK constraint's, a generated column's, an
+# index's or a trigger's function that the API's role made runs as that role.
+# That role is the one besides the superuser that owns entries in the dump,
+# when it owns every table there. Three passes: the superuser's definitions
+# (extensions and their schemas, which the role's need), then everything of
+# the role's, as the role (pg_restore --role), then the superuser's data and
+# what comes after it (an extension's own rows). A dump with no such role (an
+# install whose API connects as the superuser, or one with tables of both) is
+# restored in one pass, as before. Prints nothing; fails if a pass fails.
+restore_dump() {
+	_rdb=$1 _rf=$2
+	shift 2
+	_rl=$(mktemp -d) || return 1
+	chmod 755 "$_rl"
+	if ! pgr -l <"$_rf" >"$_rl/all" 2>/dev/null; then
+		rm -rf "$_rl"
+		return 1
+	fi
+	_su=postgres
+	[ "$INTO" = throwaway ] || _su=${PGUSER:-postgres}
+	_role=$(toc_not "$_su" <"$_rl/all" | awk '!/ $/ { print $NF }' | grep -vx pg_database_owner | sort -u)
+	# One role, by a name the setting's rule allows, and no table of the superuser's.
+	if [ "$(printf '%s\n' "$_role" | grep -c .)" != 1 ] || ! printf '%s' "$_role" | grep -Eqx "$IDENT" ||
+		toc_of "$_su" <"$_rl/all" | grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE [^D]'; then
+		_role=""
+	fi
+	if [ -z "$_role" ]; then
+		pgr -d "$_rdb" --exit-on-error --no-privileges "$@" <"$_rf" >/dev/null 2>&1
+		_rc=$?
+		rm -rf "$_rl"
+		return $_rc
+	fi
+	_rc=1
+	if pgr -l --section=pre-data <"$_rf" 2>/dev/null | toc_not "$_role" >"$_rl/1" &&
+		toc_of "$_role" <"$_rl/all" >"$_rl/2" &&
+		{ pgr -l --section=data <"$_rf" && pgr -l --section=post-data <"$_rf"; } 2>/dev/null | toc_not "$_role" >"$_rl/3" &&
+		{ [ ! -s "$_rl/1" ] || pgr -d "$_rdb" --exit-on-error --no-privileges "$@" -L "$_rl/1" <"$_rf" >/dev/null 2>&1; } &&
+		pgc psql -X -q -v ON_ERROR_STOP=1 -v r="$_role" -d "$_rdb" >/dev/null 2>&1 <<'SQL' &&
+SELECT format('CREATE ROLE %I NOLOGIN', :'r') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'r') \gexec
+SELECT format('GRANT USAGE, CREATE ON SCHEMA public TO %I', :'r') WHERE NOT has_schema_privilege(:'r', 'public', 'CREATE') \gexec
+SQL
+		pgr -d "$_rdb" --exit-on-error --no-privileges --role="$_role" "$@" -L "$_rl/2" <"$_rf" >/dev/null 2>&1 &&
+		{ [ ! -s "$_rl/3" ] || pgr -d "$_rdb" --exit-on-error --no-privileges "$@" -L "$_rl/3" <"$_rf" >/dev/null 2>&1; }; then
+		_rc=0
+	fi
+	rm -rf "$_rl"
+	return $_rc
+}
+
 # check_one <database> <name> <night>: restores one dump into the throwaway
-# database and compares tables and row counts. Prints "ok", or "failed: why".
+# database, as restore_dump does, and compares tables and row counts. Prints
+# "ok", or "failed: why".
 check_one() {
 	if [ "$1" != postgres ] && ! gosu postgres createdb -h "$SOCKET" -U postgres "$1" >/dev/null 2>&1; then
 		echo "failed: couldn't create a database to restore into"
 		return
 	fi
-	# Opened here, as root: the folder's files aren't the postgres user's.
-	if ! gosu postgres pg_restore -h "$SOCKET" -U postgres -d "$1" --exit-on-error --no-owner --no-privileges \
-		<"$DIR/$3.$2.dump" >/dev/null 2>&1; then
+	INTO=throwaway
+	if ! restore_dump "$1" "$DIR/$3.$2.dump" --no-owner; then
 		echo "failed: couldn't restore the $2 dump"
 		return
 	fi
@@ -680,7 +802,7 @@ SQL
 	# tables' owner. Roles aren't in the dumps: a new install whose .env has
 	# no PAGERARCHIVE_DB_PASSWORD hasn't made it, so it's made here, unable to
 	# sign in until api-role.sh gives it a password.
-	if pg_restore -l "$DIR/$_night.pagerarchive.dump" 2>/dev/null | awk '{print $NF}' | grep -qx pagerarchive &&
+	if pgr -l <"$DIR/$_night.pagerarchive.dump" 2>/dev/null | awk '{print $NF}' | grep -qx pagerarchive &&
 		! psql -X -q -At -d template1 -c "SELECT 1 FROM pg_roles WHERE rolname = 'pagerarchive'" 2>/dev/null | grep -q 1; then
 		if ! psql -X -q -v ON_ERROR_STOP=1 -d template1 -c 'CREATE ROLE pagerarchive' >/dev/null 2>&1; then
 			echo "couldn't make the role that owns the dump's tables" >&2
@@ -689,8 +811,10 @@ SQL
 	fi
 	for _pair in $DATABASES; do
 		_db=${_pair%%:*} _name=${_pair##*:}
-		if ! pg_restore -d "$_db" --exit-on-error --single-transaction --no-privileges <"$DIR/$_night.$_name.dump" >/dev/null 2>&1; then
-			echo "the $_name dump didn't restore" >&2
+		# Each pass in one transaction: one that fails leaves the database
+		# part restored, so it's emptied again (down -v) before another try.
+		if ! restore_dump "$_db" "$DIR/$_night.$_name.dump" --single-transaction; then
+			echo "the $_name dump didn't restore: docker compose down -v (this deletes the database, not the backup folder), then run this again before up -d" >&2
 			return 1
 		fi
 		_diff=$(echo "$COUNT_SQL" | psql -X -q -At -F "$TAB" -d "$_db" 2>/dev/null | differs "$_name" "$_night")
@@ -732,6 +856,19 @@ serve)
 	serve
 	;;
 check-serve) check_serve ;;
+objects)
+	# R84q, ADR 0063: before running something by hand as the superuser (an
+	# extension's update), see that nothing unexpected is there.
+	if ! _u=$(unexpected); then
+		echo "couldn't look: is the database running?" >&2
+		exit 1
+	fi
+	# Something there fails it (3), so a command after `&&` doesn't run.
+	if [ -n "$_u" ]; then
+		printf '%s\n' "$_u"
+		exit 3
+	fi
+	;;
 databases)
 	# What's backed up, for you to check the setting before a night.
 	if ! parse_extra; then
@@ -769,7 +906,7 @@ restore)
 	restore "$@"
 	;;
 *)
-	echo "usage: pagerarchive-backup serve | check-serve | now | databases | restore YYYY-MM-DD" >&2
+	echo "usage: pagerarchive-backup serve | check-serve | now | databases | objects | restore YYYY-MM-DD" >&2
 	exit 2
 	;;
 esac

@@ -232,7 +232,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [serve]
     labels:
-      pagerarchive.config: "9d2207b56b0d6671"
+      pagerarchive.config: "0541e609ee7fa377"
     environment:
       PGHOST: db
       # The superuser, unlike the API (R84i): it dumps everything in both
@@ -254,6 +254,8 @@ services:
       - ./deploy/postgres/api-role.sql:/usr/local/share/pagerarchive/api-role.sql:ro
       - ./deploy/postgres/metrics-role.sql:/usr/local/share/pagerarchive/metrics-role.sql:ro
       - ./deploy/postgres/locked-accounts.sql:/usr/local/share/pagerarchive/locked-accounts.sql:ro
+      # What it looks for before each backup, and warns of (R84q).
+      - ./deploy/postgres/unexpected-objects.sql:/usr/local/share/pagerarchive/unexpected-objects.sql:ro
       - ${BACKUP_DIR:-./backups}:/backups
       - backup-status:/status
       - backup-request:/requests
@@ -270,7 +272,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [check-serve]
     labels:
-      pagerarchive.config: "a93d2e05b1822f11"
+      pagerarchive.config: "40a433dbf8f3572a"
     environment:
       BACKUP_UID: ${BACKUP_UID:-0}
       BACKUP_GID: ${BACKUP_GID:-0}

@@ -38,7 +38,7 @@ fail() {
 
 root=$work/root ctl=$work/control bin=$work/bin
 mkdir -p "$root/backups" "$root/status" "$root/tmp" "$ctl" "$bin"
-export PA_TEST_ROOT="$root" PA_FAKE="$ctl" PATH="$bin:$PATH"
+export PA_TEST_ROOT="$root" PA_FAKE="$ctl" PATH="$bin:$PATH" PA_SQL_DIR="$repo/deploy/postgres"
 # Never by the schedule: only requests (and `now`) back up here.
 export BACKUP_AT=24:00 BACKUP_UID="$(id -u)" BACKUP_GID="$(id -g)"
 real_sleep=$(command -v sleep)
@@ -51,9 +51,12 @@ cat >"$bin/pg_isready" <<'SH'
 #!/bin/sh
 [ ! -e "$PA_FAKE/down" ]
 SH
-# The snapshot's holder gets the snapshot's id; the counts' query, one table.
+# The snapshot's holder gets the snapshot's id; the counts' query, one table;
+# the list of unexpected objects (R84q), what $PA_FAKE/unexpected holds. Each
+# call's PGOPTIONS goes to $PA_FAKE/pgoptions, a line a call.
 cat >"$bin/psql" <<'SH'
 #!/bin/sh
+echo "psql ${PGOPTIONS:-}" >>"$PA_FAKE/pgoptions"
 # -c: the check that the database is there, which it is.
 for a; do
 	if [ "$a" = -c ]; then
@@ -67,6 +70,10 @@ case $first in
 	echo 00000003-0000001B-1
 	cat >/dev/null
 	;;
+"-- What's in PagerArchive's database that its migrations didn't make"*)
+	cat >/dev/null
+	[ ! -e "$PA_FAKE/unexpected" ] || cat "$PA_FAKE/unexpected"
+	;;
 *) printf 'public.things\t3\n' ;;
 esac
 SH
@@ -76,6 +83,7 @@ SH
 cat >"$bin/pg_dump" <<'SH'
 #!/bin/sh
 echo "$*" >>"$PA_FAKE/pg_dump.args"
+echo "pg_dump ${PGOPTIONS:-}" >>"$PA_FAKE/pgoptions"
 while [ $# -gt 0 ]; do
 	[ "$1" != -f ] || out=$2
 	[ "$1" != -d ] || db=$2
@@ -260,6 +268,28 @@ grep -q "refusing to back up: BACKUP_EXTRA_DATABASES: Calls in companion isn't a
 case $(field error) in "the setting isn't valid: BACKUP_EXTRA_DATABASES: Calls in companion"*) ;; *) fail "a bad setting's status error: $(field error)" ;; esac
 echo "--- a bad setting: refused, $(field error)"
 unset BACKUP_EXTRA_DATABASES
+
+# --- R84q, A186: each psql and pg_dump the backup runs has the safe options,
+# and what's in the database that the migrations didn't make is a warning
+# naming it; `objects` prints it, and fails
+safe='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
+: >"$ctl/pgoptions"
+sh "$repo/deploy/backup/backup.sh" now --night 2030-03-01 >"$work/objects.log" 2>&1 || fail "a backup failed: $(cat "$work/objects.log")"
+grep -q 'warning' "$work/objects.log" && fail "a warning with nothing unexpected: $(cat "$work/objects.log")"
+[ "$(grep -c '^psql ' "$ctl/pgoptions")" -ge 5 ] && [ "$(grep -c '^pg_dump ' "$ctl/pgoptions")" = 2 ] || fail "the stand-ins weren't called: $(cat "$ctl/pgoptions")"
+other=$(grep -v -x -e "psql $safe" -e "pg_dump $safe" "$ctl/pgoptions" || true)
+[ -z "$other" ] || fail "run without the safe options: $other"
+printf 'operator public.||(name,name)\nfunction public.made_up(name,name)\n' >"$ctl/unexpected"
+sh "$repo/deploy/backup/backup.sh" now --night 2030-03-02 >"$work/objects.log" 2>&1 || fail "a backup with unexpected objects failed: $(cat "$work/objects.log")"
+grep -qF "backup: warning: 2 objects in PagerArchive's database that its migrations didn't make (docs/deploy.md, \"Unexpected objects\"): operator public.||(name,name); function public.made_up(name,name)" "$work/objects.log" ||
+	fail "no warning naming the unexpected objects: $(cat "$work/objects.log")"
+[ "$(field last_run_ok)" = true ] || fail "unexpected objects failed the backup"
+if out=$(sh "$repo/deploy/backup/backup.sh" objects 2>&1); then fail "objects passed with something unexpected: $out"; else rc=$?; fi
+[ "${rc:-0}" = 3 ] && [ "$out" = "$(cat "$ctl/unexpected")" ] || fail "objects: exit ${rc:-0}, $out"
+rm -f "$ctl/unexpected"
+out=$(sh "$repo/deploy/backup/backup.sh" objects 2>&1) || fail "objects failed with nothing unexpected: $out"
+[ -z "$out" ] || fail "objects printed $out with nothing unexpected"
+echo "--- every psql and pg_dump with the safe options; unexpected objects: a warning naming them, objects prints them and fails"
 
 if [ "$failed" -ne 0 ]; then
 	echo "--- the service's log:" >&2

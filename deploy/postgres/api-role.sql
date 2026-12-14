@@ -15,6 +15,12 @@
 -- The extensions PagerArchive's first migration names are created here, as
 -- the superuser: PostGIS can only be created by one, and pg_trgm by a role
 -- with CREATE on the database, which the API's isn't given.
+--
+-- R84q, ADR 0063: the role may create objects in public, so nothing here
+-- looks there for what it calls: an operator or function the role made there
+-- would run as the superuser. pg_catalog only, and the extensions are named
+-- with their schema, as the search path has none to put them in.
+SET search_path = pg_catalog, pg_temp;
 
 DO $role$
 DECLARE
@@ -51,8 +57,8 @@ BEGIN
 END
 $role$;
 
-CREATE EXTENSION IF NOT EXISTS postgis;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 GRANT USAGE, CREATE ON SCHEMA public TO pagerarchive;
 
 -- What earlier releases made as the superuser becomes the role's: every table,

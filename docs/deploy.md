@@ -484,7 +484,7 @@ docker compose restart authentik-server authentik-worker
 To see whether Authentik is stuck, count tasks that have waited more than 5 minutes:
 
 ```sh
-docker compose exec db psql -U postgres -d authentik -tAc \
+docker compose exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -U postgres -d authentik -tAc \
   "SELECT count(*) FROM authentik_tasks_task WHERE state = 'queued' AND mtime < now() - interval '5 minutes'"
 ```
 
@@ -507,6 +507,28 @@ It counts every table's rows; then, in one transaction, makes the role, hands it
 To go back to the superuser: `deploy/postgres/api-role.sh undo`. That takes the two lines out of `.env` and recreates the API; the role stays, and a superuser needs nothing from it. An automatic upgrade's rollback to a release from before the role needs no undo: that release's `compose.yaml` ignores the two lines.
 
 Once switched, the API can't update PostGIS's extensions after a newer `postgis/postgis` image (R84c): it logs a WARN naming each one and the fix, as in [Upgrading](#upgrading), and keeps working on the older version until you run it. That stays a hand step, run as the superuser: nothing runs it for you. So you aren't relying on spotting the WARN, `/metrics` has `pagerarchive_db_extension_update_pending{extension}`, 1 while an update is waiting, checked at start and every hour, and the [example monitoring stack](monitoring.md#alerts-and-where-they-go) alerts on it with **Database extension update pending**.
+
+### Running SQL as the superuser
+
+The API's role may create tables, functions and operators in PagerArchive's database, in the `public` schema, as its migrations need; Authentik's own role can do the same in Authentik's database. A superuser session there looks in `public` by default, so an operator or function a compromised API made there could run as the superuser, inside a query that only seemed to read something. The backup service, the automatic upgrades and `api-role.sh` never let that happen (SPEC.md R84q, ADR 0063): each of their superuser sessions finds what it calls only in PostgreSQL's own catalog, never in `public`, and expands no view; a query that reads one of PagerArchive's tables runs as that table's owner; and a restore runs what a dump holds (a table's checks, its indexes' functions) as the role that owns it, never as the superuser.
+
+Do the same when you run SQL as the superuser by hand: give `docker compose exec` this `PGOPTIONS`, as every command in these docs does:
+
+```sh
+docker compose exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -U postgres
+```
+
+Then name PagerArchive's tables with their schema (`public.messages`), as nothing in `public` is found without it.
+
+### Unexpected objects
+
+Before every backup, the backup service looks for anything in PagerArchive's database that its migrations didn't make: an operator, a function (or one of PagerArchive's whose definition isn't the migrations'), a view, a cast or a conversion. Each is named in the backup service's log, with how many there are, as a warning, and an automatic upgrade's log repeats it (`step` `backup`, `result` `unexpected-objects`). `deploy/postgres/api-role.sh` prints them too. To look now:
+
+```sh
+docker compose exec backup pagerarchive-backup objects
+```
+
+It prints nothing when all is well, and one line per object otherwise (for example `operator public.||(name,name)`), and then fails, so a command after `&&` doesn't run. Only names: never a row. Nothing in PagerArchive makes such an object, so one there was made by someone with the API's database role, by hand or through a flaw in the API. Don't run anything by hand as the superuser until you know what it is. Keep the night's backups, and the backup folder's older nights, then look at its definition (`\df+` or `\do+` in `psql`, with the `PGOPTIONS` above) and at the API's logs from around when it appeared. To remove one, drop it by its full name, as the superuser. Then change the role's password (`PAGERARCHIVE_DB_PASSWORD` in `.env`, then `deploy/postgres/api-role.sh`), as whoever made it had the old one.
 
 ## Moving from an existing archive
 
@@ -569,7 +591,7 @@ Without a date, it lists the nights. It starts the database, restores both dumps
 docker compose up -d
 ```
 
-Everything is as it was that night, and people sign in with the passwords they had then. The restore gives the API's role and the locked-accounts metric's role their rights again, as the dumps hold none. Restoring an install whose API had [its own role](#the-apis-database-role) needs the old `.env`, with its `PAGERARCHIVE_DB_PASSWORD`; without it, run `deploy/postgres/api-role.sh` once the stack is up. It won't overwrite anything: if the install has tables in it, it stops and says so. It also refuses a night that failed its check, unless you add `--unchecked` after the date. Database migrations for a newer version run when the API starts, as for any upgrade, so a dump can go into a newer install, but not an older one.
+Everything is as it was that night, and people sign in with the passwords they had then. The restore gives the API's role and the locked-accounts metric's role their rights again, as the dumps hold none. What a dump holds of a role's (PagerArchive's tables, functions and indexes, or Authentik's) is restored as that role, not as the superuser, so nothing in it runs with more rights than the role had ([Running SQL as the superuser](#running-sql-as-the-superuser)). If a restore stops part way, `docker compose down -v` and run it again. Restoring an install whose API had [its own role](#the-apis-database-role) needs the old `.env`, with its `PAGERARCHIVE_DB_PASSWORD`; without it, run `deploy/postgres/api-role.sh` once the stack is up. It won't overwrite anything: if the install has tables in it, it stops and says so. It also refuses a night that failed its check, unless you add `--unchecked` after the date. Database migrations for a newer version run when the API starts, as for any upgrade, so a dump can go into a newer install, but not an older one.
 
 ### Copying the folder off the host
 
@@ -623,7 +645,14 @@ Or have the server do this every hour, with a backup first and a rollback if the
 
 That's all: `.env` and `compose.override.yaml` stay as they are, and database migrations run when the API starts. A release can change a third-party service's files: `docker compose up -d` recreates that service, and leaves the others running. If the upgrade recreates `db`, Compose restarts Authentik too (see [When the database restarts](#when-the-database-restarts)).
 
-A newer `postgis/postgis` image brings a newer PostGIS, but a database keeps the PostGIS version it was set up with until it's updated. The API does that on every start, after the migrations: each installed PostGIS extension that's behind the image is updated, and the log says so at INFO, with the old and new versions. If the log has a WARN saying it couldn't update one, usually because the API's database login doesn't own that extension, the API starts anyway on the older version: run `ALTER EXTENSION <name> UPDATE;` (the extension the WARN names) in the database as the extension's owner, for example `docker compose exec db psql -U postgres -c 'ALTER EXTENSION postgis UPDATE;'`. This is a hand step: after a newer database image, check the log or the [example monitoring stack](monitoring.md#alerts-and-where-they-go)'s **Database extension update pending** alert, which fires while one is waiting (`pagerarchive_db_extension_update_pending` is 1) and clears within the hour after you've run it, or at once if you restart the API. PostGIS 3.7 no longer ships `postgis_tiger_geocoder`, which older images installed in every new database: if a WARN says the image no longer provides it, it's left as it was. PagerArchive doesn't use it, so you can remove it the same way with `DROP EXTENSION postgis_tiger_geocoder;`.
+A newer `postgis/postgis` image brings a newer PostGIS, but a database keeps the PostGIS version it was set up with until it's updated. The API does that on every start, after the migrations: each installed PostGIS extension that's behind the image is updated, and the log says so at INFO, with the old and new versions. If the log has a WARN saying it couldn't update one, usually because the API's database login doesn't own that extension, the API starts anyway on the older version: run `ALTER EXTENSION <name> UPDATE;` (the extension the WARN names) in the database as the extension's owner, for example:
+
+```sh
+docker compose exec backup pagerarchive-backup objects &&
+  docker compose exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -U postgres -c 'ALTER EXTENSION postgis UPDATE;'
+```
+
+The first command checks that nothing PagerArchive's migrations didn't make is in the database ([Unexpected objects](#unexpected-objects)): an extension's update runs as the superuser and looks in the schema the API's role can create in. If it names anything, it stops there: look into it first. `PGOPTIONS` keeps your own session from running anything another role made ([Running SQL as the superuser](#running-sql-as-the-superuser)). This is a hand step: after a newer database image, check the log or the [example monitoring stack](monitoring.md#alerts-and-where-they-go)'s **Database extension update pending** alert, which fires while one is waiting (`pagerarchive_db_extension_update_pending` is 1) and clears within the hour after you've run it, or at once if you restart the API. PostGIS 3.7 no longer ships `postgis_tiger_geocoder`, which older images installed in every new database: if a WARN says the image no longer provides it, it's left as it was. PagerArchive doesn't use it, so you can remove it the same way with `DROP EXTENSION postgis_tiger_geocoder;`.
 
 Before version 1.0.0, a release can break the upgrade. If so, its release notes start with "Upgrade steps". Read the notes before you upgrade.
 

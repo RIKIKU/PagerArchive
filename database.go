@@ -18,3 +18,11 @@ var LockedAccountsSQL string
 //
 //go:embed deploy/postgres/api-role.sql
 var APIRoleSQL string
+
+// UnexpectedObjectsSQL lists what's in PagerArchive's database that its
+// migrations didn't make (R84q, ADR 0063): run as the superuser by the backup
+// service before each backup, by api-role.sh, and by `pagerarchive-backup
+// objects`. One "kind name" line each; none when all is well.
+//
+//go:embed deploy/postgres/unexpected-objects.sql
+var UnexpectedObjectsSQL string

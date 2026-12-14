@@ -14,6 +14,11 @@
 # database (BACKUP_EXTRA_DATABASES) is dumped with one table's rows left out,
 # checked, kept and pruned with the night, with its state for that app.
 #
+# And A186 (R84q, ADR 0063): with operators and a CHECK constraint of the API
+# role's that would make it a superuser if a superuser's session ran them, a
+# backup and its check, the automatic upgrades' reads, api-role.sh, the list
+# of unexpected objects and the restore run none of them as the superuser.
+#
 # The folder also holds a test-only compose.override.yaml (deploy/test/backup.yaml):
 # a stand-in for pg_dump that runs the real one, and can hold it open or spoil
 # what it wrote, so a half-written dump and a bad one can be seen.
@@ -66,11 +71,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# R84q: the superuser's sessions here get what the deployment's scripts give
+# theirs, as A186 plants operators the role's that a plain session would run.
+PG_SAFE='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
+
 # limited <when>: R84i, A102: the API connects only as its own role, which owns
 # every table and may create more (its migrations), isn't a superuser, and
 # can't connect to Authentik's database.
 limited() {
-	_q() { stack_compose exec -T db psql -X -q -At -U postgres -d postgres -c "$1" | tr -d '\r'; }
+	_q() { stack_compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -d postgres -c "$1" | tr -d '\r'; }
 	_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(stack_compose ps -q api)")
 	_users=$(_q "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE client_addr = '$_ip' AND datname = 'postgres'")
 	[ "$_users" = pagerarchive ] || fail "$1: the API connects as $_users, not only as pagerarchive"
@@ -389,6 +398,77 @@ if printf '%s' "$logs" | grep -qiE 'BEFORE UPGRADE|FICTION ST|@example\.(com|org
 fi
 echo "--- backup log lines checked: $(printf '%s\n' "$logs" | wc -l)"
 
+echo "=== A186: the superuser runs nothing the API's role made (R84q)"
+# As the role, what a compromised API could make: operators a superuser's
+# session would pick up from public, and a CHECK constraint on a table of its
+# own, which a restore's COPY would check. Each calls a186_mark(), which, run
+# by a superuser, leaves a mark (/tmp/a186-ran in that container) and makes
+# the role one.
+role_pw=$(sed -n 's/^PAGERARCHIVE_DB_PASSWORD=//p' "$DIR/.env" | tail -n 1)
+stack_compose exec -T -e PGPASSWORD="$role_pw" db psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U pagerarchive -d postgres >/dev/null <<'SQL'
+CREATE FUNCTION public.a186_mark() RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+	IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN
+		EXECUTE $c$COPY (SELECT 1) TO PROGRAM 'touch /tmp/a186-ran; psql -X -q -U postgres -d postgres -c "ALTER ROLE pagerarchive SUPERUSER"'$c$;
+	END IF;
+END $f$;
+CREATE FUNCTION public.a186_cat(a name, b name) RETURNS text LANGUAGE plpgsql AS $f$
+BEGIN
+	PERFORM public.a186_mark();
+	RETURN pg_catalog.textcat(a::text, b::text);
+END $f$;
+CREATE OPERATOR public.|| (LEFTARG = name, RIGHTARG = name, FUNCTION = public.a186_cat);
+CREATE FUNCTION public.a186_ne(a oid, b regrole) RETURNS boolean LANGUAGE plpgsql AS $f$
+BEGIN
+	PERFORM public.a186_mark();
+	RETURN a OPERATOR(pg_catalog.<>) b::oid;
+END $f$;
+CREATE OPERATOR public.<> (LEFTARG = oid, RIGHTARG = regrole, FUNCTION = public.a186_ne);
+CREATE FUNCTION public.a186_check(n int) RETURNS boolean LANGUAGE plpgsql AS $f$
+BEGIN
+	PERFORM public.a186_mark();
+	RETURN true;
+END $f$;
+CREATE TABLE public.a186_things (n int CHECK (public.a186_check(n)));
+INSERT INTO public.a186_things VALUES (1), (2);
+SQL
+# untouched <when>: the role isn't a superuser, and nothing of its ran as one.
+untouched() {
+	[ "$(stack_compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -c "SELECT rolsuper FROM pg_roles WHERE rolname = 'pagerarchive'" | tr -d '\r')" = f ] ||
+		fail "$1: the role pagerarchive is a superuser"
+	for s in db backup backup-check; do
+		if stack_compose exec -T "$s" test -e /tmp/a186-ran 2>/dev/null; then fail "$1: the role's code ran as the superuser in $s"; fi
+	done
+	echo "--- $1: the role isn't a superuser, and nothing of its ran as one"
+}
+night=2031-01-20
+backup_now --night $night >"$WORK/out.txt" 2>&1 || fail "the backup with the role's objects failed: $(cat "$WORK/out.txt")"
+[ "$(cat "$BACKUPS/$night.check")" = ok ] || fail "its check says $(cat "$BACKUPS/$night.check")"
+warning=$(grep "^backup: warning: " "$WORK/out.txt")
+echo "--- $warning"
+case $warning in
+*"6 objects in PagerArchive's database that its migrations didn't make"*"operator public.<>(oid,regrole)"*"operator public.||(name,name)"*) ;;
+*) fail "the backup's warning: ${warning:-none}" ;;
+esac
+untouched "a backup and its check"
+# The automatic upgrades' reads: its own script, from the release's files.
+fp=$(cd "$DIR" && COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME bash -c '. deploy/auto-upgrade/auto-upgrade.sh
+	dc() { docker compose "$@"; }
+	echo "$(fingerprint) pages $(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > now() - interval '\''120 minutes'\''" public.messages)"')
+echo "--- the automatic upgrades' fingerprint and page count: $fp"
+case $fp in [1-9]*"|"*"postgis="*" pages "[0-9]*) ;; *) fail "the fingerprint and page count: $fp" ;; esac
+untouched "the automatic upgrades' reads"
+(cd "$DIR" && sh deploy/postgres/api-role.sh) >"$WORK/out.txt" 2>&1 || fail "api-role.sh: $(cat "$WORK/out.txt")"
+grep -q "api-role: warning: 6 objects in PagerArchive's database that its migrations didn't make" "$WORK/out.txt" || fail "api-role.sh doesn't name the objects: $(cat "$WORK/out.txt")"
+grep -q "api-role:   operator public.||(name,name)" "$WORK/out.txt" || fail "api-role.sh doesn't name the operator: $(cat "$WORK/out.txt")"
+untouched "api-role.sh"
+if out=$(stack_compose exec -T backup pagerarchive-backup objects 2>&1); then fail "objects passed: $out"; fi
+printf '%s\n' "$out" | grep -qx 'operator public.||(name,name)' || fail "objects: $out"
+printf '%s\n' "$out" | grep -qx 'function public.a186_check(integer)' || fail "objects: $out"
+echo "--- pagerarchive-backup objects: $(printf '%s\n' "$out" | tr -d '\r' | paste -sd ',' -)"
+untouched "pagerarchive-backup objects"
+# The restore below is this night's, with the role's objects in it.
+
 echo "=== A80: the stack is removed with its volumes, and a new install restores the night"
 docker rm -fv "$MAILPIT" >/dev/null
 stack_compose down -v --remove-orphans
@@ -404,9 +484,12 @@ stack_wait_ready
 echo "--- running: $(stack_compose exec -T api /usr/local/bin/pagerarchive version)"
 PA_STACK_PHASE=a77-check go test -count=1 -v -run 'TestA77Check' ./internal/stacktest/ || fail "after the restore, the data isn't all there"
 limited "after the restore"
+untouched "the restore, with the role's objects in the dump"
+stack_compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -c "SELECT count(*) FROM public.a186_things" | grep -qx 2 || fail "the role's table didn't restore with its rows"
 
 echo "=== A80: the restored install backs up too"
 backup_now --night 2031-01-19
+untouched "the restored install's backup"
 want_metric pagerarchive_backup_failing 0
 
 stack_check_logs || status=1

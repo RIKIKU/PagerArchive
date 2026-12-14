@@ -294,7 +294,8 @@ api_role() {
 	(cd "$DIR" && env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
 		COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" sh deploy/postgres/api-role.sh "$@")
 }
-dbq() { stack_compose exec -T db psql -X -q -At -U postgres -d "${2:-postgres}" -c "$1" | tr -d '\r'; }
+# As the automatic upgrades' dbq, with the options it gives the superuser (R84q).
+dbq() { stack_compose exec -T -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -X -q -At -U postgres -d "${2:-postgres}" -c "$1" | tr -d '\r'; }
 if ! api_role >"$OUT/a77-role.txt" 2>&1; then
 	cat "$OUT/a77-role.txt" >&2
 	echo "FAIL: api-role.sh failed" >&2

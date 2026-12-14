@@ -6,6 +6,10 @@
 -- and nothing else. The password is set
 -- by whoever runs this. While the API connects as the superuser, it does the
 -- same on every start (EnsureLocksRole).
+--
+-- R84q, ADR 0063: Authentik's role may create objects in this database's
+-- public schema, so nothing here looks there for what it calls.
+SET search_path = pg_catalog, pg_temp;
 SELECT 'CREATE ROLE pagerarchive_metrics' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pagerarchive_metrics')
 \gexec
 ALTER ROLE pagerarchive_metrics LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
