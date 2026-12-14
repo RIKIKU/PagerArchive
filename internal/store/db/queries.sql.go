@@ -5504,17 +5504,19 @@ func (q *Queries) NameDuplicateAliases(ctx context.Context) ([]NameDuplicateAlia
 const nearCandidates = `-- name: NearCandidates :many
 SELECT m.id, m.text, m.priority, m.heartbeat, m.sent_at, m.job_number,
        EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.message_id = m.id) AS in_event,
-       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = $1::text) AS heard
+       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = $1::text) AS heard,
+       m.created_at >= now() - make_interval(secs => $2::float8) AS fresh
 FROM messages m
-WHERE m.capcode = $2::text
-  AND m.sent_at BETWEEN $3::timestamptz - interval '10 seconds'
-                    AND $3::timestamptz + interval '10 seconds'
-ORDER BY abs(extract(epoch FROM m.sent_at - $3::timestamptz)), m.id
+WHERE m.capcode = $3::text
+  AND m.sent_at BETWEEN $4::timestamptz - interval '10 seconds'
+                    AND $4::timestamptz + interval '10 seconds'
+ORDER BY abs(extract(epoch FROM m.sent_at - $4::timestamptz)), m.id
 LIMIT 20
 `
 
 type NearCandidatesParams struct {
 	ClientID   string
+	SwapSecs   float64
 	Capcode    string
 	ReceivedAt time.Time
 }
@@ -5528,14 +5530,23 @@ type NearCandidatesRow struct {
 	JobNumber *string
 	InEvent   bool
 	Heard     bool
+	Fresh     bool
 }
 
 // R19a: the messages to a capcode sent within 10 s of a copy's receive
 // time, either side, nearest first, with what a near duplicate's choice and
 // the swap need (ADR 0050). heard says the copy's client has a copy of it
-// already (” for an import: never).
+// already (” for an import: never). fresh says the server stored the
+// message within swap_secs by its own clock (ADR 0064): only then may a
+// client's copy replace its text, as the copy's receive time is the
+// client's to choose.
 func (q *Queries) NearCandidates(ctx context.Context, arg NearCandidatesParams) ([]NearCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, nearCandidates, arg.ClientID, arg.Capcode, arg.ReceivedAt)
+	rows, err := q.db.Query(ctx, nearCandidates,
+		arg.ClientID,
+		arg.SwapSecs,
+		arg.Capcode,
+		arg.ReceivedAt,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -5552,6 +5563,7 @@ func (q *Queries) NearCandidates(ctx context.Context, arg NearCandidatesParams) 
 			&i.JobNumber,
 			&i.InEvent,
 			&i.Heard,
+			&i.Fresh,
 		); err != nil {
 			return nil, err
 		}

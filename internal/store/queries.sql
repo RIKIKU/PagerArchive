@@ -65,10 +65,14 @@ SELECT pg_advisory_xact_lock(hashtextextended('dedup ' || sqlc.arg(capcode)::tex
 -- R19a: the messages to a capcode sent within 10 s of a copy's receive
 -- time, either side, nearest first, with what a near duplicate's choice and
 -- the swap need (ADR 0050). heard says the copy's client has a copy of it
--- already ('' for an import: never).
+-- already ('' for an import: never). fresh says the server stored the
+-- message within swap_secs by its own clock (ADR 0064): only then may a
+-- client's copy replace its text, as the copy's receive time is the
+-- client's to choose.
 SELECT m.id, m.text, m.priority, m.heartbeat, m.sent_at, m.job_number,
        EXISTS (SELECT 1 FROM large_event_messages lem WHERE lem.message_id = m.id) AS in_event,
-       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = sqlc.arg(client_id)::text) AS heard
+       EXISTS (SELECT 1 FROM receptions r WHERE r.message_id = m.id AND r.client_id = sqlc.arg(client_id)::text) AS heard,
+       m.created_at >= now() - make_interval(secs => sqlc.arg(swap_secs)::float8) AS fresh
 FROM messages m
 WHERE m.capcode = sqlc.arg(capcode)::text
   AND m.sent_at BETWEEN sqlc.arg(received_at)::timestamptz - interval '10 seconds'
