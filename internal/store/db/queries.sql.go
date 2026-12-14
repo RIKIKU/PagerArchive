@@ -7237,6 +7237,34 @@ func (q *Queries) ServiceAccountByName(ctx context.Context, name string) (User, 
 	return i, err
 }
 
+const serviceAccountIDsOf = `-- name: ServiceAccountIDsOf :many
+SELECT id FROM users
+WHERE kind = 'service' AND invited_by = ANY($1::bigint[]) AND status <> 'deleted'
+ORDER BY id
+`
+
+// The live service accounts the given admins own (ADR 0064): their live
+// streams close with their owner's deactivation or demotion.
+func (q *Queries) ServiceAccountIDsOf(ctx context.Context, owners []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, serviceAccountIDsOf, owners)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sessionUser = `-- name: SessionUser :one
 SELECT u.id, u.subject, u.email, u.email_key, u.name, u.role, u.status, u.invited_by, u.created_at, u.deactivated_at, u.deleted_at, u.trusted_at, u.trusted_by, u.look, u.seen_release, u.kind, u.credential_expires_at, u.seen_large_events, s.last_used_at AS session_used_at
 FROM sessions s JOIN users u ON u.id = s.user_id

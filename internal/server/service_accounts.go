@@ -19,9 +19,11 @@ const (
 	CodeServiceReadOnly = "service_account_read_only"
 	CodeServicePersonal = "service_account_personal_details"
 	CodeServiceExpired  = "service_account_expired"
+	CodeServiceOwner    = "service_account_owner"
 	msgServiceReadOnly  = "This is a read-only service account: it can't change anything in PagerArchive. Sign in as an admin to make changes."
 	msgServicePersonal  = "Service accounts can't read people's personal details (the user list, emails, invite trees and deactivation records)."
 	msgServiceExpired   = "This service account's credential has expired. Ask the server's operator to run: pagerarchive service-account rotate <name>."
+	msgServiceOwner     = "This service account's owner isn't an active admin any more, so it can't be used. Ask the server's operator to make a new one for an active admin, or to revoke it: pagerarchive service-account revoke <name>."
 )
 
 // serviceAccess is what a service account may do with a read.

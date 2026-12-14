@@ -618,6 +618,9 @@ func (s *Service) Deactivate(ctx context.Context, actor db.User, targetID int64)
 		return 0, err
 	}
 	s.Log.Info("deactivated", "by", actor.ID, "user", targetID, "users", len(changed))
+	// Their service accounts stop with them (ADR 0064): the API refuses
+	// their tokens from now on, and their open streams close.
+	s.closeServiceAccountsOf(ctx, []int64{target.ID})
 	// Authentik is synced even if they were already deactivated, so
 	// repeating a failed request repairs it.
 	if failed := s.afterDeactivate(ctx, []int64{target.ID}, []*string{target.Subject}, cancelled); failed > 0 {
@@ -737,8 +740,30 @@ func (s *Service) SetRole(ctx context.Context, actor db.User, targetID int64, ro
 	})
 	if err == nil && changed {
 		s.closeLive([]int64{targetID})
+		if role == RoleUser {
+			// A demoted owner's service accounts stop with their admin
+			// rights (ADR 0064).
+			s.closeServiceAccountsOf(ctx, []int64{targetID})
+		}
 	}
 	return err
+}
+
+// closeServiceAccountsOf closes the live connections of the service
+// accounts the owners hold. The API already refuses each one's next request
+// while its owner isn't an active admin (ADR 0064); this ends a stream
+// that's open now, rather than when its token expires. A failure to list
+// them is only logged: the streams end with their tokens, within 5 minutes.
+func (s *Service) closeServiceAccountsOf(ctx context.Context, owners []int64) {
+	if s.CloseLive == nil {
+		return
+	}
+	ids, err := s.Store.ServiceAccountIDsOf(ctx, owners)
+	if err != nil {
+		s.Log.Error("close service accounts' streams", "error", store.SafeError(err))
+		return
+	}
+	s.closeLive(ids)
 }
 
 // DeleteAccount deletes the signed-in user's own account (R43c). People

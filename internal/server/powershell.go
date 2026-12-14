@@ -176,6 +176,23 @@ func (s *Server) bearerUser(ctx context.Context, raw string) (db.User, time.Time
 			s.Log.Info("powershell token refused", "reason", CodeServiceExpired, "user", u.ID, "service_account", deref(u.Name))
 			return db.User{}, time.Time{}, &errTokenRefused{http.StatusUnauthorized, CodeServiceExpired, msgServiceExpired, "expired"}
 		}
+		// It reads what an admin reads on its owner's behalf, so only while
+		// its owner is an active admin (ADR 0064): deactivating or demoting
+		// the owner stops it at once, and reactivating or promoting them
+		// again lets it carry on. Checked on every request, as the
+		// account's own status is.
+		ok, err := s.ownerIsAdmin(ctx, u)
+		if err != nil {
+			if telemetry.Abandoned(ctx, err) {
+				return db.User{}, time.Time{}, err
+			}
+			s.Log.Error("powershell token: owner", "error", store.SafeError(err))
+			return db.User{}, time.Time{}, err
+		}
+		if !ok {
+			s.Log.Info("powershell token refused", "reason", CodeServiceOwner, "user", u.ID, "service_account", deref(u.Name))
+			return db.User{}, time.Time{}, &errTokenRefused{http.StatusUnauthorized, CodeServiceOwner, msgServiceOwner, "owner"}
+		}
 	} else if u.Role != accounts.RoleAdmin {
 		s.Log.Info("powershell token refused", "reason", CodeAdminsOnly, "user", u.ID)
 		return db.User{}, time.Time{}, &errTokenRefused{http.StatusForbidden, CodeAdminsOnly, msgPowerShellAdmins, ""}
@@ -192,6 +209,22 @@ func (s *Server) bearerUser(ctx context.Context, raw string) (db.User, time.Time
 		}
 	}
 	return u, tok.Expiry, nil
+}
+
+// ownerIsAdmin reports whether service account u's owning admin
+// (invited_by) is still an active admin (R62a, ADR 0064).
+func (s *Server) ownerIsAdmin(ctx context.Context, u db.User) (bool, error) {
+	if u.InvitedBy == nil {
+		return false, nil
+	}
+	o, err := s.Store.UserByID(ctx, *u.InvitedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return o.Status == "active" && o.Role == accounts.RoleAdmin, nil
 }
 
 // tokenClient is the client whose tokens raw claims to be: the service

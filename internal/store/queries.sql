@@ -871,6 +871,13 @@ FROM (SELECT id, subject FROM users WHERE kind = 'service' AND invited_by = sqlc
 WHERE s.id = old.id
 RETURNING s.id, old.subject;
 
+-- name: ServiceAccountIDsOf :many
+-- The live service accounts the given admins own (ADR 0064): their live
+-- streams close with their owner's deactivation or demotion.
+SELECT id FROM users
+WHERE kind = 'service' AND invited_by = ANY(sqlc.arg(owners)::bigint[]) AND status <> 'deleted'
+ORDER BY id;
+
 -- name: ScrubInvitationsTo :exec
 -- The invitation that enrolled a deleted user names them: forget the address.
 UPDATE invitations SET email = NULL, email_key = NULL WHERE used_by = $1;

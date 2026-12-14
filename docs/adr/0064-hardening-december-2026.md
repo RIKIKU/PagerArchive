@@ -29,7 +29,20 @@ Options considered:
 
 What's given up: a receiver whose better copy reaches the server more than a minute after the first copy was stored (a long outage of that receiver alone) no longer puts the message right; its copy is still kept, and shown on the message (R19a). An import runs from the server's shell (R83a) and merges as ADR 0050 says.
 
+### 2. A service account works only while its owner is an active admin (R62b)
+
+The API already checks a service account's own status and its credential's expiry on every request (ADR 0048). It now also checks its owner (`invited_by`): the owner must exist and be active with the role `admin`, or the request is refused, 401 with `service_account_owner`. One more read of a user by its key, on each of the service account's requests.
+
+A live check, rather than deactivating the service accounts when their owner is deactivated or demoted:
+
+- it covers demotion, and any way an owner stops being an active admin, with one rule, and needs no step in each path that changes a user;
+- reactivating or promoting the owner again lets the service account carry on, with nothing to undo; deactivating the service account itself stays the admin's own act, recorded as theirs;
+- a service account whose owner is stopped still shows as active in Administration, but its owner's state is beside it in `service-account list`.
+
+Deactivating or demoting an owner also closes their service accounts' live streams, as it closes the owner's own, so an open stream doesn't run on until its 5-minute token expires. Deactivating the owner's tree and deleting their account still deactivate or revoke the service account itself, as ADR 0048 says.
+
 ## Consequences
 
 - Production needs nothing at an upgrade: no migration, setting or step.
 - A receiver's better copy that reaches the server more than a minute after the first copy was stored no longer changes the message; it's kept, and shown on it.
+- A service account whose owner is deactivated on their own or demoted is refused until the owner is an active admin again; nothing about the service account itself changes.
