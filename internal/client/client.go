@@ -316,11 +316,11 @@ func (s *Sender) Run(ctx context.Context) {
 			s.failures = 0
 			s.HTTP.CloseIdleConnections()
 		default:
-			msg := "server unreachable, will retry"
 			if status == http.StatusUnauthorized || status == http.StatusForbidden {
-				msg = "server refused this client's key or ID, will retry: check CLIENT_ID and the key"
+				s.Log.WarnContext(p.ctx(), "server refused this client's key or ID, will retry: check CLIENT_ID and the key", "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
+			} else {
+				s.Log.WarnContext(p.ctx(), "server unreachable, will retry", "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
 			}
-			s.Log.WarnContext(p.ctx(), msg, "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
 			if s.failures++; s.failures >= RecheckAfter {
 				s.needCheck = true
 				s.failures = 0
