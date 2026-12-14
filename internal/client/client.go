@@ -189,6 +189,21 @@ func (rd *Reader) Run(r io.Reader) error {
 // is more than 60 s ahead of the server's clock.
 var ErrClockAhead = errors.New("receive time ahead of the server's clock")
 
+// RecheckAfter is how many failed posts in a row make the client check
+// SERVER_URL again before its next post (R15a).
+const RecheckAfter = 5
+
+// result is what one post came to (R15, R15a, ADR 0065).
+type result int
+
+const (
+	accepted    result = iota // PagerArchive took it (stored, duplicate or ignored)
+	rejected                  // PagerArchive refused the page itself: dropped
+	clockAhead                // PagerArchive refused its receive time: dropped
+	retry                     // unreachable, or "not now", or a refused key: kept
+	wrongServer               // an answer PagerArchive never gives: kept, and SERVER_URL checked again
+)
+
 // Sender posts buffered pages in order, retrying with backoff.
 type Sender struct {
 	URL        string // server base URL
@@ -207,12 +222,56 @@ type Sender struct {
 	// pagerarchive-client/<version>, so the server knows which version each
 	// client runs (R14c). "" sends Go's own.
 	Version string
+
+	needCheck bool // check SERVER_URL before the next post (R15a)
+	wasWrong  bool // the last check found something that isn't PagerArchive
+	warnedOld bool // Older has been warned of
+	failures  int  // failed posts in a row
 }
 
-// Run posts pages until ctx ends.
+// Run posts pages until ctx ends. It checks SERVER_URL first (R15a), and
+// again after an answer PagerArchive never gives or RecheckAfter failed
+// posts in a row; while SERVER_URL isn't PagerArchive it posts nothing,
+// keeps the pages and says so, loudly, until it is.
 func (s *Sender) Run(ctx context.Context) {
 	backoff := s.MinBackoff
+	wait := func(idle bool) bool {
+		var ready <-chan struct{}
+		if idle {
+			ready = s.Buffer.Ready()
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ready:
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, s.MaxBackoff)
+		return true
+	}
+	s.needCheck = true
 	for {
+		if s.needCheck {
+			switch s.check(ctx, backoff) {
+			case NotPagerArchive:
+				if !wait(false) {
+					return
+				}
+				continue
+			case Unreachable:
+				// Nothing to send: keep checking, so a wrong SERVER_URL shows
+				// before the first page. With pages, their posts say it.
+				if s.Buffer.Len() == 0 {
+					if !wait(true) {
+						return
+					}
+					continue
+				}
+			default:
+				s.needCheck = false
+				backoff = s.MinBackoff
+			}
+		}
 		p, ok := s.Buffer.Peek()
 		if !ok {
 			select {
@@ -222,37 +281,86 @@ func (s *Sender) Run(ctx context.Context) {
 				continue
 			}
 		}
-		outcome, retry, err := s.post(ctx, p)
-		switch {
-		case err == nil:
+		outcome, res, status, err := s.post(ctx, p)
+		switch res {
+		case accepted:
 			s.Buffer.Pop(p)
 			p.trace.end(outcome, "")
 			s.Metrics.sent()
+			s.failures = 0
 			backoff = s.MinBackoff
 			continue
-		case errors.Is(err, ErrClockAhead):
+		case clockAhead:
 			// Dropped like any rejected page; the warning says how to fix it.
 			s.Log.WarnContext(p.ctx(), "page rejected by server, dropped: this client's clock is more than 60 s ahead of the server's; check NTP")
 			s.Buffer.Pop(p)
 			p.trace.end("refused", "clock_ahead")
 			s.Metrics.dropped("clock_ahead")
+			s.failures = 0
 			continue
-		case !retry:
-			// The server will never accept it; don't block the queue.
+		case rejected:
+			// PagerArchive will never accept it; don't block the queue.
 			s.Log.ErrorContext(p.ctx(), "page rejected by server, dropped", "error", err.Error())
 			s.Buffer.Pop(p)
 			p.trace.end("refused", "rejected")
 			s.Metrics.dropped("rejected")
+			s.failures = 0
 			continue
+		case wrongServer:
+			// Not PagerArchive's answer: the page is kept (ADR 0065). The
+			// connection may be to the wrong container, so the next post
+			// dials afresh, after the check.
+			s.Log.ErrorContext(p.ctx(), "SERVER_URL answered the page's post as PagerArchive never does, so it may not be PagerArchive: the page is kept and sent again; a short Docker name such as api can reach another stack's container on a shared network (docs/client.md, \"Reaching the server\")",
+				"server_url", redacted(s.URL), "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
+			s.needCheck = true
+			s.failures = 0
+			s.HTTP.CloseIdleConnections()
+		default:
+			msg := "server unreachable, will retry"
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				msg = "server refused this client's key or ID, will retry: check CLIENT_ID and the key"
+			}
+			s.Log.WarnContext(p.ctx(), msg, "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
+			if s.failures++; s.failures >= RecheckAfter {
+				s.needCheck = true
+				s.failures = 0
+			}
 		}
-		s.Log.WarnContext(p.ctx(), "server unreachable, will retry", "error", err.Error(), "buffered", s.Buffer.Len(), "retry_in", backoff.String())
-		select {
-		case <-ctx.Done():
+		if !wait(false) {
 			return
-		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, s.MaxBackoff)
 	}
+}
+
+// check runs CheckServer and logs what it found: an error each time
+// SERVER_URL isn't PagerArchive, and once when it is again.
+func (s *Sender) check(ctx context.Context, retryIn time.Duration) Verdict {
+	v, got := CheckServer(ctx, s.HTTP, s.URL, s.Version)
+	server := redacted(s.URL)
+	switch v {
+	case NotPagerArchive:
+		s.Metrics.failed()
+		s.HTTP.CloseIdleConnections()
+		s.wasWrong = true
+		s.Log.Error("SERVER_URL isn't a PagerArchive server: its /healthz didn't say so. No page is sent until it does; they wait in memory (BUFFER_SIZE). A short Docker name such as api can reach another stack's container on a shared network: use the server's own name, such as pagerarchive-api (docs/client.md, \"Reaching the server\")",
+			"server_url", server, "got", got, "buffered", s.Buffer.Len(), "check_again_in", retryIn.String())
+	case Unreachable:
+		if s.Buffer.Len() == 0 {
+			s.Log.Warn("server unreachable, will check again", "server_url", server, "error", got, "retry_in", retryIn.String())
+		}
+	case Older:
+		if !s.warnedOld {
+			s.warnedOld = true
+			s.Log.Warn("couldn't confirm SERVER_URL is PagerArchive: its /healthz answers as a server older than this client does; upgrade the server (a client is never newer than its server, R14b)", "server_url", server)
+		}
+		s.wasWrong = false
+	case Confirmed:
+		if s.wasWrong {
+			s.Log.Info("SERVER_URL is a PagerArchive server again: sending the pages kept", "server_url", server, "buffered", s.Buffer.Len())
+		}
+		s.wasWrong = false
+	}
+	return v
 }
 
 func (p Page) ctx() context.Context {
@@ -262,9 +370,9 @@ func (p Page) ctx() context.Context {
 	return p.trace.ctx
 }
 
-// post sends one page, as one "send" span of its trace. retry says whether
-// a failure is worth retrying. Errors never contain page text.
-func (s *Sender) post(ctx context.Context, p Page) (outcome string, retry bool, err error) {
+// post sends one page, as one "send" span of its trace, and says what it
+// came to. Errors never contain page text.
+func (s *Sender) post(ctx context.Context, p Page) (outcome string, res result, status int, err error) {
 	start := time.Now()
 	attempt := 1
 	if p.trace != nil {
@@ -278,7 +386,7 @@ func (s *Sender) post(ctx context.Context, p Page) (outcome string, retry bool, 
 	ctx, span := telemetry.Or(s.Tracer).Start(ctx, "send", trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attribute.Int("pagerarchive.send.attempt", attempt), attribute.String("http.request.method", http.MethodPost)))
 	defer span.End()
-	status, outcome, retry, err := s.postOnce(ctx, p)
+	status, outcome, res, err = s.postOnce(ctx, p)
 	if status != 0 {
 		span.SetAttributes(attribute.Int("http.response.status_code", status))
 	}
@@ -290,28 +398,30 @@ func (s *Sender) post(ctx context.Context, p Page) (outcome string, retry bool, 
 		span.SetAttributes(attribute.String("error.type", kind))
 		span.SetStatus(codes.Error, "")
 		s.Metrics.failed()
-		return "", retry, err
+		return "", res, status, err
 	}
 	if p.trace != nil {
 		// Waiting in the buffer lasted until the post that worked began:
 		// the time the server was unreachable shows as buffering (R15, A62).
 		p.trace.buffer.End(trace.WithTimestamp(start))
 	}
-	return outcome, false, nil
+	return outcome, accepted, status, nil
 }
 
 // postOnce makes the request. ctx carries the attempt's span, whose
-// context is sent as traceparent.
-func (s *Sender) postOnce(ctx context.Context, p Page) (status int, outcome string, retry bool, err error) {
+// context is sent as traceparent. A page leaves the buffer only on an
+// answer PagerArchive gives (R15a, ADR 0065): accepted with an outcome, or
+// a 400 or 422 with its error body. Anything else keeps it.
+func (s *Sender) postOnce(ctx context.Context, p Page) (status int, outcome string, res result, err error) {
 	body, err := json.Marshal(p)
 	if err != nil {
-		return 0, "", false, fmt.Errorf("encode page")
+		return 0, "", rejected, fmt.Errorf("encode page")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.URL, "/")+"/api/v1/pages", bytes.NewReader(body))
 	if err != nil {
-		return 0, "", false, fmt.Errorf("build request: invalid server URL")
+		return 0, "", wrongServer, fmt.Errorf("build request: invalid server URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+s.Key)
@@ -322,25 +432,35 @@ func (s *Sender) postOnce(ctx context.Context, p Page) (status int, outcome stri
 	resp, err := s.HTTP.Do(req)
 	if err != nil {
 		// A *url.Error names the URL and cause, never the request body.
-		return 0, "", true, fmt.Errorf("post: %w", err)
+		return 0, "", retry, fmt.Errorf("post: %w", err)
 	}
 	defer resp.Body.Close()
+	// PagerArchive's answers: {"outcome": ...} for a page taken, and
+	// {"error": ..., "code": ...} for one refused.
 	var answer struct {
 		Code    string `json:"code"`
 		Outcome string `json:"outcome"`
+		Error   string `json:"error"`
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&answer)
+	status = resp.StatusCode
 	switch {
-	case resp.StatusCode == http.StatusUnprocessableEntity && answer.Code == "clock_ahead":
-		return resp.StatusCode, "", false, ErrClockAhead
-	case resp.StatusCode < 300:
-		return resp.StatusCode, answer.Outcome, false, nil
-	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusTooManyRequests,
-		resp.StatusCode >= 500, resp.StatusCode == http.StatusUnauthorized:
-		// 401: a key being rotated shouldn't lose pages; keep retrying.
-		return resp.StatusCode, "", true, fmt.Errorf("server returned %d", resp.StatusCode)
+	case status == http.StatusUnprocessableEntity && answer.Code == "clock_ahead":
+		return status, "", clockAhead, ErrClockAhead
+	case status >= 200 && status < 300 && answer.Outcome != "":
+		return status, answer.Outcome, accepted, nil
+	case status == http.StatusRequestTimeout, status == http.StatusTooManyRequests, status >= 500:
+		return status, "", retry, fmt.Errorf("server returned %d", status)
+	case (status == http.StatusUnauthorized || status == http.StatusForbidden) && answer.Error != "":
+		// 401: a key being rotated shouldn't lose pages; 403: a CLIENT_ID
+		// that doesn't match the key is a setting to fix, not a bad page.
+		return status, "", retry, fmt.Errorf("server returned %d", status)
+	case (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) && answer.Error != "":
+		return status, "", rejected, fmt.Errorf("server returned %d: %s", status, answer.Error)
+	case status >= 200 && status < 300:
+		return status, "", wrongServer, fmt.Errorf("server returned %d without an outcome", status)
 	default:
-		return resp.StatusCode, "", false, fmt.Errorf("server returned %d", resp.StatusCode)
+		return status, "", wrongServer, fmt.Errorf("server returned %d", status)
 	}
 }
 
