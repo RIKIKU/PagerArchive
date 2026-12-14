@@ -19,6 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/RIKIKU/PagerArchive/internal/events"
+	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/pipeline"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
 	"github.com/RIKIKU/PagerArchive/internal/store"
@@ -115,6 +117,13 @@ type place struct {
 	ID int64     `json:"id"`
 }
 
+// Reparser re-parses one page in a transaction (reparse.Worker).
+type Reparser interface {
+	Candidates(ctx context.Context) ([]ingest.Candidate, error)
+	ReparseInTx(ctx context.Context, q *db.Queries, cands []ingest.Candidate, m db.MessagesToReparseRow, aff *events.Affected) error
+	RebuildEvents(ctx context.Context, aff *events.Affected) error
+}
+
 // Discarder does the decisions, the quarantine's removals and restores.
 type Discarder struct {
 	Store   *store.Store
@@ -124,6 +133,10 @@ type Discarder struct {
 	// Changed tells the live views a page left or came back (live.Hub's
 	// PublishChange); nil tells nothing.
 	Changed func(id int64) int
+	// Reparse parses a restored page again when the redaction rules changed
+	// its text in quarantine (ADR 0064): the re-parse worker. nil parses
+	// nothing.
+	Reparse Reparser
 
 	mu     sync.Mutex // one RunOnce at a time
 	cmu    sync.Mutex
@@ -338,18 +351,46 @@ func (d *Discarder) removeExpired(ctx context.Context) (int64, error) {
 // Restore puts a quarantined page back exactly as it was (with the
 // redaction rules in use applied, P1), marks it never to be discarded
 // again, and tells the live views. ok is false when it isn't in quarantine.
+//
+// A page whose text the rules changed while it was in quarantine, or
+// change now, comes back without what was parsed from its old text, and is
+// parsed and placed again from the text it has, in the same transaction
+// (P1, ADR 0064): its parsed fields (a job number from the network's
+// pattern, fireground channels) could hold what the rules now remove, and
+// retroactive redaction re-parses only pages whose text it changes, which
+// a restored page's no longer is. The large events around it are then
+// rebuilt if the re-parse says so (R87f).
 func (d *Discarder) Restore(ctx context.Context, id int64, by int64) (ok bool, err error) {
+	var cands []ingest.Candidate
+	if d.Reparse != nil {
+		if cands, err = d.Reparse.Candidates(ctx); err != nil {
+			return false, err
+		}
+	}
+	var aff events.Affected
 	err = d.Store.InTx(ctx, func(q *db.Queries) error {
 		rows, err := q.DiscardedOneForRedaction(ctx, id)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
 		r := rows[0]
-		if err := redactRow(ctx, q, d.Network, r.MessageID, r.Capcode, r.Text, r.Receptions); err != nil {
+		changed, err := redactRow(ctx, q, d.Network, r.MessageID, r.Capcode, r.Text, r.Receptions)
+		if err != nil {
 			return err
 		}
 		if ok, err = q.RestoreDiscarded(ctx, id); err != nil || !ok {
 			return err
+		}
+		if (changed || (r.FieldsDropped != nil && *r.FieldsDropped)) && d.Reparse != nil {
+			ms, err := q.MessagesByIDs(ctx, []int64{id})
+			if err != nil {
+				return err
+			}
+			if len(ms) == 1 {
+				if err := d.Reparse.ReparseInTx(ctx, q, cands, db.MessagesToReparseRow(ms[0]), &aff); err != nil {
+					return err
+				}
+			}
 		}
 		var kb *int64
 		if by != 0 {
@@ -359,6 +400,13 @@ func (d *Discarder) Restore(ctx context.Context, id int64, by int64) (ok bool, e
 	})
 	if err != nil || !ok {
 		return false, err
+	}
+	if aff.Len() > 0 {
+		// The page is restored whatever this does: the next re-parse's
+		// rebuild puts the events right.
+		if err := d.Reparse.RebuildEvents(ctx, &aff); err != nil {
+			d.Log.Error("rebuild large events after a restore", "message", id, "error", store.SafeError(err))
+		}
 	}
 	if d.Changed != nil {
 		d.Changed(id)
@@ -380,7 +428,7 @@ func RedactQuarantine(ctx context.Context, q *db.Queries, n *profile.Network) (i
 		if pipeline.Redact(n, r.Text) != r.Text {
 			changed++
 		}
-		if err := redactRow(ctx, q, n, r.MessageID, r.Capcode, r.Text, r.Receptions); err != nil {
+		if _, err := redactRow(ctx, q, n, r.MessageID, r.Capcode, r.Text, r.Receptions); err != nil {
 			return changed, err
 		}
 	}
@@ -389,15 +437,16 @@ func RedactQuarantine(ctx context.Context, q *db.Queries, n *profile.Network) (i
 
 // redactRow writes one quarantined page's redacted texts, if the rules
 // change any: its own (and dedup hash) and its copies' own (R19a), a copy
-// whose text is then the page's keeping none.
-func redactRow(ctx context.Context, q *db.Queries, n *profile.Network, id int64, capcode, text string, receptions []byte) error {
+// whose text is then the page's keeping none. changed says its own text
+// changed: RedactDiscarded then drops what was parsed from the old one.
+func redactRow(ctx context.Context, q *db.Queries, n *profile.Network, id int64, capcode, text string, receptions []byte) (changed bool, err error) {
 	if n == nil {
-		return nil
+		return false, nil
 	}
 	newText := pipeline.Redact(n, text)
 	var recs []map[string]any
 	if err := json.Unmarshal(receptions, &recs); err != nil {
-		return err
+		return false, err
 	}
 	recChanged := false
 	for _, rec := range recs {
@@ -415,14 +464,14 @@ func redactRow(ctx context.Context, q *db.Queries, n *profile.Network, id int64,
 		}
 	}
 	if newText == text && !recChanged {
-		return nil
+		return false, nil
 	}
 	b, err := json.Marshal(recs)
 	if err != nil {
-		return err
+		return false, err
 	}
 	key := pipeline.DedupKey(pipeline.Prepared{Capcode: capcode, Text: newText})
-	return q.RedactDiscarded(ctx, db.RedactDiscardedParams{ID: id, Text: newText, DedupKey: key, Receptions: b})
+	return newText != text, q.RedactDiscarded(ctx, db.RedactDiscardedParams{ID: id, Text: newText, DedupKey: key, Receptions: b})
 }
 
 // Quarantined is one page in quarantine, as Administration lists it.

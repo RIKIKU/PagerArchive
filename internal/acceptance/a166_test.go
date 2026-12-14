@@ -38,7 +38,7 @@ func setupNoise(t *testing.T) *noiseEnv {
 	}
 	e.keys["c"] = key
 	ne := &noiseEnv{env: e, clk: e.now.Add(-72 * time.Hour)}
-	ne.d = &noise.Discarder{Store: e.st, Network: e.redactor.Network, Log: e.srv.Log, Now: ne.time, Changed: e.srv.Hub.PublishChange}
+	ne.d = &noise.Discarder{Store: e.st, Network: e.redactor.Network, Log: e.srv.Log, Now: ne.time, Changed: e.srv.Hub.PublishChange, Reparse: e.worker}
 	e.srv.Noise = ne.d
 	return ne
 }

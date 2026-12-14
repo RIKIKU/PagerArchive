@@ -41,8 +41,18 @@ A live check, rather than deactivating the service accounts when their owner is 
 
 Deactivating or demoting an owner also closes their service accounts' live streams, as it closes the owner's own, so an open stream doesn't run on until its 5-minute token expires. Deactivating the owner's tree and deleting their account still deactivate or revoke the service account itself, as ADR 0048 says.
 
+### 3. Restoring a page the redaction rules changed parses it again (R35m)
+
+Retroactive redaction re-parses a stored page in the same transaction as its new text (R45a, ADR 0044), but a quarantined page is a saved row (`discarded_pages.page`), and only its text was redacted. A probably-noise page matches no format, yet the network's job pattern and fireground channel pattern still read it, so its saved `job_number` and `fireground_channels` could hold what a new rule removes, both in the quarantine (P1) and, after a restore, in the archive, where retroactive redaction never re-parses it (its text no longer changes).
+
+- **In the quarantine:** when retroactive redaction changes a quarantined page's own text, it drops from the saved row what was parsed and placed from the old text: the parsed fields, the location (and its generated coordinates) and the derived locality and areas. A restore then gives those columns their defaults. The page's ID, text, copies, alias, sent time and badge stay. Re-parsing it inside the quarantine was the other way: it would need the re-parse's alias and profile choice against a JSON row instead of a message, for a page that may never come back.
+- **On restore:** a page whose fields were dropped, or whose text the rules change as it's restored, is parsed and placed again from the text it has, in the restore's transaction, with the re-parse that retroactive redaction uses (`ReparseInTx`); the large events around it are rebuilt afterwards if the re-parse calls for it (R87f). Any other page comes back exactly as it was (A167), as before.
+
+The marker that a page's fields were dropped is the saved row itself: a row saved with `to_jsonb(messages)` always has `job_number`, so one without it was redacted in the quarantine. That needs no migration.
+
 ## Consequences
 
 - Production needs nothing at an upgrade: no migration, setting or step.
 - A receiver's better copy that reaches the server more than a minute after the first copy was stored no longer changes the message; it's kept, and shown on it.
 - A service account whose owner is deactivated on their own or demoted is refused until the owner is an active admin again; nothing about the service account itself changes.
+- A page restored after the redaction rules changed its text in quarantine comes back parsed and placed from its redacted text, not as it was; any other restore is unchanged.
