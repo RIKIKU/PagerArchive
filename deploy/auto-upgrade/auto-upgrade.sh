@@ -350,16 +350,38 @@ verified_file() {
 }
 
 # ── The database ───────────────────────────────────────────────────────────
-dbq() { dc exec -T db psql -X -q -At -U postgres -d "$1" -c "$2" 2>/dev/null | tr -d '\r'; }
+# R84q, ADR 0063: the superuser's sessions find what they call in pg_catalog
+# only, never in public, where the API's role (and Authentik's, in its
+# database) can create, and expand no view, so nothing another role made runs
+# as the superuser.
+PG_SAFE='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
+
+# dbq <database> <sql> [table]: one value, as the superuser. A query that reads
+# one of PagerArchive's tables names it (schema.table): it runs as that
+# table's owner (SET ROLE), the API's role, when that isn't a superuser, so a
+# column's type or cast the role made can't run anything as the superuser.
+dbq() {
+	local pre="" owner
+	if [ -n "${3:-}" ]; then
+		owner=$(dc exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -d "$1" -v t="$3" 2>/dev/null <<'SQL' | tr -d '\r'
+SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+WHERE c.oid = to_regclass(:'t') AND c.relkind = 'r' AND NOT r.rolsuper
+SQL
+		)
+		[[ -z $owner || $owner =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || return 1
+		[ -z "$owner" ] || pre="SET ROLE $owner; "
+	fi
+	dc exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$pre$2" 2>/dev/null | tr -d '\r'
+}
 
 # fingerprint: what an upgrade can change in the databases: PagerArchive's
 # migrations, Authentik's, and the PostGIS extensions' versions (R84c).
 fingerprint() {
 	local a b c e
-	a=$(dbq postgres "SELECT coalesce(max(version_id), 0) FROM goose_db_version WHERE is_applied") || a=""
-	b=$(dbq authentik "SELECT CASE WHEN to_regclass('public.django_migrations') IS NULL THEN 0 ELSE (SELECT count(*) FROM django_migrations) END") || b=""
-	c=$(dbq postgres "SELECT coalesce(string_agg(extname || '=' || extversion, ',' ORDER BY extname), '') FROM pg_extension")
-	e=$(dbq authentik "SELECT coalesce(string_agg(extname || '=' || extversion, ',' ORDER BY extname), '') FROM pg_extension")
+	a=$(dbq postgres "SELECT coalesce(max(version_id), 0) FROM public.goose_db_version WHERE is_applied" public.goose_db_version) || a=""
+	b=$(dbq authentik "SELECT CASE WHEN to_regclass('public.django_migrations') IS NULL THEN 0 ELSE (SELECT count(*) FROM public.django_migrations) END") || b=""
+	c=$(dbq postgres "SELECT coalesce(string_agg(format('%s=%s', extname, extversion), ',' ORDER BY extname), '') FROM pg_extension")
+	e=$(dbq authentik "SELECT coalesce(string_agg(format('%s=%s', extname, extversion), ',' ORDER BY extname), '') FROM pg_extension")
 	if [ -z "$a" ] || [ -z "$b" ]; then
 		echo unreadable
 	else
@@ -450,7 +472,7 @@ health() {
 	if [ "$PAGES_BEFORE" -ge 20 ]; then
 		end=$((RESTARTED + WINDOW * 60))
 		while :; do
-			n=$(dbq postgres "SELECT count(*) FROM messages WHERE created_at > to_timestamp($RESTARTED)")
+			n=$(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > to_timestamp($RESTARTED)" public.messages)
 			[ "${n:-0}" -gt 0 ] && break
 			if [ "$(now)" -ge "$end" ]; then
 				REASON="no page stored within $WINDOW minutes of the restart, with $PAGES_BEFORE in the $((WINDOW * 4)) minutes before"
@@ -487,6 +509,7 @@ back_up() {
 		;;
 	esac
 	NIGHT=$(printf '%s\n' "$out" | sed -n 's/^backup: \([0-9-]*\) good:.*/\1/p' | tail -n 1)
+	BACKUP_WARNING=$(printf '%s\n' "$out" | sed -n 's/^backup: warning: //p' | tail -n 1)
 	if [ -z "$NIGHT" ]; then
 		REASON="the backup failed: $(printf '%s\n' "$out" | sed -n 's/^backup: failed: //p' | tail -n 1)"
 		return 1
@@ -825,13 +848,15 @@ run() {
 		return 1
 	fi
 	event info backup ok "night $NIGHT kept aside, and the files"
+	# R84q: what the backup found in the database that the migrations didn't make.
+	[ -z "${BACKUP_WARNING:-}" ] || event warn backup unexpected-objects "$BACKUP_WARNING"
 
 	FP_BEFORE=$(fingerprint)
 	IMAGES_BEFORE=$(images_of dc)
 	MON_IMAGES_BEFORE=""
 	[ -z "$MON_DIR" ] || MON_IMAGES_BEFORE=$(images_of mc)
 	DB_VOLUME=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$(dc ps -q db)")
-	PAGES_BEFORE=$(dbq postgres "SELECT count(*) FROM messages WHERE created_at > now() - interval '$((WINDOW * 4)) minutes'")
+	PAGES_BEFORE=$(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > now() - interval '$((WINDOW * 4)) minutes'" public.messages)
 	PAGES_BEFORE=${PAGES_BEFORE:-0}
 
 	status '.state = "upgrading"'

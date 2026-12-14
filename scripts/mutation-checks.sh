@@ -673,9 +673,17 @@ mutate "old dumps aren't deleted" deploy/backup/backup.sh a80: \
 mutate "the restore leaves out Authentik's database" deploy/backup/backup.sh a80: \
 	'	for _pair in $DATABASES; do
 		_db=${_pair%%:*} _name=${_pair##*:}
-		if ! pg_restore -d' '	for _pair in postgres:pagerarchive; do
+		# Each pass' '	for _pair in postgres:pagerarchive; do
 		_db=${_pair%%:*} _name=${_pair##*:}
-		if ! pg_restore -d'
+		# Each pass'
+
+# R84q, A186 (ADR 0063): the superuser runs nothing the API's role made.
+mutate "the backup's sessions look in public" deploy/backup/backup.sh go:TestA186SuperuserRunsNothingTheRoleMade \
+	"export PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'" "export PGOPTIONS=''"
+mutate "the upgrades read PagerArchive's tables as the superuser" deploy/auto-upgrade/auto-upgrade.sh go:TestA186SuperuserRunsNothingTheRoleMade \
+	'WHERE is_applied" public.goose_db_version)' 'WHERE is_applied")'
+mutate "a restore runs the role's entries as the superuser" deploy/backup/backup.sh a80: \
+	'--role="$_role" "$@"' '"$@"'
 
 if [ -n "${PA_MUT_ONLY:-}" ]; then
 	exit $survived

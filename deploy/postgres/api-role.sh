@@ -10,7 +10,8 @@
 #   deploy/postgres/api-role.sh undo     back to the superuser
 #
 # What it does, stopping at the first thing that fails:
-#   1. counts every table's rows in PagerArchive's database
+#   1. counts every table's rows in PagerArchive's database, and names
+#      anything there its migrations didn't make (R84q), changing nothing
 #   2. in one transaction, as the superuser: makes the role, hands it
 #      PagerArchive's tables, functions and types, takes away what it mustn't
 #      have, and sets its password: PAGERARCHIVE_DB_PASSWORD from .env, or a
@@ -54,11 +55,16 @@ setting() {
 	printf '%s' "$v"
 }
 
+# R84q, ADR 0063: the superuser's sessions find what they call in pg_catalog
+# only, never in public, where the role can create, and expand no view, so
+# nothing the role made runs as the superuser. Every one gets it.
+PG_SAFE='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
+
 # psql_su <database> [psql arguments]: as the superuser, in the db container.
 psql_su() {
 	_db=$1
 	shift
-	docker compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$_db" "$@"
+	docker compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$_db" "$@"
 }
 
 # psql_app <database> [psql arguments]: as the role, over TCP with its password,
@@ -72,7 +78,7 @@ psql_app() {
 # Every table in PagerArchive's database and its rows, sorted.
 counts() {
 	_c=$(psql_su postgres -At -F " " <<'SQL'
-SELECT format('SELECT %L, count(*) FROM %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
+SELECT format('SELECT %L, count(*) FROM %I.%I', format('%s.%s', n.nspname, c.relname), n.nspname, c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind = 'r' AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
 ORDER BY 1 \gexec
@@ -121,6 +127,15 @@ fi
 # 1. The rows before.
 before=$(counts) || fail "couldn't count the tables' rows: nothing was changed"
 say "counted the rows of $(printf '%s\n' "$before" | grep -c .) tables"
+# R84q, ADR 0063: anything in the database that PagerArchive's migrations
+# didn't make (an operator, a function, a view), named, for you to look into.
+# It changes nothing here: the role is set up either way.
+odd=$(psql_su postgres -At <deploy/postgres/unexpected-objects.sql | tr -d '\r') ||
+	say "warning: couldn't look for objects that PagerArchive's migrations didn't make"
+if [ -n "$odd" ]; then
+	say "warning: $(printf '%s\n' "$odd" | grep -c .) objects in PagerArchive's database that its migrations didn't make (docs/deploy.md, \"Unexpected objects\"):"
+	printf '%s\n' "$odd" | sed 's/^/api-role:   /'
+fi
 
 # 2. The role, its objects, its password; the metric's role. A new password is
 # 32 random bytes in hex, so it needs no escaping in DATABASE_URL. The SQL comes
@@ -139,7 +154,7 @@ if ! {
 	echo "SET LOCAL lock_timeout = '10s';"
 	cat deploy/postgres/api-role.sql
 	printf '%s\n' '\getenv pw PAGERARCHIVE_DB_PASSWORD' "ALTER ROLE pagerarchive PASSWORD :'pw';"
-} | PAGERARCHIVE_DB_PASSWORD=$PW docker compose exec -T -e PAGERARCHIVE_DB_PASSWORD db \
+} | PAGERARCHIVE_DB_PASSWORD=$PW docker compose exec -T -e PAGERARCHIVE_DB_PASSWORD -e PGOPTIONS="$PG_SAFE" db \
 	psql -X -q -1 -v ON_ERROR_STOP=1 -v VERBOSITY=terse -U postgres -d postgres >/dev/null; then
 	fail "couldn't set up the role (a table busy for over 10 s? try again later): nothing was changed"
 fi
@@ -150,7 +165,7 @@ if [ -n "$MPW" ]; then
 		grep -v '^\\ir ' deploy/postgres/metrics-role.sql
 		cat deploy/postgres/locked-accounts.sql
 		printf '%s\n' '\getenv pw AUTHENTIK_METRICS_DB_PASSWORD' "ALTER ROLE pagerarchive_metrics PASSWORD :'pw';"
-	} | AUTHENTIK_METRICS_DB_PASSWORD=$MPW docker compose exec -T -e AUTHENTIK_METRICS_DB_PASSWORD db \
+	} | AUTHENTIK_METRICS_DB_PASSWORD=$MPW docker compose exec -T -e AUTHENTIK_METRICS_DB_PASSWORD -e PGOPTIONS="$PG_SAFE" db \
 		psql -X -q -1 -v ON_ERROR_STOP=1 -v VERBOSITY=terse -U postgres -d authentik >/dev/null; then
 		fail "the API's role is set up, but the locked-accounts metric's role couldn't be: the API still connects as the superuser, and .env is unchanged"
 	fi

@@ -265,8 +265,11 @@ groups:
             own role can't update it. The API works on the old version, so
             nothing is broken, but this is a hand step: on the server, in the
             install's folder, run this as the superuser:
-            `docker compose exec db psql -U postgres -c 'ALTER EXTENSION {{ $labels.extension }} UPDATE;'`
-            (with several pending, postgis first).
+            `docker compose exec backup pagerarchive-backup objects && docker compose exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -U postgres -c 'ALTER EXTENSION {{ $labels.extension }} UPDATE;'`
+            (with several pending, postgis first). Its first half checks that
+            nothing PagerArchive's migrations didn't make is in the database,
+            and stops there if something is: look into that first
+            (docs/deploy.md, "Unexpected objects").
             It clears within the hour, or at once if you restart the API
             (`docker compose restart api`). docs/deploy.md, "Upgrading".
 

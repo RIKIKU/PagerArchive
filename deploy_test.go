@@ -719,3 +719,81 @@ func TestR84iAPIConnectsAsItsOwnRole(t *testing.T) {
 		}
 	}
 }
+
+// pgSafe is what every superuser session a deployment's scripts open is given
+// (R84q, ADR 0063): what it calls is found in pg_catalog only, never in public,
+// where the API's role (or Authentik's, or a companion app's) can create, and
+// it expands no view and reads no foreign table.
+const pgSafe = "-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table"
+
+// R84q, A186: every psql, pg_dump and pg_restore the deployment's scripts run
+// as the superuser gets pgSafe (pg_restore its search path only, as it sets
+// its own and a materialised view needs its views), the same text in each
+// script, and the docs' and the alert's superuser commands do too.
+func TestA186SuperuserSessionsAreSafe(t *testing.T) {
+	tool := regexp.MustCompile(`(^|[\s|(;&])(psql|pg_dump|pg_restore)\s`)
+	for file, def := range map[string]string{
+		"deploy/backup/backup.sh":             "export PGOPTIONS='" + pgSafe + "'",
+		"deploy/auto-upgrade/auto-upgrade.sh": "PG_SAFE='" + pgSafe + "'",
+		"deploy/postgres/api-role.sh":         "PG_SAFE='" + pgSafe + "'",
+		"deploy/postgres/20-pagerarchive.sh":  "PG_SAFE='" + pgSafe + "'",
+		"deploy/postgres/10-authentik.sh":     "PG_SAFE='" + pgSafe + "'",
+	} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		defAt := slices.Index(lines, def)
+		if defAt < 0 {
+			t.Errorf("%s has no line %s", file, def)
+			continue
+		}
+		for i, l := range lines {
+			code := strings.TrimSpace(l)
+			if strings.HasPrefix(code, "#") || !tool.MatchString(l) || strings.Contains(l, "() {") {
+				continue
+			}
+			if i < defAt {
+				t.Errorf("%s:%d runs %s before the safe options are set", file, i+1, code)
+			}
+			prev := ""
+			if i > 0 && strings.HasSuffix(strings.TrimSpace(lines[i-1]), `\`) {
+				prev = lines[i-1]
+			}
+			switch {
+			case strings.Contains(l, "-U pagerarchive"):
+				// The API's own role, over TCP, as the API connects.
+			case file == "deploy/backup/backup.sh":
+				// PGOPTIONS is exported at the top; only pgr changes it, for pg_restore.
+				if strings.Contains(l, "pg_restore") != strings.Contains(l, "PGOPTIONS=$RESTORE_PGOPTIONS") {
+					t.Errorf("%s:%d: pg_restore runs only through pgr, with RESTORE_PGOPTIONS: %s", file, i+1, code)
+				}
+				if strings.Contains(l, "PGOPTIONS=") && !strings.Contains(l, "PGOPTIONS=$RESTORE_PGOPTIONS") {
+					t.Errorf("%s:%d changes PGOPTIONS: %s", file, i+1, code)
+				}
+			case !strings.Contains(l+prev, `PGOPTIONS="$PG_SAFE"`) && !strings.Contains(l+prev, "PGOPTIONS=$PG_SAFE"):
+				t.Errorf("%s:%d runs %s without the safe options", file, i+1, code)
+			}
+		}
+	}
+	data, err := os.ReadFile("deploy/backup/backup.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "\nRESTORE_PGOPTIONS='-c search_path=pg_catalog,pg_temp'\n") {
+		t.Error("backup.sh's RESTORE_PGOPTIONS isn't pg_catalog's search path")
+	}
+	// What an operator runs by hand as the superuser.
+	for _, file := range []string{"docs/deploy.md", "docs/monitoring.md", "deploy/monitoring/grafana/provisioning/alerting/rules.yaml"} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range strings.Split(string(data), "\n") {
+			if strings.Contains(l, "psql -U postgres") && !strings.Contains(l, "PGOPTIONS='"+pgSafe+"'") {
+				t.Errorf("%s:%d: a superuser psql without PGOPTIONS='%s'", file, i+1, pgSafe)
+			}
+		}
+	}
+}
