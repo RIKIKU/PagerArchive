@@ -14,6 +14,10 @@
 #
 # Passwords reach psql through the environment (\getenv), never its command line.
 set -eu
+# R84q, ADR 0063: the superuser's sessions find what they call in pg_catalog
+# only, and expand no view (as the backup service's do). Given to each psql on
+# its own: the image's start-up runs its own scripts after this one.
+PG_SAFE='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'
 dir=/docker-entrypoint-initdb.d/pagerarchive
 
 # Half set, the API couldn't sign in: refused here, so the first start fails
@@ -24,7 +28,7 @@ if [ -n "${PAGERARCHIVE_DB_USER:-}" ] && { [ "$PAGERARCHIVE_DB_USER" != pagerarc
 fi
 
 if [ -n "${PAGERARCHIVE_DB_PASSWORD:-}" ]; then
-	psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+	PGOPTIONS=$PG_SAFE psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
 \i $dir/api-role.sql
 \getenv pw PAGERARCHIVE_DB_PASSWORD
 ALTER ROLE pagerarchive PASSWORD :'pw';
@@ -33,7 +37,7 @@ SQL
 fi
 
 if [ -n "${AUTHENTIK_METRICS_DB_PASSWORD:-}" ]; then
-	psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname authentik <<SQL
+	PGOPTIONS=$PG_SAFE psql -X -q -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname authentik <<SQL
 \i $dir/metrics-role.sql
 \getenv pw AUTHENTIK_METRICS_DB_PASSWORD
 ALTER ROLE pagerarchive_metrics PASSWORD :'pw';

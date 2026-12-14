@@ -8,7 +8,7 @@
 real=$(ls -d /usr/lib/postgresql/*/bin | tail -n 1)/pg_dump
 ctl=/test-control
 extra=""
-[ ! -e "$ctl/no-data" ] || extra="--exclude-table-data=goose_db_version"
+[ ! -e "$ctl/no-data" ] || extra="--exclude-table-data=public.goose_db_version"
 "$real" $extra "$@" || exit $?
 out=""
 prev=""
