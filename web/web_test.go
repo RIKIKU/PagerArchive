@@ -37,7 +37,7 @@ func TestPageIsSentWithTheLook(t *testing.T) {
 		if !strings.Contains(body, `<html data-look="console" lang="en-AU">`) {
 			t.Errorf("%s as console: %q", path, body)
 		}
-		if res.Header.Get("Vary") != "Cookie" || res.Header.Get("Cache-Control") != "no-cache, private" {
+		if res.Header.Get("Vary") != "Cookie" || res.Header.Get("Cache-Control") != "no-store, private" {
 			t.Errorf("%s: Vary %q, Cache-Control %q", path, res.Header.Get("Vary"), res.Header.Get("Cache-Control"))
 		}
 	}

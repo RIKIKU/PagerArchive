@@ -765,8 +765,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	withReceptions := q.Get("receptions") == "true"
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no") // nginx: don't buffer the stream
+	w.Header().Set("Cache-Control", "no-store") // R40c: a person's stream
+	w.Header().Set("X-Accel-Buffering", "no")   // nginx: don't buffer the stream
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "retry: 3000\n: connected\n\n")
 	if err := rc.Flush(); err != nil {

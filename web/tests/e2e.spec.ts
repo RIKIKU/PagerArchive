@@ -583,6 +583,104 @@ test("A117 signing out with Authentik unreachable still ends the app's session, 
 	await ctx.close();
 });
 
+// A190 (R40c; ADR 0064): after signing out, Back doesn't show the pages of
+// the person who signed out. The page and the API's answers aren't kept by
+// the browser (no-store), while the map's data for everyone stays cached; a
+// page the browser brings back whole from its back/forward cache stays
+// hidden until the server says the same person is still signed in, and
+// otherwise reloads, which sends the browser to sign in.
+test('A190 Back after signing out shows nothing of the signed-out person', async ({ browser, request }, info) => {
+	// The headers.
+	const page0 = await request.get(`${URL}/`, { headers: asRole('user') });
+	expect(page0.headers()['cache-control'], 'the page').toBe('no-store, private');
+	for (const path of ['/api/v1/me', '/api/v1/messages', '/api/v1/meta']) {
+		const res = await request.get(`${URL}${path}`, { headers: asRole('user') });
+		expect(res.status(), path).toBe(200);
+		expect(res.headers()['cache-control'], path).toBe('no-store');
+	}
+	const out = await request.get(`${URL}/api/v1/me`, { headers: { Cookie: 'pa_session=none' } });
+	expect([out.status(), out.headers()['cache-control']], 'signed out').toEqual([401, 'no-store']);
+	// The map's stations are the operator's, the same for everyone: cached.
+	const meta = await (await request.get(`${URL}/api/v1/meta`, { headers: asRole('user') })).json();
+	const stations = await request.get(`${URL}/api/v1/map/stations?v=${meta.stations.version}`, { headers: asRole('user') });
+	expect(stations.headers()['cache-control'], 'stations').toBe('private, max-age=31536000, immutable');
+
+	// The page, put away and brought back by the browser (the events it
+	// fires when it uses its back/forward cache).
+	const marker = `A190${Date.now().toString(36).toUpperCase()}`;
+	await post(request, '0100001', `@@EX0190000 HSF1 SMOKE ${marker} @ 12 FICTION ST, MADEUPTON #STN1`);
+	const token = `e2e-a190-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const session = (t: string, who: string) =>
+		sql(`INSERT INTO sessions (token_hash, user_id, expires_at)
+  SELECT sha256(convert_to('${t}', 'UTF8')), id, now() + interval '1 day' FROM users WHERE subject = '${who}';`);
+	session(token, 'e2e-user');
+	const ctx = await newContext(browser);
+	await ctx.addCookies([{ name: 'pa_session', value: token, url: URL }]);
+	const page = await ctx.newPage();
+	await page.goto('/');
+	await expect(page.getByText(marker)).toBeVisible();
+	const bfcache = (p: Page) =>
+		p.evaluate(() => {
+			window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+			window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		});
+	const veiled = (p: Page) => p.evaluate(() => document.documentElement.hasAttribute('data-veiled') && getComputedStyle(document.body).visibility === 'hidden');
+
+	// Still signed in as the same person: shown again, not reloaded.
+	await page.evaluate(() => ((window as unknown as { notReloaded?: boolean }).notReloaded = true));
+	await bfcache(page);
+	await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-veiled'))).toBe(false);
+	await expect(page.getByText(marker)).toBeVisible();
+	expect(await page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true);
+
+	// Someone else signed in in this browser since: hidden, then reloaded.
+	const other = `${token}-c`;
+	session(other, 'e2e-user-c');
+	await ctx.addCookies([{ name: 'pa_session', value: other, url: URL }]);
+	await page.route('/api/v1/me', async (r) => {
+		await new Promise((done) => setTimeout(done, 500)); // long enough to see it hidden while it asks
+		await r.continue().catch(() => {}); // the page may have reloaded meanwhile
+	});
+	await bfcache(page);
+	expect(await veiled(page), 'hidden while it asks who is signed in').toBe(true);
+	await expect.poll(() => page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded ?? false)).toBe(false);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+
+	// Signed out: hidden, reloaded, and sent to sign in.
+	await page.goto('/');
+	await expect(page.getByText(marker)).toBeVisible();
+	sql(`DELETE FROM sessions WHERE token_hash = sha256(convert_to('${other}', 'UTF8'));`);
+	await bfcache(page);
+	await expect(page).toHaveURL(/\/signin/, { timeout: 10_000 });
+	await expect(page.getByText(marker)).toHaveCount(0);
+	await ctx.close();
+
+	// Chromium with its back/forward cache on (Playwright turns it off): the
+	// real Back after a real sign-out.
+	if (info.project.name === 'chromium') {
+		const { chromium } = await import('@playwright/test');
+		const real = await chromium.launch({ ignoreDefaultArgs: ['--disable-back-forward-cache'] });
+		try {
+			const t2 = `${token}-back`;
+			session(t2, 'e2e-user');
+			const c2 = await real.newContext();
+			await c2.addCookies([{ name: 'pa_session', value: t2, url: URL }]);
+			const p2 = await c2.newPage();
+			await p2.goto(`${URL}/`);
+			await expect(p2.getByText(marker)).toBeVisible();
+			await p2.goto(`${URL}/account/profile`);
+			await p2.getByRole('button', { name: 'Sign out' }).click();
+			await expect(p2).toHaveURL(/\/signin\?signed_out=1/, { timeout: 10_000 });
+			await p2.goBack();
+			await expect(p2).toHaveURL(/\/signin(?!\?signed_out)/, { timeout: 10_000 });
+			await expect(p2.getByText(marker)).toHaveCount(0);
+			await c2.close();
+		} finally {
+			await real.close();
+		}
+	}
+});
+
 // R44: while the first admin can still be set up, a signed-out visitor is
 // sent to the sign-in page, which offers it, not straight to Authentik. An
 // admin exists here, so the status is answered for the test; the stack test

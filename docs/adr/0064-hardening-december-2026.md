@@ -50,9 +50,19 @@ Retroactive redaction re-parses a stored page in the same transaction as its new
 
 The marker that a page's fields were dropped is the saved row itself: a row saved with `to_jsonb(messages)` always has `job_number`, so one without it was redacted in the quarantine. That needs no migration.
 
+### 4. Nothing of a signed-in person is kept for Back (R40c)
+
+The app's page was sent `no-cache, private` and the API's answers with no caching header, so a browser could keep a signed-in page whole in its back/forward cache, and Back after signing out could show it until its next request was refused.
+
+- **`no-store`.** The app's page is sent `no-store, private`; every request through the API's sign-in check (`signedIn`) gets `Cache-Control: no-store` before its handler runs, the refusals included, and the live streams say `no-store` too. Browsers keep no copy of such pages for later, and Chrome leaves them out of its back/forward cache (or drops them when cookies change). Nothing was lost: the service worker never cached pages or `/api/` (R90), and nothing in the API used conditional requests but the map.
+- **What's the same for everyone keeps its caching.** A handler that serves operator data sets its own header over the default: the map's areas and stations (`private`, kept for a year at their version and revalidated by ETag without it), the map's tiles (`private`, a day) and template icons (named by their content, a year). None of these is a person's data.
+- **A page brought back whole anyway** (a browser that keeps `no-store` pages in its back/forward cache): the page hides itself on `pagehide` when it may be kept, and when signing out; on `pageshow` with `persisted` it stays hidden while it asks `/api/v1/me` (not cached), shows itself again if the same person is still signed in, and otherwise reloads, which sends a signed-out browser to sign in. A signed-in person going Back sees the page a moment later than before; that's the cost. Reloading on every return was the simpler choice, refused because it throws away the page's state for everyone who didn't sign out.
+- This changes nothing anyone sees in normal use, so the pull request has no screenshots.
+
 ## Consequences
 
 - Production needs nothing at an upgrade: no migration, setting or step.
 - A receiver's better copy that reaches the server more than a minute after the first copy was stored no longer changes the message; it's kept, and shown on it.
 - A service account whose owner is deactivated on their own or demoted is refused until the owner is an active admin again; nothing about the service account itself changes.
 - A page restored after the redaction rules changed its text in quarantine comes back parsed and placed from its redacted text, not as it was; any other restore is unchanged.
+- Browsers keep no copy of the app's page or of signed-in answers, so each visit fetches the page (it was revalidated before), and Back after signing out ends on the sign-in page.
