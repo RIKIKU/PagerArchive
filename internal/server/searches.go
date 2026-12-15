@@ -104,7 +104,7 @@ func (s *Server) searchFailed(w http.ResponseWriter, r *http.Request, what strin
 		writeJSON(w, http.StatusTooManyRequests, Problem{Code: CodeTooManySearches,
 			Error: "You already have several searches running. Wait for one to finish, then try again."})
 	default:
-		s.Log.Error(what, "error", err.Error())
+		s.Log.Error("search failed", "search", what, "error", err.Error())
 		problem(w, http.StatusInternalServerError, "search failed")
 	}
 }
