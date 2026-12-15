@@ -60,13 +60,13 @@ func (s *Server) mapMessages(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusInternalServerError, "search failed")
 		return
 	}
-	rows, err := s.search(r.Context(), f, nil, mapLimit+1, nil)
+	var rows []db.SearchMessagesRow
+	err = s.asUserSearch(r, searchWait, func() (err error) {
+		rows, err = s.search(r.Context(), f, nil, mapLimit+1, nil)
+		return err
+	})
 	if err != nil {
-		if s.abandoned(w, r, err) {
-			return
-		}
-		s.Log.Error("map", "error", err.Error())
-		problem(w, http.StatusInternalServerError, "search failed")
+		s.searchFailed(w, r, "map", err)
 		return
 	}
 	out := MapPage{Messages: []Message{}}

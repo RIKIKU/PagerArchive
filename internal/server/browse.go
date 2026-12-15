@@ -286,6 +286,9 @@ func (s *Server) search(ctx context.Context, f search.Filter, before *search.Cur
 		p.OnlyIds = ids
 	}
 	rows, err := s.Store.SearchMessages(ctx, p)
+	if errors.Is(err, store.ErrSearchTooSlow) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, store.SafeErr("search", err)
 	}
@@ -300,6 +303,9 @@ func (s *Server) searchNewer(ctx context.Context, f search.Filter, after search.
 	}
 	p.AfterSent, p.AfterID = &after.SentAt, &after.ID
 	rows, err := s.Store.SearchNewer(ctx, p)
+	if errors.Is(err, store.ErrSearchTooSlow) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, store.SafeErr("search", err)
 	}
@@ -373,7 +379,10 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 	page := MessagePage{Messages: []Message{}}
 	var rows []db.SearchMessagesRow
 	if after != nil {
-		rows, err = s.searchNewer(r.Context(), f, *after, limit+1)
+		err = s.asUserSearch(r, searchWait, func() (err error) {
+			rows, err = s.searchNewer(r.Context(), f, *after, limit+1)
+			return err
+		})
 		if err == nil && len(rows) > limit {
 			rows = rows[:limit]
 			last := rows[limit-1]
@@ -381,7 +390,10 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		slices.Reverse(rows)
 	} else {
-		rows, err = s.search(r.Context(), f, before, limit+1, nil)
+		err = s.asUserSearch(r, searchWait, func() (err error) {
+			rows, err = s.search(r.Context(), f, before, limit+1, nil)
+			return err
+		})
 		if err == nil && len(rows) > limit {
 			last := rows[limit-1]
 			page.Next = search.EncodeCursor(search.Cursor{SentAt: last.SentAt, ID: last.ID})
@@ -397,11 +409,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		if s.abandoned(w, r, err) {
-			return
-		}
-		s.Log.Error("list messages", "error", err.Error())
-		problem(w, http.StatusInternalServerError, "search failed")
+		s.searchFailed(w, r, "list messages", err)
 		return
 	}
 	for _, m := range rows {

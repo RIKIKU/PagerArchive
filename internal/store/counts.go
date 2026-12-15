@@ -70,7 +70,7 @@ func (s *Store) CountMessages(ctx context.Context, p db.SearchMessagesParams, bo
 		opts.IsoLevel = pgx.RepeatableRead
 	}
 	err = pgx.BeginTxFunc(ctx, s.Pool, opts, func(tx pgx.Tx) error {
-		for _, stmt := range []string{"SET LOCAL jit = off", "SET LOCAL statement_timeout = " + strconv.FormatInt(timeout.Milliseconds(), 10)} {
+		for _, stmt := range []string{"SET LOCAL jit = off", statementTimeout(timeout)} {
 			if _, err := tx.Exec(ctx, stmt); err != nil {
 				return err
 			}

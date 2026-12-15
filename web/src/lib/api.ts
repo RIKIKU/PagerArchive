@@ -844,7 +844,7 @@ async function goSignIn() {
 }
 
 // A Blob (a file) is sent as it is; anything else as JSON.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	const file = body instanceof Blob;
 	const res = await fetch(path, {
 		method,
@@ -852,7 +852,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 			body === undefined
 				? { Accept: 'application/json' }
 				: { Accept: 'application/json', 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
-		body: body === undefined ? undefined : file ? body : JSON.stringify(body)
+		body: body === undefined ? undefined : file ? body : JSON.stringify(body),
+		signal
 	});
 	if (res.status === 401 && path.startsWith('/api/')) signIn();
 	if (!res.ok) {
@@ -870,7 +871,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 	return res.json() as Promise<T>;
 }
 
-const get = <T>(path: string) => request<T>('GET', path);
+const get = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal);
+
+/** R33c: a search stopped for taking too long, or refused with several already running: worth trying again. */
+export const searchStopped = (e: unknown) => e instanceof ApiError && (e.body?.code === 'search_too_slow' || e.body?.code === 'too_many_searches');
 
 /** R92g: the radio's live channels; channels null: no good list yet (every channel is linked). */
 export type LiveChannels = { channels: number[] | null; as_of?: string };
@@ -887,28 +891,30 @@ export const api = {
 		metaPromise = undefined;
 		return api.meta();
 	},
-	messages: (query: URLSearchParams, before?: string) => {
+	// R33c: a search takes a signal, so one nobody waits for any more is
+	// dropped, and the server stops it.
+	messages: (query: URLSearchParams, before?: string, signal?: AbortSignal) => {
 		const q = new URLSearchParams(query);
 		if (before) q.set('before', before);
-		return get<MessagePage>(`/api/v1/messages?${q}`);
+		return get<MessagePage>(`/api/v1/messages?${q}`, signal);
 	},
 	/** R81b: the messages sent before a time (a jump), or the page just newer
 	 * than a cursor. */
-	messagesAt: (query: URLSearchParams, at: string) => {
+	messagesAt: (query: URLSearchParams, at: string, signal?: AbortSignal) => {
 		const q = new URLSearchParams(query);
 		q.set('at', at);
-		return get<MessagePage>(`/api/v1/messages?${q}`);
+		return get<MessagePage>(`/api/v1/messages?${q}`, signal);
 	},
-	messagesAfter: (query: URLSearchParams, after: string) => {
+	messagesAfter: (query: URLSearchParams, after: string, signal?: AbortSignal) => {
 		const q = new URLSearchParams(query);
 		q.set('after', after);
-		return get<MessagePage>(`/api/v1/messages?${q}`);
+		return get<MessagePage>(`/api/v1/messages?${q}`, signal);
 	},
 	/** R81b-R81d: the scrubber's marks for a search; hour zooms into one. */
-	counts: (query: URLSearchParams, hour?: string) => {
+	counts: (query: URLSearchParams, hour?: string, signal?: AbortSignal) => {
 		const q = new URLSearchParams(query);
 		if (hour) q.set('hour', hour);
-		return get<Counts>(`/api/v1/messages/counts?${q}`);
+		return get<Counts>(`/api/v1/messages/counts?${q}`, signal);
 	},
 	message: (id: string | number) => get<Message>(`/api/v1/messages/${encodeURIComponent(id)}`),
 	// Large events (R87c).
@@ -948,7 +954,7 @@ export const api = {
 	capcode: (capcode: string) => get<CapcodeView>(`/api/v1/capcodes/${encodeURIComponent(capcode)}`),
 	alias: (id: string | number) => get<AliasView>(`/api/v1/aliases/${encodeURIComponent(id)}`),
 	clients: () => get<ClientStatus[]>('/api/v1/admin/clients'),
-	map: (query: URLSearchParams) => get<MapPage>(`/api/v1/map?${query}`),
+	map: (query: URLSearchParams, signal?: AbortSignal) => get<MapPage>(`/api/v1/map?${query}`, signal),
 	/** R38: for one capcode, or one alias (by name) and every capcode it covers. */
 	report: (what: { capcode: string } | { alias: string }, from: string, to: string) =>
 		get<Report>(`/api/v1/reports/capcode?${new URLSearchParams({ ...what, from, to })}`),
