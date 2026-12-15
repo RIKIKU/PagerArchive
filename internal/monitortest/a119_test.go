@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -163,13 +162,7 @@ func TestA119ToldWhenARadioStopsDecoding(t *testing.T) {
 	if prom == "" {
 		t.Fatal("PA_MON_PROMETHEUS_URL is needed: run scripts/monitoring-checks.sh")
 	}
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	run := time.Now().Format("150405")
 	a, b, c, d, e := "dec-a-"+run, "dec-b-"+run, "dec-c-"+run, "dec-d-"+run, "dec-e-"+run

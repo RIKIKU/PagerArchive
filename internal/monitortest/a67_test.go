@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -244,13 +243,7 @@ func TestA67ToldWhenARadioStalls(t *testing.T) {
 	if os.Getenv("PA_MON_CLIENT_IMAGE") == "" || os.Getenv("PA_MON_STANDIN") == "" {
 		t.Fatal("PA_MON_CLIENT_IMAGE and PA_MON_STANDIN are needed: run scripts/monitoring-checks.sh")
 	}
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	run := time.Now().Format("150405")
 	a, b, c := "radio-a-"+run, "radio-b-"+run, "stdin-c-"+run
