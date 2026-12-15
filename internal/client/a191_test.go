@@ -305,3 +305,27 @@ func TestA191OnlyPagerArchiveRejectionsDrop(t *testing.T) {
 		srv.Close()
 	}
 }
+
+// A server that passes every check and answers every post 404: the wait
+// doubles to MaxBackoff. A passed check doesn't start it again.
+func TestA191BackoffGrowsThroughPassedChecks(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !healthz(w, r) {
+			otherApp(w, r)
+		}
+	}))
+	defer srv.Close()
+	b := NewBuffer(10)
+	b.Push(Page{Capcode: "0000001", Text: "MADE UP PAGE", ReceivedAt: time.Now()})
+	log := runSender(t, srv.URL, srv.Client(), b, func(log string) bool {
+		return strings.Contains(log, "retry_in=20ms")
+	})
+	for _, want := range []string{"retry_in=1ms", "retry_in=2ms", "retry_in=4ms", "retry_in=8ms", "retry_in=16ms", "retry_in=20ms"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("no post waited %s:\n%s", want, log)
+		}
+	}
+	if b.Len() != 1 {
+		t.Errorf("%d pages in memory, want the 1 kept", b.Len())
+	}
+}

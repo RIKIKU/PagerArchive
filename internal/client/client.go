@@ -268,8 +268,10 @@ func (s *Sender) Run(ctx context.Context) {
 					continue
 				}
 			default:
+				// The wait is kept: only a page taken starts it again at
+				// MinBackoff, so a server that passes the check and still answers
+				// posts wrongly is retried ever less often, up to MaxBackoff.
 				s.needCheck = false
-				backoff = s.MinBackoff
 			}
 		}
 		p, ok := s.Buffer.Peek()

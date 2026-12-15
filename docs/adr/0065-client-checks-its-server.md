@@ -2,7 +2,7 @@
 
 ## Status
 
-Status: Proposed (the implementer's calls, 2026-12-15), for the owner's review on the pull request. The owner decided on 2026-12-15 that the client must notice a wrong server at start and after repeated failures, that a `404` must not drop pages, and that the docs reach the API by a container-specific name. SPEC.md R15a; A191, A192. No migration. `/healthz` gains a field; nothing is removed.
+Status: Accepted (owner, 2026-12-15): the client stays up and retries with exponential backoff, up to a limit. The owner decided on 2026-12-15 that the client must notice a wrong server at start and after repeated failures, that a `404` must not drop pages, and that the docs reach the API by a container-specific name. SPEC.md R15a; A191, A192. No migration. `/healthz` gains a field; nothing is removed.
 
 ## Context
 
@@ -59,7 +59,7 @@ This changes the delivery contract (R15, R15a). Before, every `4xx` except `401`
 
 `403` moves to kept: PagerArchive sends it only when the page's `client_id` isn't the key's, which is the same for every page the client sends; dropping meant losing all of them until someone noticed.
 
-A page kept in error retries with backoff and, like any page waiting, can still fall out of the bounded buffer when it's full (R15). The difference is that the reason is now visible: an error at least once a minute, buffered pages climbing, failed sends climbing.
+A page kept in error retries with backoff (1 s doubling to 1 minute; a passed check does not start it again, only a page taken does) and, like any page waiting, can still fall out of the bounded buffer when it's full (R15). The difference is that the reason is now visible: an error at least once a minute, buffered pages climbing, failed sends climbing.
 
 ### 5. Docs and examples reach the API by `pagerarchive-api`
 
