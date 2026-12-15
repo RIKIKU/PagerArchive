@@ -54,16 +54,19 @@ git checkout -q -B main "$(git -C "$repo" rev-parse HEAD)"
 # be committed (in CI there are none).
 (cd "$repo" && git diff HEAD) | git apply --allow-empty
 for f in $(cd "$repo" && git ls-files --others --exclude-standard); do
-	mkdir -p "$(dirname "$f")" && cp "$repo/$f" "$f"
+	mkdir -p "$(dirname "$f")"
+	cp "$repo/$f" "$f"
 done
-git add -A && git commit -q --allow-empty -m "this checkout"
+git add -A
+git commit -q --allow-empty -m "this checkout"
 here=$(git rev-parse HEAD)
 
 # A made-up release from before ADR 0024: VERSION and compose.yaml stamped and
 # committed. Then this checkout's own files on top of it.
 git checkout -q -B old "$here"
 sh scripts/ci/stamp-version.sh 9.4.1 >/dev/null
-git commit -qam "old-style release 9.4.1" && git tag -a v9.4.1 -m "made-up release" HEAD
+git commit -qam "old-style release 9.4.1"
+git tag -a v9.4.1 -m "made-up release" HEAD
 git checkout -q -B main old
 git checkout -q "$here" -- VERSION compose.yaml deploy/client/compose.yaml
 git commit -qam "the version leaves the repository: VERSION 0.0.0-dev, compose.yaml :main"
@@ -93,16 +96,24 @@ commit() {
 	git checkout -q -B "$1" "$release"
 	case $3 in
 	s[\|/#]*) sed -i "$3" "$2" ;;
-	*) mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" >>"$2" ;;
+	*)
+		mkdir -p "$(dirname "$2")"
+		printf '%s\n' "$3" >>"$2"
+		;;
 	esac
-	git add -A && git commit -qm "$1"
+	git add -A
+	git commit -qm "$1"
 }
 
-git checkout -q -B empty "$release" && git commit -q --allow-empty -m "an empty commit"
+git checkout -q -B empty "$release"
+git commit -q --allow-empty -m "an empty commit"
 expect "nothing changed since v9.4.2" HEAD false 9.4.3
 commit docs-only docs/made-up-notes.md "made-up notes"
-printf 'made-up line\n' >>SPEC.md && printf 'made-up line\n' >>README.md && printf 'made-up\n' >deploy/made-up.md
-git add -A && git commit -qm "more documentation"
+printf 'made-up line\n' >>SPEC.md
+printf 'made-up line\n' >>README.md
+printf 'made-up\n' >deploy/made-up.md
+git add -A
+git commit -qm "more documentation"
 expect "documentation only (docs/, SPEC.md, README.md, deploy/made-up.md)" HEAD false 9.4.3
 commit static web/static/LICENSE.md "made-up licence line"
 expect "web/static/LICENSE.md (built into the server)" HEAD true 9.4.3
@@ -111,7 +122,9 @@ expect "code, no migration, no feature: a patch" HEAD true 9.4.3 "a patch: since
 code=$(git rev-parse HEAD)
 commit our-image compose.yaml 's|\(image: ghcr\.io/rikiku/pagerarchive:\).*|\19.9|'
 expect "only our image's tag in compose.yaml" HEAD false 9.4.3
-printf 'package x\n' >made_up.go && git add -A && git commit -qm "and code"
+printf 'package x\n' >made_up.go
+git add -A
+git commit -qm "and code"
 expect "our image's tag and code" HEAD true 9.4.3
 commit monitoring deploy/monitoring/compose.yaml 's|prom/prometheus:v[0-9.]*|prom/prometheus:v9.99.9|'
 expect "the monitoring stack's compose.yaml" HEAD true 9.5.0 "a minor version, since v9.4.2: a file a deployment downloads changed (deploy/monitoring/compose.yaml)"
@@ -124,7 +137,8 @@ commit migration internal/store/migrations/99999_made_up.sql "-- +goose Up"
 expect "a migration added" HEAD true 9.5.0 "a minor version, since v9.4.2: a migration was added (99999_made_up.sql)"
 git checkout -q -B migration-changed "$release"
 first=$(ls internal/store/migrations/*.sql | head -n 1)
-printf -- '-- a made-up comment\n' >>"$first" && git commit -qam "a migration changed"
+printf -- '-- a made-up comment\n' >>"$first"
+git commit -qam "a migration changed"
 expect "a migration changed, none added" HEAD true 9.4.3 "a patch"
 
 # A pull request labelled feature (owner, 2026-11-14): only one merged since
@@ -138,7 +152,9 @@ expect "labelled feature, but merged before v9.4.2, or not in this history" HEAD
 GH_FEATURE_PRS="12 $code"
 expect "--dev, a pull request labelled feature" "--dev HEAD" true "9.5.0-dev+$(git rev-parse --short=7 HEAD)" "a pull request labelled feature merged (#12)"
 git checkout -q -B everything "$config"
-printf -- '-- +goose Up\n' >internal/store/migrations/99999_made_up.sql && git add -A && git commit -qm "and a migration"
+printf -- '-- +goose Up\n' >internal/store/migrations/99999_made_up.sql
+git add -A
+git commit -qm "and a migration"
 GH_FEATURE_PRS="12 $(git rev-parse HEAD)"
 expect "all three at once" HEAD true 9.5.0 "since v9.4.2: a file a deployment downloads changed (deploy/authentik/blueprints/pagerarchive.yaml); a migration was added (99999_made_up.sql); a pull request labelled feature merged (#12)"
 GH_FEATURE_PRS=""
@@ -156,7 +172,9 @@ unset GH_DOWN
 
 # Releases on the commit, or after it.
 git checkout -q -B later "$code"
-printf 'package internal\n' >internal/made_up_later.go && git add -A && git commit -qm "later"
+printf 'package internal\n' >internal/made_up_later.go
+git add -A
+git commit -qm "later"
 git tag -a v9.4.3 -m "made-up release" HEAD
 later=$(git rev-parse HEAD)
 git checkout -q "$code"
