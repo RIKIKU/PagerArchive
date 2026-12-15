@@ -30,6 +30,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var p struct {
 		Capcode, Text string
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/healthz" { // PagerArchive, to the client's check (R15a)
+		_, _ = w.Write([]byte(`{"status":"ok","app":"pagerarchive"}`))
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/api/v1/pages" || json.NewDecoder(r.Body).Decode(&p) != nil || p.Text == "" {
 		http.Error(w, "no", http.StatusBadRequest)
 		return

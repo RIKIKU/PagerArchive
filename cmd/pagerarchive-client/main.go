@@ -6,7 +6,8 @@
 //
 // Settings (environment):
 //
-//	SERVER_URL       server base URL, e.g. https://pager.example.test (required)
+//	SERVER_URL       server base URL, e.g. https://pager.example.test (required); the
+//	                 client checks it is PagerArchive (its /healthz) before posting (R15a)
 //	CLIENT_ID        this client's ID, as issued by an admin (required)
 //	CLIENT_KEY       this client's API key, or CLIENT_KEY_FILE: a file holding it
 //	PRINT_PAGES      true prints decoded pages to stdout (default false; R13a)

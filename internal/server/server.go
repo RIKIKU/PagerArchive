@@ -179,8 +179,11 @@ func (s *Server) Handler() http.Handler {
 	handle("GET /auth/powershell", http.HandlerFunc(s.powershellSettings))
 	handle("POST /auth/first-admin", http.HandlerFunc(s.firstAdmin))
 	handle("GET /metrics", http.HandlerFunc(s.metrics))
+	// The app says its name, so a receiving client can tell it has reached
+	// PagerArchive and not another app (R15a, ADR 0065). Nothing more: no
+	// version, no state.
 	handle("GET /healthz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "app": "pagerarchive"})
 	}))
 	if s.UI != nil {
 		handle("/", s.UI)

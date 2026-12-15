@@ -214,9 +214,11 @@ services:
       - ${AUTO_UPGRADE_STATUS_DIR:-/dev/null}:/auto-upgrade:ro
     ports:
       - "${API_BIND:-127.0.0.1:8080}:8080"
-    # A name of its own, besides `api` (R92d): Authentik reaches the API by
-    # it, and Authentik can also be on a companion app's network, where
-    # another `api` may be.
+    # A name of its own, besides `api` (R92d, R15a): Authentik, and a
+    # receiving client in Docker on this host (SERVER_URL=
+    # http://pagerarchive-api:8080), reach the API by it. Either can also be
+    # on another network (a companion app's, the monitoring stack's), where
+    # another stack's `api` may be; this name is on this network only.
     networks:
       default:
         aliases: [pagerarchive-api]
@@ -232,7 +234,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [serve]
     labels:
-      pagerarchive.config: "ced0c7943dfe8ac4"
+      pagerarchive.config: "51cd6f6e579f6a77"
     environment:
       PGHOST: db
       # The superuser, unlike the API (R84i): it dumps everything in both
@@ -272,7 +274,7 @@ services:
     entrypoint: [sh, /usr/local/bin/pagerarchive-backup]
     command: [check-serve]
     labels:
-      pagerarchive.config: "f8941a0feb5f9371"
+      pagerarchive.config: "31cae1422c67dbea"
     environment:
       BACKUP_UID: ${BACKUP_UID:-0}
       BACKUP_GID: ${BACKUP_GID:-0}

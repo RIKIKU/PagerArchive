@@ -22,6 +22,9 @@ func TestSenderWarnsWhenClockAhead(t *testing.T) {
 	var mu sync.Mutex
 	var accepted []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if healthz(w, r) {
+			return
+		}
 		var p Page
 		_ = json.NewDecoder(r.Body).Decode(&p)
 		if p.Text == "QDsecret future page" {
@@ -32,6 +35,7 @@ func TestSenderWarnsWhenClockAhead(t *testing.T) {
 		mu.Lock()
 		accepted = append(accepted, p.Text)
 		mu.Unlock()
+		_, _ = w.Write([]byte(`{"outcome":"stored"}`))
 	}))
 	defer srv.Close()
 
@@ -113,6 +117,9 @@ func TestSenderRetriesInOrder(t *testing.T) {
 	var got []Page
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if healthz(w, r) {
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
@@ -127,9 +134,11 @@ func TestSenderRetriesInOrder(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&p)
 		if p.Text == "bad" {
 			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"capcode must be 1 to 7 digits"}`))
 			return
 		}
 		got = append(got, p)
+		_, _ = w.Write([]byte(`{"outcome":"stored"}`))
 	}))
 	defer srv.Close()
 

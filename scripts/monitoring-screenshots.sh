@@ -37,7 +37,7 @@ echo "--- a receiver running the radio, with rtl_fm's stand-in (A67), for radio 
 RKEY=$(app exec -T api /usr/local/bin/pagerarchive client add mast-receiver "Mast receiver" | tail -n 1)
 mkdir -p "$BIN/standin"
 docker run -d --name "$P-mast-receiver" --label "$PA_MON_LABEL" --network "$PA_MON_NETWORK" --user "$(id -u):$(id -g)" \
-	-e SERVER_URL=http://api:8080 -e CLIENT_ID=mast-receiver -e CLIENT_KEY="$RKEY" -e RADIO_FREQUENCY=148.8125M -e STANDIN_EVERY=15s \
+	-e SERVER_URL="http://$PA_MON_API_ADDRESS" -e CLIENT_ID=mast-receiver -e CLIENT_KEY="$RKEY" -e RADIO_FREQUENCY=148.8125M -e STANDIN_EVERY=15s \
 	-e OTEL_EXPORTER_OTLP_ENDPOINT=http://alloy:4318 -e OTEL_METRIC_EXPORT_INTERVAL=10000 \
 	-v "$PA_MON_STANDIN:/usr/local/bin/rtl_fm:ro" -v "$BIN/standin:/run/rtl_fm-standin" "$PA_MON_CLIENT_IMAGE" >/dev/null
 

@@ -523,7 +523,8 @@ stack_compose run --rm -T backup restore $night || fail "the restore of a night 
 stack_compose up -d
 start_mailpit
 stack_wait_ready
-PA_STACK_PHASE=a77-check go test -count=1 -v -run 'TestA77Check' ./internal/stacktest/ || fail "after the second restore, the data isn't all there"
+# As after the switch to the role: everything from before, and the page TestA77Check stored since.
+PA_STACK_PHASE=a77-role go test -count=1 -v -run 'TestA77Role' ./internal/stacktest/ || fail "after the second restore, the data isn't all there"
 limited "after a restore of the moved tables"
 [ -z "$(stack_compose exec -T backup pagerarchive-backup objects)" ] || fail "the restored install has unexpected objects"
 

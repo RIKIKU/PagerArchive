@@ -301,7 +301,7 @@ networks:
     external: true
 ```
 
-Your proxy then forwards to `http://pagerarchive:8080` and `http://pagerarchive-authentik:9000`. Use those aliases rather than `api`: other stacks on a shared network can have a service with that name too. Keep `default` in each list, or the containers lose the database. `docker compose up -d` applies a changed override.
+Your proxy then forwards to `http://pagerarchive:8080` and `http://pagerarchive-authentik:9000`. Use those aliases rather than `api`: other stacks on a shared network can have a service with that name too. The same goes for a receiving client in Docker on this host: put it on PagerArchive's network and set `SERVER_URL=http://pagerarchive-api:8080`, the name `compose.yaml` gives the API on its own network only, never `http://api:8080` ([Reaching the server](client.md#reaching-the-server)). Keep `default` in each list, or the containers lose the database. `docker compose up -d` applies a changed override.
 
 The [example monitoring stack](monitoring.md#starting-the-stack) joins the same way, with its own `monitoring` network. With both, `api` has all three networks under one `networks:`, and both networks are under the last.
 
