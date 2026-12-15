@@ -38,6 +38,18 @@ A client is **never newer than its server** (R14b): run the release your server 
 
 The client only posts to `SERVER_URL`. A receiver on the server's own network can use its LAN address. A **remote receiver** (at another site, on a mobile connection) needs to reach the server's **public URL**, through your reverse proxy with HTTPS. If the server stays LAN-only, give the remote receiver a VPN into the server's network (WireGuard, Tailscale or similar) and use the LAN address over it. The client only needs to reach the app (`/api/v1/pages`), not Authentik.
 
+A client **in Docker on the server's own host** can reach the API over Docker's network instead: put the client on PagerArchive's network (`pagerarchive_default`, from `compose.yaml`) and use the API's own name there:
+
+```sh
+SERVER_URL=http://pagerarchive-api:8080
+```
+
+`compose.yaml` gives the API that name, besides its service name `api`, on PagerArchive's own network and nowhere else. **Don't use `http://api:8080`.** Compose names every service on every network it joins, so on a network shared with other stacks (the [monitoring stack](monitoring.md#pointing-a-receiving-client-at-it)'s `monitoring`, a reverse proxy's network) another project's container can be called `api` too. Docker's DNS then gives the client both addresses, and pages can go to the other app.
+
+**The client checks it reached PagerArchive** (R15a, ADR 0065). As it starts, and again after an answer PagerArchive never gives or 5 failed posts in a row, it asks `SERVER_URL/healthz`, without its key, and PagerArchive answers `{"status":"ok","app":"pagerarchive"}`. When something else answers, the client logs an **error**, `SERVER_URL isn't a PagerArchive server`, naming `SERVER_URL` and what came back (`got="HTTP 404 text/html: ..."`), posts nothing, keeps its pages in memory (`BUFFER_SIZE`), and asks again with backoff, up to once a minute, logging the error each time, until PagerArchive answers. Fix `SERVER_URL` and recreate the client. A reverse proxy in front of the server must forward `/healthz` as well as `/api/v1/pages`. A server from before the check answers `{"status":"ok"}` only: the client carries on with a warning, as a client is never newer than its server (upgrade the server).
+
+**Which answers drop a page.** A page leaves the client's memory only when PagerArchive answers for it: taken (stored, a duplicate or ignored), or refused for what the page itself holds (a `400` or `422` with PagerArchive's error, such as a malformed capcode, or a receive time ahead of the server's clock, below). Every other answer keeps the page and tries again with backoff: no answer, `5xx`, `408` and `429` (the server is busy or away), `401` and `403` (a key being rotated, or a `CLIENT_ID` that doesn't match the key: fix the setting and nothing is lost), and anything PagerArchive never answers a post with, such as a `404`, a `405` or a `2xx` without an outcome. That last kind logs an error, `SERVER_URL answered the page's post as PagerArchive never does`, and starts the check again. While pages wait, the buffer holds `BUFFER_SIZE` of them, and the oldest are dropped when it's full.
+
 Over plain `http://` the client's key crosses the network unencrypted, and anyone on the way can read it and post pages as that receiver. So a client whose `SERVER_URL` is `http://` and not this machine (`localhost`, `127.0.0.1`, `[::1]`) logs a warning at every start. Use `https://` where you can. If the way to the server is your own network or a VPN, set `ALLOW_PLAIN_HTTP=true` to say so, and the warning stops.
 
 ## The dongle: blacklist the DVB-T driver

@@ -39,7 +39,7 @@ func NewMetrics(m metric.Meter, buf *Buffer, health *radio.Health) (*Metrics, er
 	c.linesRead = counter("pagerarchive.client.lines_read", "{line}", "Lines read from the decoder, pages or not.")
 	c.pagesDecoded = counter("pagerarchive.client.pages_decoded", "{page}", "Lines that decoded to a page.")
 	c.pagesSent = counter("pagerarchive.client.pages_sent", "{page}", "Pages the server accepted.")
-	c.sendFailures = counter("pagerarchive.client.send_failures", "{attempt}", "Posts that failed: unreachable, refused or an error answer.")
+	c.sendFailures = counter("pagerarchive.client.send_failures", "{attempt}", "Posts that failed: unreachable, refused or an error answer; and checks that found SERVER_URL isn't PagerArchive (R15a).")
 	c.sendRetries = counter("pagerarchive.client.send_retries", "{attempt}", "Posts that were a page's second or later try.")
 	c.pagesDropped = counter("pagerarchive.client.pages_dropped", "{page}", "Pages given up on, by reason: buffer_full (R15), rejected or clock_ahead.")
 	if err != nil {

@@ -159,7 +159,7 @@ To turn telemetry off again, remove the line (or set `OTEL_SDK_DISABLED=true`) a
 
 ## Pointing a receiving client at it
 
-A client on the **same machine** as the monitoring stack (in Docker on PagerArchive's network) uses `http://alloy:4318` too. A client on **another machine** (the Raspberry Pi by the antenna) needs Alloy's OTLP port published on the LAN:
+A client on the **same machine** as the monitoring stack (in Docker on PagerArchive's network) uses `http://alloy:4318` too. It's then on two networks, PagerArchive's `pagerarchive_default` and `monitoring`, so it must reach the API as `SERVER_URL=http://pagerarchive-api:8080`, a name only PagerArchive's own network has. Not `http://api:8080`: another app joined to `monitoring` can have a service called `api` too, and Docker's DNS would send some of the client's pages to it ([Reaching the server](client.md#reaching-the-server)). A client on **another machine** (the Raspberry Pi by the antenna) needs Alloy's OTLP port published on the LAN:
 
 1. Next to the stack's `compose.yaml`, create a `compose.override.yaml` with the server's LAN address and a port. An upgrade leaves this file alone:
 
