@@ -20,7 +20,7 @@ echo "--- building the API image and starting it with the database ($COMPOSE_PRO
 stack_compose build -q api
 stack_compose up -d db api
 stack_wait_api
-stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
 
 export PA_A76_DB_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:${PA_A76_DB_PORT:-55439}/postgres?sslmode=disable"
 export METRICS_TOKEN

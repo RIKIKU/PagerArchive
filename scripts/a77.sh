@@ -337,6 +337,30 @@ api_role >"$OUT/a77-role-again.txt" 2>&1 || { cat "$OUT/a77-role-again.txt" >&2;
 echo "--- the second run changed nothing: $(tail -n 1 "$OUT/a77-role-again.txt")"
 stack_check_logs || status=1
 
+echo "=== A199: PagerArchive's tables moved to their own schema (api-role.sh own-schema; R84r)"
+in_public() { dbq "SELECT count(*) FROM pg_class c WHERE c.relnamespace = to_regnamespace('$1') AND c.relkind = 'r' AND c.relname <> 'spatial_ref_sys'"; }
+tables=$(in_public public)
+[ "$tables" -gt 10 ] && [ "$(dbq "SELECT to_regnamespace('pagerarchive') IS NULL")" = t ] ||
+	{ echo "FAIL: after the upgrade, $tables tables are in public: an upgrade doesn't move them" >&2; status=1; }
+n=$(stack_compose logs --no-color api | grep -c "tables are in the database's public schema" || true)
+[ "$n" -ge 1 ] || { echo "FAIL: no warning that the tables are in public" >&2; status=1; }
+started=$(stack_compose ps -q api | xargs docker inspect -f '{{.State.StartedAt}}')
+api_role own-schema >"$OUT/a199-own-schema.txt" 2>&1 || { cat "$OUT/a199-own-schema.txt" >&2; echo "FAIL: api-role.sh own-schema failed" >&2; exit 1; }
+cat "$OUT/a199-own-schema.txt"
+[ "$(in_public public)" = 0 ] && [ "$(in_public pagerarchive)" = "$tables" ] ||
+	{ echo "FAIL: after the move, $(in_public public) tables are in public and $(in_public pagerarchive) in pagerarchive, not 0 and $tables" >&2; status=1; }
+[ "$(stack_compose ps -q api | xargs docker inspect -f '{{.State.StartedAt}}')" = "$started" ] || { echo "FAIL: the move restarted the API" >&2; status=1; }
+as_role -d postgres -c 'CREATE TABLE public.a199 (n int)' >/dev/null 2>&1 && { echo "FAIL: the role still creates in public" >&2; status=1; }
+[ "$(dbq "SELECT has_schema_privilege('pagerarchive', 'public', 'CREATE')")" = f ] || { echo "FAIL: the role still has CREATE on public" >&2; status=1; }
+PA_STACK_PHASE=a199-schema go test -count=1 -v -run 'TestA199OwnSchema' ./internal/stacktest/ || status=1
+for args in "own-schema" "own-schema undo" "own-schema undo" "own-schema" ""; do
+	# shellcheck disable=SC2086 # two arguments, or none
+	api_role $args >"$OUT/a199-again.txt" 2>&1 || { cat "$OUT/a199-again.txt" >&2; echo "FAIL: api-role.sh $args failed" >&2; status=1; }
+	echo "--- api-role.sh $args: $(tail -n 1 "$OUT/a199-again.txt"); $(in_public public) tables in public, $(in_public pagerarchive) in pagerarchive"
+done
+[ "$(in_public public)" = 0 ] && [ "$(in_public pagerarchive)" = "$tables" ] || { echo "FAIL: the tables aren't in pagerarchive after the undo and the move again" >&2; status=1; }
+stack_check_logs || status=1
+
 echo "=== A77: a patch release under the same tag: pull and up, nothing else"
 patch=$IMAGE_TAG.99
 copy_checkout "$WORK/patch-src"
@@ -348,6 +372,7 @@ stack_wait_ready
 got=$(stack_compose exec -T api /usr/local/bin/pagerarchive version)
 echo "--- running: $got"
 [ "$got" = "pagerarchive $patch" ] || { echo "FAIL: the API is $got after a patch release" >&2; status=1; }
+[ "$(in_public public)" = 0 ] && [ "$(in_public pagerarchive)" = "$tables" ] || { echo "FAIL: the patch release didn't find the tables in pagerarchive" >&2; status=1; }
 listing "$DIR" | diff "$WORK/before" - >&2 || { echo "FAIL: a patch release changed the folder" >&2; status=1; }
 
 if [ "$status" -eq 0 ]; then echo "=== A77 passed"; else echo "=== A77 FAILED"; fi

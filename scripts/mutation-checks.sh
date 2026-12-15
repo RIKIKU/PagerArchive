@@ -681,7 +681,12 @@ mutate "the restore leaves out Authentik's database" deploy/backup/backup.sh a80
 mutate "the backup's sessions look in public" deploy/backup/backup.sh go:TestA186SuperuserRunsNothingTheRoleMade \
 	"export PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table'" "export PGOPTIONS=''"
 mutate "the upgrades read PagerArchive's tables as the superuser" deploy/auto-upgrade/auto-upgrade.sh go:TestA186SuperuserRunsNothingTheRoleMade \
-	'WHERE is_applied" public.goose_db_version)' 'WHERE is_applied")'
+	'WHERE is_applied" "$s.goose_db_version")' 'WHERE is_applied")'
+# R84r, A196, A197 (ADR 0068): PagerArchive's own schema.
+mutate "the role can still create in public" deploy/postgres/api-role.sql go:TestA196NewInstallOwnSchema \
+	'REVOKE CREATE ON SCHEMA public FROM pagerarchive, PUBLIC;' 'GRANT CREATE ON SCHEMA public TO pagerarchive;'
+mutate "the API starts beside an empty schema" internal/store/store.go go:TestA197Refusals \
+	'	if both {' '	if false {'
 mutate "a restore runs the role's entries as the superuser" deploy/backup/backup.sh a80: \
 	'--role="$_role" "$@"' '"$@"'
 

@@ -109,7 +109,7 @@ if stack_compose logs --no-color api | grep "areas didn't load"; then
 fi
 
 cli() { stack_compose exec -T api /usr/local/bin/pagerarchive "$@"; }
-stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
 KEY=$(cli client add a15 "A15 load" | tail -n 1)
 
 # 20 viewers: 20 users, each with a session (as scripts/e2e.sh seeds them).
@@ -124,7 +124,7 @@ SESSIONS=${SESSIONS#,}
 		echo "INSERT INTO users (subject, email, email_key, name, role, invited_by) SELECT 'a15-$i', 'v$i@example.test', 'v$i@example.test', 'Viewer $i', 'user', id FROM users WHERE subject = 'a15-admin';"
 		echo "INSERT INTO sessions (token_hash, user_id, expires_at) SELECT sha256(convert_to('$s', 'UTF8')), id, now() + interval '2 days' FROM users WHERE subject = 'a15-$i';"
 	done
-} | stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null
+} | stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null
 
 echo "--- load: $RATE pages/day for $MINUTES min, 20 viewers (memory counts after $WARMUP min)"
 echo load >"$PHASE_FILE"
@@ -138,8 +138,8 @@ IDLE_START=$(($(date +%s) - T0))
 sleep $((IDLE * 60))
 kill "$SAMPLER" 2>/dev/null || true
 SAMPLER=""
-stack_compose exec -T db psql -U postgres -tAc "SELECT datname, count(*) FROM pg_stat_activity WHERE datname IS NOT NULL GROUP BY 1 ORDER BY 1" | sed 's/^/--- db connections: /'
-stack_compose exec -T db psql -U postgres -tAc "SELECT 'messages ' || count(*) FROM messages; SELECT 'address points ' || count(*) FROM address_points; SELECT 'located ' || count(*) FROM messages WHERE location IS NOT NULL"
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -U postgres -tAc "SELECT datname, count(*) FROM pg_stat_activity WHERE datname IS NOT NULL GROUP BY 1 ORDER BY 1" | sed 's/^/--- db connections: /'
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -U postgres -tAc "SELECT 'messages ' || count(*) FROM messages; SELECT 'address points ' || count(*) FROM address_points; SELECT 'located ' || count(*) FROM messages WHERE location IS NOT NULL"
 
 budget_status=0
 if [ -n "$COLLECTOR" ]; then

@@ -94,7 +94,7 @@ run_install() {
 		-p 127.0.0.1:8025:8025 axllent/mailpit:v1.31.5 >/dev/null
 	[ -z "${2:-}" ] || "$2"
 	stack_wait_ready
-	stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+	stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
 	key=$(stack_compose exec -T api /usr/local/bin/pagerarchive client add section11 "Section 11 client" | tail -n 1)
 	(cd web && PA_URL=http://localhost:8080 PA_MAILPIT_URL=http://localhost:8025 PA_OWNER_EMAIL="$INITIAL_ADMIN_EMAIL" \
 		PA_CLIENT_KEY="$key" PA_CLIENT_IMAGE=pagerarchive-client:stacktest PA_NETWORK="${COMPOSE_PROJECT_NAME}_default" \

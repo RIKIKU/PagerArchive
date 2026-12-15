@@ -19,6 +19,14 @@ var LockedAccountsSQL string
 //go:embed deploy/postgres/api-role.sql
 var APIRoleSQL string
 
+// OwnSchemaSQL moves PagerArchive's tables, functions and types from public to
+// their own schema, pagerarchive, or back (R84r, ADR 0068). Run as the
+// superuser by api-role.sh own-schema, with APIRoleSQL after it in the same
+// transaction, which gives the role the rights that go with where they are.
+//
+//go:embed deploy/postgres/own-schema.sql
+var OwnSchemaSQL string
+
 // UnexpectedObjectsSQL lists what's in PagerArchive's database that its
 // migrations didn't make (R84q, ADR 0063): run as the superuser by the backup
 // service before each backup, by api-role.sh, and by `pagerarchive-backup

@@ -35,6 +35,8 @@ const (
 	// from a77Probe's: the same text on the same capcode within R19's 10 s is
 	// one page, and the role switch can take less than that.
 	a77ProbeRole = "@@EX0000078 HSF1 A77PROBE ROOF @ 14 FICTION ST, MADEUPTON GRID 123456 UNITS T1 T2 #STN1"
+	// After the tables are in their own schema (A199), again its own address.
+	a77ProbeSchema = "@@EX0000079 HSF1 A77PROBE ROOF @ 16 FICTION ST, MADEUPTON GRID 123456 UNITS T1 T2 #STN1"
 )
 
 // a77State is what must survive: only fields a release shouldn't change, so a
@@ -416,7 +418,7 @@ func TestA77Check(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "-f", "deploy/test/compose.yaml",
-		"exec", "-T", "db", "psql", "-qtA", "-U", "postgres", "-c", "SELECT max(version_id) FROM goose_db_version WHERE is_applied")
+		"exec", "-T", "-e", "PGOPTIONS=-c search_path=pagerarchive,public", "db", "psql", "-qtA", "-U", "postgres", "-c", "SELECT max(version_id) FROM goose_db_version WHERE is_applied")
 	cmd.Dir = "../.."
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -557,7 +559,19 @@ func a77CheckInvitations(t *testing.T, s *stack, u *browser, want a77State) {
 // in, the locked-accounts metric still works (its role and function now made
 // by the script, not the API), and a new page is stored and found.
 func TestA77Role(t *testing.T) {
-	s := setup(t, "a77-role")
+	a77Switched(t, "a77-role", a77ProbeRole, 1)
+}
+
+// TestA199OwnSchema (R84r, ADR 0068): the same once api-role.sh own-schema has
+// moved the tables to their own schema, with the page TestA77Role stored too.
+func TestA199OwnSchema(t *testing.T) {
+	a77Switched(t, "a199-schema", a77ProbeSchema, 2)
+}
+
+// a77Switched: everything from the previous release is there after a switch,
+// with the probes stored since, and a new page is stored and found.
+func a77Switched(t *testing.T, phase, probe string, probes int) {
+	s := setup(t, phase)
 	o := s.browser(t, a77Owner)
 	if ok, c := o.signIn(); !ok {
 		t.Fatalf("the admin can't sign in after the switch: %s %s", c.errorText(), c.raw)
@@ -603,8 +617,8 @@ func TestA77Role(t *testing.T) {
 			t.Errorf("page %d changed in the switch:\nbefore %+v\nafter  %+v", m.ID, m, have[m.ID])
 		}
 	}
-	if len(got.Messages) != len(want.Messages)+1 {
-		t.Errorf("%d pages after the switch, want the %d from before and the upgrade's probe", len(got.Messages), len(want.Messages))
+	if len(got.Messages) != len(want.Messages)+probes {
+		t.Errorf("%d pages after the switch, want the %d from before and %d probes", len(got.Messages), len(want.Messages), probes)
 	}
 	t.Logf("A77: after the switch: %d pages, %d aliases, %d templates, the icon, %d integration, %d users", len(got.Messages), len(got.Aliases), len(got.Templates), len(got.Integrations), len(got.Users))
 	if !lockedLine.MatchString(s.scrape(t)) {
@@ -612,13 +626,13 @@ func TestA77Role(t *testing.T) {
 	} else {
 		t.Log("A77: the locked-accounts metric is there after the switch")
 	}
-	a77Post(t, s, a77ProbeRole)
+	a77Post(t, s, probe)
 	var found struct {
 		Messages []a77Message `json:"messages"`
 	}
 	o.a77JSON("/api/v1/messages?q=A77PROBE&limit=10", &found)
-	if len(found.Messages) != 2 {
-		t.Errorf("searching for the probe after the switch found %d pages, want 2", len(found.Messages))
+	if len(found.Messages) != probes+1 {
+		t.Errorf("searching for the probes after the switch found %d pages, want %d", len(found.Messages), probes+1)
 	} else {
 		t.Log("A77: a new page is stored and found as the API's own role")
 	}

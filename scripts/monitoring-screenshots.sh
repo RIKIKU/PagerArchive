@@ -13,7 +13,7 @@ mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
 API=http://127.0.0.1:18091
 app() { docker compose -p "$P" -f compose.yaml -f deploy/test/compose.yaml -f deploy/monitoring/test/pagerarchive.yaml "$@"; }
-psql_db() { app exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
+psql_db() { app exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
 
 BIN=$(mktemp -d)
 trap 'docker rm -f "$P-mast-receiver" >/dev/null 2>&1; rm -rf "$BIN"' EXIT

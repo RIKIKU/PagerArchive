@@ -50,9 +50,9 @@ until [ "$(stack_compose exec -T db psql -At -U postgres -d authentik -c "SELECT
 	sleep 2
 done
 sleep 60
-stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
-go run scripts/a80/seed.go -db "postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:${PA_A76_DB_PORT:-55439}/postgres?sslmode=disable" -pages "$PAGES"
-stack_compose exec -T db psql -At -U postgres -c "SELECT 'database: ' || pg_size_pretty(pg_database_size('postgres')) || ', messages: ' || count(*) FROM messages"
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+go run scripts/a80/seed.go -db "postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:${PA_A76_DB_PORT:-55439}/postgres?sslmode=disable&search_path=pagerarchive,public" -pages "$PAGES"
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -At -U postgres -c "SELECT 'database: ' || pg_size_pretty(pg_database_size('postgres')) || ', messages: ' || count(*) FROM messages"
 
 PHASE=$OUT/phase
 echo dump >"$PHASE"
@@ -85,7 +85,7 @@ docker volume rm "${COMPOSE_PROJECT_NAME}_db"
 start=$(date +%s)
 stack_compose run --rm -T backup restore "$night"
 echo "--- restore took $(($(date +%s) - start)) s"
-stack_compose exec -T db psql -At -U postgres -c "SELECT 'restored messages: ' || count(*) FROM messages"
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -At -U postgres -c "SELECT 'restored messages: ' || count(*) FROM messages"
 kill "$SAMPLER" 2>/dev/null || true
 SAMPLER=""
 
