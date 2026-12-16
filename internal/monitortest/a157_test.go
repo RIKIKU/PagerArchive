@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 )
@@ -23,13 +21,7 @@ import (
 // own working out of it is A156, and the client host's script A155.
 func TestA157ClientVersionsInGrafana(t *testing.T) {
 	s := newStack(t)
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 	ctx := context.Background()
 
 	run := time.Now().Format("150405")

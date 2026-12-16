@@ -77,6 +77,23 @@ func (w *webhook) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.WriteHeader(http.StatusOK)
 }
 
+// listen receives the stack's alerts for the length of one test. At the
+// test's end it closes the connections too, not only the port: Grafana (from
+// 13.4) keeps its connection to a webhook open and uses it again, so one left
+// open would take the next test's alerts to this test's receiver.
+func listen(t *testing.T) *webhook {
+	t.Helper()
+	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := &webhook{}
+	srv := &http.Server{Handler: hook}
+	go srv.Serve(l)
+	t.Cleanup(func() { _ = srv.Close() })
+	return hook
+}
+
 // find is the first alert since since with this name, status and, if
 // client isn't "", client label, and when it came.
 func (w *webhook) find(since time.Time, name, status, client string) (time.Time, bool) {
@@ -188,13 +205,7 @@ func runExpectingFailure(cmd string) error {
 // "API unreachable", which resolves when it's back.
 func TestA65ToldWhenAClientStops(t *testing.T) {
 	s := newStack(t)
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	run := time.Now().Format("150405")
 	a, b := "mon-a-"+run, "mon-b-"+run

@@ -2,8 +2,6 @@ package monitortest
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -15,13 +13,7 @@ import (
 // resolves it. The rest of A80 is scripts/a80.sh.
 func TestA80ToldWhenABackupFails(t *testing.T) {
 	s := newStack(t)
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	// Wait for this backup, not any good one: the stack's own nightly backup
 	// (BACKUP_AT, in the test stack's time zone) can run during the checks, and

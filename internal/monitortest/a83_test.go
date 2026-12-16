@@ -2,9 +2,6 @@ package monitortest
 
 import (
 	"context"
-	"net"
-	"net/http"
-	"os"
 	"testing"
 	"time"
 )
@@ -38,13 +35,7 @@ func (w *webhook) extensionAlert(since time.Time, status, ext string) (time.Time
 // resolves.
 func TestA83ToldWhenAnExtensionUpdateIsPending(t *testing.T) {
 	s := newStack(t)
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
 		t.Helper()

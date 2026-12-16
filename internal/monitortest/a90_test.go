@@ -2,8 +2,6 @@ package monitortest
 
 import (
 	"fmt"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,13 +25,7 @@ func TestA90UpgradesInGrafana(t *testing.T) {
 	if dir == "" {
 		t.Fatal("PA_MON_AUTO_UPGRADE_DIR is not set")
 	}
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	write := func(name, data string) {
 		t.Helper()

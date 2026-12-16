@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -154,13 +153,7 @@ func TestA115FailuresAndAuthentik(t *testing.T) {
 	if ak == "" {
 		t.Fatal("PA_MON_AUTHENTIK_URL is not set: run scripts/monitoring-checks.sh")
 	}
-	hook := &webhook{}
-	l, err := net.Listen("tcp", os.Getenv("PA_MON_WEBHOOK_ADDR"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	go http.Serve(l, hook)
-	defer l.Close()
+	hook := listen(t)
 
 	// Both parts scraped, over the monitoring-authentik network.
 	if !waitFor(2*time.Minute, func() bool { return s.query(t, `up{job="authentik"} == 1`) == 2 }) {
