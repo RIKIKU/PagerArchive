@@ -56,6 +56,10 @@ KEY=$(docker run --rm --platform "$SERVER_PLATFORM" --network "$NET" -e DATABASE
 
 LINES=$(mktemp)
 jq -r '.cases[].raw' profiles/example/golden-*.json >"$LINES"
+# Every line is a different page, so each is stored once, but for those on the
+# example's ignored capcode, 42 (R16). Counted, so a row added to a golden
+# table doesn't make the number wrong.
+WANT=$(grep -vc 'Address: *42 ' "$LINES")
 echo "replaying $(wc -l <"$LINES") lines"
 docker run -i --rm --network "$NET" -e SERVER_URL="http://$P-api-$$:8080" -e CLIENT_ID=replay -e CLIENT_KEY="$KEY" \
 	"$CLIENT_IMAGE" <"$LINES"
@@ -64,8 +68,11 @@ psql() { docker exec "$P-db-$$" psql -U postgres -tAc "$1"; }
 STORED=$(psql 'SELECT count(*) FROM messages')
 IGNORED_STORED=$(psql "SELECT count(*) FROM messages WHERE capcode = '0000042'")
 PARSED=$(psql "SELECT count(*) FROM messages WHERE format IS NOT NULL")
-echo "messages stored: $STORED (want 10), on the ignored capcode: $IGNORED_STORED (want 0), parsed by a format: $PARSED (want 0: no aliases in this database)"
-[ "$STORED" = 10 ] && [ "$IGNORED_STORED" = 0 ]
+echo "messages stored: $STORED (want $WANT), on the ignored capcode: $IGNORED_STORED (want 0), parsed by a format: $PARSED (want 0: no aliases in this database)"
+# One test to a line: set -e ignores one that fails before an && .
+[ "$STORED" = "$WANT" ]
+[ "$IGNORED_STORED" = 0 ]
+[ "$PARSED" = 0 ]
 
 # P1: no page text in any container log.
 LOGS=$(mktemp)
