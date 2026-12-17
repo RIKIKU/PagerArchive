@@ -2,7 +2,7 @@
 
 ## Status
 
-Status: Proposed (the implementer's calls, 2026-12-15), for the owner's review on the pull request. The owner approved a time limit and a limit per user that day, after the security review. SPEC.md R33c; A194, A195. No migration and no new route. The PowerShell module needs no change.
+Status: Accepted (owner, 2026-12-17). The owner approved a time limit and a limit per user that day, after the security review. SPEC.md R33c; A194, A195. No migration and no new route. The PowerShell module needs no change.
 
 ## Context
 
