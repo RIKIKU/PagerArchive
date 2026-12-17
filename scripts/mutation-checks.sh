@@ -724,7 +724,7 @@ mutate "notify: bodies of their own length" internal/notify/webpush.go 'unit:int
 mutate "notify: the push address and keys stored in the clear" internal/notify/service.go go:TestA202 \
 	'sealed, err := s.Box.Seal(deviceAAD(id), plain)' 'sealed, err := plain, error(nil)'
 mutate "notify: old pages" internal/notify/send.go go:TestA205 \
-	's.now().Add(-MaxAge)}' 's.now().Add(-24 * time.Hour)}'
+	's.now().Add(-MaxAge), Everyone' 's.now().Add(-24 * time.Hour), Everyone'
 mutate "notify: overdue ones are still sent" internal/notify/send.go go:TestA205 \
 	'case !now.Before(d.DueAt.Add(Late)):' 'case false:' internal/notify/send.go \
 	'if left <= 0 {' 'if false {'
@@ -739,8 +739,8 @@ mutate "notify: paused or removed entries" internal/notify/send.go go:TestA207 \
 
 // start'
 mutate "notify: people whose account isn't active" internal/store/db/queries.sql.go go:TestA206 \
-	"WHERE u.id = \$4::bigint AND u.status = 'active' AND" "WHERE u.id = \$4::bigint AND" internal/store/db/queries.sql.go \
-	"AND u.status = 'active')::bool AS allowed" ")::bool AS allowed"
+	"WHERE u.id = \$5::bigint AND u.status = 'active' AND" "WHERE u.id = \$5::bigint AND" internal/store/db/queries.sql.go \
+	"(s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND" "(s.user_id = n.user_id AND s.expires_at > now() AND"
 mutate "notify: the next person on the device" internal/server/auth.go go:TestA206 \
 	's.replaceSession(r, token)' ''
 mutate "notify: a gone device is kept" internal/notify/send.go go:TestA206 \
