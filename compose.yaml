@@ -185,7 +185,8 @@ services:
       # Beside the radio, the parent domain both apps share their look cookie
       # on (R92b), such as example.org: unset, the look is the account's alone.
       LOOK_COOKIE_DOMAIN: ${LOOK_COOKIE_DOMAIN:-}
-      # Integrations (docs/integrations.md) and metrics (docs/deploy.md).
+      # Integrations (docs/integrations.md), notifications (docs/phone.md) and
+      # metrics (docs/deploy.md).
       INTEGRATION_SECRETS_KEY: ${INTEGRATION_SECRETS_KEY:-}
       INTEGRATION_SECRETS_KEY_OLD: ${INTEGRATION_SECRETS_KEY_OLD:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}

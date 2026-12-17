@@ -4,6 +4,8 @@
 
 Proposed (2026-11-17). The owner: "do the installable part, hold off on notifications ... I don't want people to use it as an alerting service for operational pages"; "the PWA must work on Android as well as iPhone, with Android an equal target". SPEC.md R90-R90c and the non-goal in section 4, with A116. On the branch `pwa` from main; the pull request is labelled `feature`.
 
+**Changed in part by [ADR 0069](0069-notifications.md)** (owner, 2026-12-17): the app can send notifications, off until a person turns them on and late on purpose. The service worker still keeps nothing but the shell.
+
 ## Context
 
 PagerArchive is a SvelteKit single-page app (adapter-static, `ssr = false`) built into the Go binary and served by `web/web.go`: `index.html` for every path that isn't a file, sent `no-cache, private` with the user's look written into it (ADR 0028) and the page's Content-Security-Policy; files under `_app/immutable/` (named by their content) for a year; other static files `no-cache`. Authentik, which every sign-in goes through, is on its own host (R40); signing in is a top-level redirect to it and back to `/auth/callback`, with the login state in a `SameSite=Lax` cookie on `/auth/`; signing out ends the session and sends the browser to Authentik's end-session endpoint.

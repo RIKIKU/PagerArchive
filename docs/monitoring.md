@@ -225,6 +225,17 @@ Geocoding has no square of its own: it runs in PagerArchive's database, so a fai
 
 **Authentik.** Whether Authentik's server and worker are up, sign-ins that worked and failed (by where they failed: the password, the second factor, or other; never who or from where), accounts locked, Authentik's errors by kind, its requests by status, the 5xx by view and the slowest 10 % by view, flows started (a sign-in, an enrolment, a recovery), the worker's tasks (run, failed, retried, given up) and the tasks that failed, the queue, and its database connections and errors. See [Authentik](#authentik) for how the stack reaches it.
 
+## Notifications
+
+The API's metrics count [notifications](phone.md#notifications) (SPEC.md R93g), never by person or by what they say:
+
+| Metric | What it is |
+|---|---|
+| `pagerarchive_notification_devices` | Phones and browsers turned on, of the people [they're for](deploy.md#notifications) (admins only, or everyone) |
+| `pagerarchive_notifications_total{result}` | Sends since the API started: `sent` (the push service took it), `gone` (the browser's subscription has ended, so the device was turned off), `refused` (the push service won't take it), `failed` (sent, but never answered, so it isn't sent again), `too_late` (still not sent after 15 minutes: the push service couldn't be reached or kept failing, or the API was stopped; for the reminder that a phone's are about to stop, not sent before they did) and `cancelled` (the person signed out, paused it or lost access during the delay, or opened the app before a reminder was sent) |
+
+A rise in `too_late` with few `sent` usually means the API can't reach the internet on port 443, or a push service is down. There's no alert for it: notifications are best effort.
+
 ## Authentik
 
 Authentik signs everyone in (SPEC.md R40), so the stack watches it too (R89a): a [dashboard](#the-dashboards) and three alerts, **Authentik down**, **Failed sign-ins** and **Authentik tasks failing**.

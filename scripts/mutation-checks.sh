@@ -230,6 +230,11 @@ if [ -d "$src/web/node_modules" ] && command -v docker >/dev/null; then
 		'href="/favicon.svg"' 'href="/favicon-gone.svg"'
 	mutate "the favicon link is relative, so it breaks on a deep page" web/src/app.html 'e2e:R82e' \
 		'href="/favicon.svg"' 'href="favicon.svg"'
+	# Who notifications are for (R93h).
+	mutate "notify: the menu shows Notifications to anybody" web/src/lib/nav.ts 'e2e:A215' \
+		'notifications || !e.notified' 'true'
+	mutate "notify: the page says they aren't for you" web/src/lib/notifications.ts 'e2e:A215' \
+		"if (e instanceof ApiError && e.status === 404) error(404, 'Not Found');" ''
 else
 	echo "=== the browser mutations skipped: no web/node_modules or no Docker"
 fi
@@ -701,13 +706,96 @@ mutate "the API starts beside an empty schema" internal/store/store.go go:TestA1
 mutate "a restore runs the role's entries as the superuser" deploy/backup/backup.sh a80: \
 	'--role="$_role" "$@"' '"$@"'
 
+# Notifications (R93-R93i, A201-A214; ADR 0069).
+mutate "notify: sent at once" internal/notify/send.go go:TestA203 \
+	'time.Duration(n) * time.Minute), err' 'time.Duration(n) * 0), err'
+mutate "notify: a delay of 0 is allowed" internal/notify/service.go go:TestA203 \
+	'n < MinDelay ||' 'n < 0 ||'
+mutate "notify: the capcode in what's sent" internal/notify/text.go go:TestA202 \
+	'body := "Paged " +' 'body := m.Capcode + " paged " +'
+mutate "notify: one for each page of a job" internal/store/db/queries.sql.go go:TestA202 \
+	'WHERE o.job_number = m.job_number AND n.user_id' 'WHERE false AND o.job_number = m.job_number AND n.user_id'
+mutate "notify: pages that aren't Emergency" internal/store/db/queries.sql.go 'go:TestA20[12]' \
+	"m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at" "NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at" internal/store/db/queries.sql.go "COALESCE(m.priority, '') = 'Emergency' AND" "true AND"
+mutate "notify: bodies of their own length" internal/notify/webpush.go 'unit:internal/notify:.' \
+	'padStep    = 1024' 'padStep    = 1'
+mutate "notify: the push address and keys stored in the clear" internal/notify/service.go go:TestA202 \
+	'sealed, err := s.Box.Seal(deviceAAD(id), plain)' 'sealed, err := plain, error(nil)'
+mutate "notify: old pages" internal/notify/send.go go:TestA205 \
+	's.now().Add(-MaxAge), Everyone' 's.now().Add(-24 * time.Hour), Everyone'
+mutate "notify: overdue ones are still sent" internal/notify/send.go go:TestA205 \
+	'case !now.Before(d.DueAt.Add(Late)):' 'case false:' internal/notify/send.go \
+	'if left <= 0 {' 'if false {'
+mutate "notify: a cut-off send is sent again" internal/store/db/queries.sql.go go:TestA205 \
+	"DELETE FROM notification_sends WHERE status = 'sending' AND" "UPDATE notification_sends SET status = 'pending' WHERE status = 'sending' AND"
+mutate "notify: paused or removed entries" internal/notify/send.go go:TestA207 \
+	'return ok, err
+}
+
+// start' 'return ok || true, err
+}
+
+// start'
+mutate "notify: people whose account isn't active" internal/store/db/queries.sql.go go:TestA206 \
+	"WHERE u.id = \$5::bigint AND u.status = 'active' AND" "WHERE u.id = \$5::bigint AND" internal/store/db/queries.sql.go \
+	"(s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND" "(s.user_id = n.user_id AND s.expires_at > now() AND"
+mutate "notify: the next person on the device" internal/server/auth.go go:TestA206 \
+	's.replaceSession(r, token)' ''
+mutate "notify: a gone device is kept" internal/notify/send.go go:TestA206 \
+	'return resultGone, code, 0' 'return resultRefused, code, 0'
+mutate "notify: redirects are followed" internal/notify/send.go go:TestA208 \
+	'return http.ErrUseLastResponse }' 'return nil }'
+mutate "notify: addresses that aren't public when turned on" internal/notify/service.go go:TestA208 \
+	'_, err = s.Guard.Resolve(ctx, u.Hostname())' '_ = u'
+mutate "notify: a new key pair at each start" internal/notify/service.go go:TestA205 \
+	'if current == nil {
+			private' 'if true {
+			private'
+mutate "notify: a deleted alias goes unsaid" internal/catalog/catalog.go go:TestA207 \
+	'q.RemoveNotificationAlias(ctx, db.RemoveNotificationAliasParams{AliasID: id, Name: cur.name})' 'error(nil)'
+# Who they're for (R93h, A213), and the reminder (R93i, A214).
+mutate "notify: a new install is for everyone" internal/notify/service.go go:TestA213 \
+	'return AudienceAdmins, nil' 'return AudienceEveryone, nil'
+mutate "notify: the routes answer anybody" internal/server/notifications.go go:TestA213 \
+	'noSuchRoute(w, r)' 'h(w, r)'
+mutate "notify: the settings refuse a user, and so say they're there" internal/server/notifications.go go:TestA213 \
+	's.notified(s.adminOnly(h))(w, r)' 's.adminOnly(h)(w, r)'
+mutate "notify: the account says there are notifications" internal/server/accounts.go go:TestA213 \
+	'json:"notifications,omitempty"' 'json:"notifications"'
+mutate "notify: jobs are queued for anybody" internal/notify/send.go go:TestA213 \
+	'Add(-MaxAge), Everyone: everyone' 'Add(-MaxAge), Everyone: everyone || true'
+mutate "notify: large events are queued for anybody" internal/notify/send.go go:TestA213 \
+	'DueAt: due, Everyone: everyone' 'DueAt: due, Everyone: everyone || true'
+mutate "notify: closed during the delay, they're still sent" internal/notify/send.go go:TestA213 \
+	'Add(Late), Everyone: everyone' 'Add(Late), Everyone: everyone || true' internal/notify/send.go \
+	'int32(room), Everyone: everyone' 'int32(room), Everyone: everyone || true'
+mutate "notify: closed before another try, they're still sent" internal/notify/send.go go:TestA213 \
+	'int32(room), Everyone: everyone' 'int32(room), Everyone: everyone || true'
+mutate "notify: a reminder for somebody they aren't for" internal/notify/send.go go:TestA214 \
+	'Add(remindBefore), Everyone: everyone' 'Add(remindBefore), Everyone: everyone || true'
+mutate "notify: reminded too early" internal/notify/send.go go:TestA214 \
+	'remindBefore = 3 * 24' 'remindBefore = 20 * 24'
+mutate "notify: reminded again and again" internal/store/db/queries.sql.go go:TestA214 \
+	'd.reminded_for IS DISTINCT FROM s.expires_at' 'true'
+mutate "notify: reminded with nothing turned on" internal/store/db/queries.sql.go go:TestA214 \
+	'p.user_id = u.id AND p.large_events' 'true OR p.user_id = u.id'
+mutate "notify: reminded at night" internal/notify/send.go go:TestA214 \
+	'if s.daytime(now).Equal(now) {' 'if true {' internal/notify/send.go \
+	'day := s.daytime(now); day.After(now)' 'day := now; day.After(now)'
+mutate "notify: a reminder is tried again at night" internal/notify/send.go go:TestA214 \
+	'day := s.daytime(now); day.After(now)' 'day := now; day.After(now)'
+mutate "notify: reminded after opening the app" internal/store/db/queries.sql.go go:TestA214 \
+	"n.kind <> 'reminder' OR s.expires_at = n.send_before" "n.kind <> 'reminder' OR true"
+
 if [ -n "${PA_MUT_ONLY:-}" ]; then
 	exit $survived
 fi
 
 echo "=== unmutated"
 go test -count=1 -run 'TestR84|TestR44c|TestA79|TestVersion' . 2>&1 | tail -3
-go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
+go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestA20[1-9]|TestA21[34]|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
 go test -count=1 -run 'TestR44c|TestEmailHolders|TestErrorsLeaveOutTheQuery|TestServiceAccountGate|TestServiceAccountReadsClassified|TestHidePeople|TestHideRequestPeople' ./internal/accounts/ ./internal/authentik/ ./internal/server/ 2>&1 | tail -4
 ! command -v docker >/dev/null || sh scripts/a76-checks.sh 2>&1 | grep -E '^(ok|FAIL|--- (PASS|FAIL)|API log lines)'
 ! command -v docker >/dev/null || sh scripts/a77.sh -o "$work/a77-results" 2>&1 | grep -E '^(ok|FAIL|=== A77|--- (PASS|FAIL))'

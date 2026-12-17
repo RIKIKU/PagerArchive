@@ -495,6 +495,8 @@ func TestA75SearchSpeed(t *testing.T) {
 	// A177 on the same pages: an album's and a large event's pages.
 	a177Speed(t, e, container, speed)
 	a194Speed(t, e, container, speed)
+	// A210 on the same pages: notifications.
+	a210Speed(t, e, container, speed)
 }
 
 // R33b (ADR 0017): a search's second try, which also finds the alias:

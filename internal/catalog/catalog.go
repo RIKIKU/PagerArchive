@@ -200,6 +200,9 @@ func addAlias(ctx context.Context, q *db.Queries, s settings, by By, rp reparses
 	if err := record(ctx, q, id, s.pattern, s.name, "added", ch, by); err != nil {
 		return 0, err
 	}
+	if err := notificationsFollow(ctx, q, id, "", s.pattern); err != nil {
+		return 0, err
+	}
 	rp.add(s.pattern, "alias added")
 	return id, nil
 }
@@ -270,6 +273,11 @@ func changeAlias(ctx context.Context, q *db.Queries, id int64, c change, by By, 
 			return dbErr("settle name duplicates", err)
 		}
 	}
+	if _, ok := ch["pattern"]; ok {
+		if err := notificationsFollow(ctx, q, id, cur.pattern, next.pattern); err != nil {
+			return err
+		}
+	}
 	if err := record(ctx, q, id, next.pattern, next.name, "changed", ch, by); err != nil {
 		return err
 	}
@@ -285,6 +293,31 @@ func changeAlias(ctx context.Context, q *db.Queries, id int64, c change, by By, 
 		rp.add(next.pattern, "alias template changed")
 	} else if _, ok := ch["ignored"]; ok {
 		rp.add(next.pattern, "alias ignored changed")
+	}
+	return nil
+}
+
+// notificationsFollow keeps people's notification lists in step with an
+// alias's new capcode or pattern (R93b); was is "" for a new alias. A list
+// never holds a range: an alias that becomes one leaves its one capcode on
+// the list. A capcode that now has its own alias is on the list as that
+// alias. One that no alias covers any more goes, and its people are told.
+func notificationsFollow(ctx context.Context, q *db.Queries, id int64, was, now string) error {
+	if was != "" && !IsRange(was) && IsRange(now) {
+		if err := q.CapcodeEntriesOfAlias(ctx, db.CapcodeEntriesOfAliasParams{AliasID: id, Capcode: was}); err != nil {
+			return dbErr("notifications of alias", err)
+		}
+	}
+	if !IsRange(now) {
+		if err := q.NameNotificationCapcode(ctx, db.NameNotificationCapcodeParams{AliasID: id, Capcode: now}); err != nil {
+			return dbErr("notifications of capcode", err)
+		}
+	}
+	if was == "" {
+		return nil
+	}
+	if err := q.RemoveUncoveredNotificationCapcodes(ctx); err != nil {
+		return dbErr("notifications of capcodes", err)
 	}
 	return nil
 }
@@ -321,8 +354,17 @@ func deleteAlias(ctx context.Context, q *db.Queries, id int64, by By, rp reparse
 	if err := record(ctx, q, id, cur.pattern, cur.name, "deleted", ch, by); err != nil {
 		return d, err
 	}
+	// R93b: it leaves everyone's notifications, and each is told.
+	if err := q.RemoveNotificationAlias(ctx, db.RemoveNotificationAliasParams{AliasID: id, Name: cur.name}); err != nil {
+		return d, dbErr("notifications of alias", err)
+	}
 	if _, err := q.DeleteAlias(ctx, id); err != nil {
 		return d, dbErr("delete alias", err)
+	}
+	if IsRange(cur.pattern) {
+		if err := q.RemoveUncoveredNotificationCapcodes(ctx); err != nil {
+			return d, dbErr("notifications of capcodes", err)
+		}
 	}
 	if err := q.SettleNameDuplicates(ctx); err != nil {
 		return d, dbErr("settle name duplicates", err)

@@ -110,6 +110,12 @@ function sql(input: string) {
 	else execFileSync('docker', ['exec', '-i', process.env.PA_E2E_DB ?? '', 'psql', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'], { input });
 }
 
+/** R93h: opens notifications to everyone, or closes them to all but admins, as they are to begin with. */
+async function notificationsFor(request: APIRequestContext, audience: 'admins' | 'everyone') {
+	const res = await request.put(`${URL}/api/v1/admin/notifications`, { headers: asRole('admin'), data: { delay_minutes: 1, audience } });
+	expect(res.status(), `notifications for ${audience}`).toBe(200);
+}
+
 async function waitLive(page: Page) {
 	await expect(page.getByRole('status').filter({ hasText: 'Live' })).toBeVisible();
 }
@@ -825,14 +831,15 @@ test('A22 tap targets at 375 px', async ({ browser, request }) => {
 
 // WCAG 2.1 AA: axe-core on every view, light and dark, phone and desktop.
 // The alias view (R35e) is checked for an alias and for a capcode with none.
-const views = ['/', '/?q=SMOKE', '/capcodes', '/jobs/EX0000001', 'detail', 'alias', 'alias-request', '/capcodes/0999999', '/map', '/reports/capcode?capcode=0100001&from=2026-01-01&to=2026-12-31', '/admin', '/admin/clients', '/admin/users', 'admin-user', 'admin-tree-preview', '/admin/aliases', 'admin-alias', '/admin/templates', 'admin-template', '/admin/requests', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/integration-hosts', '/integrations', 'integration-form', 'selection', '/requests', '/sheet', '/account/profile', '/account/invite', '/tools', '/reports', '/account', '/albums', 'album', '/large-events', 'large-event', '/admin/large-events', '/signin', '/signin?error=deactivated'];
+const views = ['/', '/?q=SMOKE', '/capcodes', '/jobs/EX0000001', 'detail', 'alias', 'alias-request', '/capcodes/0999999', '/map', '/reports/capcode?capcode=0100001&from=2026-01-01&to=2026-12-31', '/admin', '/admin/clients', '/admin/users', 'admin-user', 'admin-tree-preview', '/admin/aliases', 'admin-alias', '/admin/templates', 'admin-template', '/admin/requests', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/integration-hosts', '/integrations', 'integration-form', 'selection', '/requests', '/sheet', '/account/profile', '/account/invite', '/tools', '/reports', '/account', '/albums', 'album', '/large-events', 'large-event', '/admin/large-events', '/notifications', '/admin/notifications', '/signin', '/signin?error=deactivated'];
 for (const look of ['harbour', 'console'] as const) {
 	for (const scheme of ['light', 'dark'] as const) {
 		for (const width of [375, 1280]) {
 			test(`axe: every view${look === 'console' ? ', Console' : ''}, ${scheme}, ${width}px`, async ({ browser, request }) => {
-				test.setTimeout(360_000); // 35 views
+				test.setTimeout(360_000); // 37 views
 				// M15: in each look (R82d), on the accounts the views are seen as.
 				await setLooks(request, look);
+				await notificationsFor(request, 'everyone');
 				try {
 					await post(request, '0100001', `@@EX0000001 HSF1 SMOKE FROM ROOF @ 12 FICTION ST, MADEUPTON #STN1`);
 					await post(request, '0999999', 'QDPAGE TO AN UNKNOWN PAGER');
@@ -1579,7 +1586,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		await nav.getByRole('link', { name: 'Admin' }).click();
 		await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
 		const screens = admin.getByTestId('admin-screens');
-		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings']);
+		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings', 'Notification settings']);
 		for (const [link, heading] of [
 			['Users', 'Users'],
 			['Aliases', 'Aliases'],
@@ -1593,7 +1600,8 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 			['Retroactive redaction', 'Retroactive redaction'],
 			['Discarded noise', 'Discarded noise'],
 			['Integration addresses', 'Integration addresses'],
-			['Large event settings', 'Large event settings']
+			['Large event settings', 'Large event settings'],
+			['Notification settings', 'Notification settings']
 		]) {
 			await screens.getByRole('link', { name: link }).click();
 			await expect(admin.getByRole('heading', { level: 1 })).toHaveText(heading);
@@ -3340,13 +3348,14 @@ test('A82 search box', async ({ browser, request }, info) => {
 test('A68 side menu and breadcrumbs', async ({ browser, request }, info) => {
 	test.setTimeout(180_000);
 	const desk = { viewport: { width: 1920, height: 1080 } };
+	await notificationsFor(request, 'everyone');
 	const origins = new Set<string>();
 	const watch = (p: Page) => p.on('request', (r) => !r.url().startsWith('data:') && origins.add(new globalThis.URL(r.url()).origin));
 	const expected = {
 		Tools: ['Print sheet', 'Unknown capcodes', 'Large events'],
 		Reports: ['Capcode report', 'Busiest capcodes', 'Busiest localities', "When it's busy", 'Event type mix', 'Job size', 'Long-running jobs', 'Appliance activity', 'Large events over time'],
-		Account: ['Profile', 'Integrations', 'My requests', 'Invite someone'],
-		Administration: ['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings']
+		Account: ['Profile', 'Notifications', 'Integrations', 'My requests', 'Invite someone'],
+		Administration: ['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings', 'Notification settings']
 	};
 	for (const role of ['user', 'admin'] as const) {
 		const page = await (await signedIn(browser, role, desk)).newPage();
@@ -3373,8 +3382,11 @@ test('A68 side menu and breadcrumbs', async ({ browser, request }, info) => {
 				await expect(nav.getByRole('link', { name: new RegExp(`^${g}`) })).toBeVisible();
 				let clicks = 0;
 				const link = nav.getByRole('link', { name: label, exact: true }).or(nav.getByRole('link', { name: new RegExp(`^${label},`) }));
+				const show = nav.getByRole('button', { name: `${g}: show its pages` });
+				// Notifications is drawn once the page knows they're for this person (R93h).
+				await expect(link.filter({ visible: true }).or(show).first()).toBeVisible();
 				if (!(await link.isVisible())) {
-					await nav.getByRole('button', { name: `${g}: show its pages` }).click();
+					await show.click();
 					clicks++;
 				}
 				await link.click();
@@ -3534,6 +3546,7 @@ test('A69 using the width', async ({ browser, request }, info) => {
 // phone by touch (owner, 2026-11-14), and the print page from its address.
 test('A70 phones', async ({ browser, request }, info) => {
 	test.setTimeout(120_000);
+	await notificationsFor(request, 'everyone');
 	const http = await import('node:http');
 	const received: Record<string, unknown>[] = [];
 	const receiver = http.createServer((req, res) => {
@@ -3565,8 +3578,8 @@ test('A70 phones', async ({ browser, request }, info) => {
 			await bar.getByRole('button', { name: 'More' }).click();
 			const more = page.getByRole('dialog', { name: 'More' });
 			await expect(more).toBeVisible();
-			for (const there of ['Unknown capcodes', 'Large events', 'Capcode report', 'Profile', 'Integrations', 'My requests', 'Invite someone']) await expect(more.getByRole('link', { name: there, exact: true }).or(more.getByRole('link', { name: new RegExp(`^${there},`) }))).toBeVisible();
-			for (const gone of ['Print sheet', 'Administration', 'Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings'])
+			for (const there of ['Unknown capcodes', 'Large events', 'Capcode report', 'Profile', 'Notifications', 'Integrations', 'My requests', 'Invite someone']) await expect(more.getByRole('link', { name: there, exact: true }).or(more.getByRole('link', { name: new RegExp(`^${there},`) }))).toBeVisible();
+			for (const gone of ['Print sheet', 'Administration', 'Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings', 'Notification settings'])
 				await expect(more.getByRole('link', { name: gone })).toHaveCount(0);
 			await page.screenshot({ path: info.outputPath(`a70-more-${role}.png`) });
 			expect(await axeOf(page), `${role}: axe with More open`).toEqual([]);
@@ -8867,3 +8880,536 @@ test('A195: a new search drops the one before it', async ({ page }) => {
 	await expect.poll(() => dropped).toContain('/api/v1/messages?NEVERANSWERED');
 	await expect(page.locator('p.error')).toHaveCount(0);
 });
+
+// Notifications (R93-R93i, ADR 0069).
+
+/** Someone new, signed in, with notifications open to everyone (R93h): each test's list is its own. */
+async function newPerson(browser: Browser, opts: BrowserContextOptions = {}) {
+	const key = `e2e-notify-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	sql(`INSERT INTO users (subject, email, email_key, name, role, invited_by)
+  SELECT '${key}', '${key}@example.test', '${key}@example.test', 'Test Reader', 'user', id FROM users WHERE subject = 'e2e-admin';
+INSERT INTO sessions (token_hash, user_id, expires_at)
+  SELECT sha256(convert_to('${key}', 'UTF8')), id, now() + interval '1 day' FROM users WHERE subject = '${key}';`);
+	const ctx = await newContext(browser, opts);
+	await ctx.addCookies([{ name: 'pa_session', value: key, url: URL }]);
+	await notificationsFor(ctx.request, 'everyone');
+	return ctx;
+}
+
+/**
+ * Stands in for the browser's push: no browser under test has a push
+ * service, and the service worker is blocked. Its subscription is kept in
+ * localStorage, as a browser keeps its own over a reload.
+ */
+async function fakePush(ctx: BrowserContext, answer: NotificationPermission) {
+	await ctx.addInitScript((first) => {
+		const at = 'test-push';
+		const b64 = (b: Uint8Array) =>
+			btoa(String.fromCharCode(...b))
+				.replace(/\+/g, '-')
+				.replace(/\//g, '_')
+				.replace(/=/g, '');
+		const random = () => b64(crypto.getRandomValues(new Uint8Array(16)));
+		const w = window as unknown as { answer: string; asked: number };
+		w.answer = first;
+		w.asked = 0;
+		const kept = () => {
+			const json = localStorage.getItem(at);
+			return json && { endpoint: JSON.parse(json).endpoint, toJSON: () => JSON.parse(json), unsubscribe: async () => (localStorage.removeItem(at), true) };
+		};
+		const pushManager = {
+			getSubscription: async () => kept(),
+			subscribe: async () => {
+				// A real P-256 key, as the server checks.
+				const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+				const p256dh = b64(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+				localStorage.setItem(at, JSON.stringify({ endpoint: `https://203.0.113.9/${random()}`, expirationTime: null, keys: { p256dh, auth: random() } }));
+				return kept();
+			}
+		};
+		const reg = { pushManager, getNotifications: async () => [{ close: () => localStorage.setItem('test-closed', 'yes') }] };
+		const sw = { ready: Promise.resolve(reg), getRegistration: async () => reg, register: async () => reg, addEventListener() {} };
+		Object.defineProperty(Navigator.prototype, 'serviceWorker', { configurable: true, get: () => sw });
+		Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} });
+		class FakeNotification {
+			static get permission() {
+				return localStorage.getItem('test-permission') ?? 'default';
+			}
+			static async requestPermission() {
+				w.asked++;
+				if (w.answer !== 'default') localStorage.setItem('test-permission', w.answer);
+				return w.answer;
+			}
+		}
+		Object.defineProperty(window, 'Notification', { configurable: true, value: FakeNotification });
+	}, answer);
+}
+
+/** Made-up aliases of this browser project's own: an ordinary one, a busy one, a range, and 22 of one agency. */
+function notifyAliases(project: string) {
+	const n = ['chromium', 'firefox', 'webkit'].indexOf(project) + 1;
+	const c = `0920${n}`;
+	const alias = (pattern: string, name: string, template: string) =>
+		`INSERT INTO aliases (pattern, name, template_id) SELECT '${pattern}', '${name}', id FROM templates WHERE name = '${template}' ON CONFLICT DO NOTHING;`;
+	const agency = Array.from({ length: 22 }, (_, i) => String(i).padStart(2, '0')).map((i) => alias(`0930${n}${i}`, `Tarnabeck ${n} ${i}`, `Quilla Rescue ${n}`));
+	sql(`INSERT INTO templates (name, agency, agency_profile)
+SELECT 'Quilla Rescue ${n}', 'Quilla Rescue ${n}', 'example-fire' WHERE NOT EXISTS (SELECT 1 FROM templates WHERE name = 'Quilla Rescue ${n}');
+${alias(`${c}01`, `Quillabrine Brigade ${n}`, 'Example Fire')}
+${alias(`${c}02`, `Quillabrine Busy ${n}`, 'Example Fire')}
+${alias(`${c}5_`, `Marrowind block ${n}`, 'Example Fire')}
+${agency.join('\n')}
+DELETE FROM messages WHERE capcode IN ('${c}01', '${c}02');
+INSERT INTO messages (capcode, text, priority, sent_at, dedup_key, alias_id)
+SELECT '${c}02', 'QDNOTIFY BUSY ${n} PAGE ' || g.i, 'Emergency', now() - g.i * interval '30 minutes',
+       sha256(convert_to('notify busy ${n} ' || g.i, 'UTF8')), (SELECT id FROM aliases WHERE pattern = '${c}02')
+FROM generate_series(1, 210) AS g (i)
+UNION ALL
+SELECT '${c}01', 'QDNOTIFY PAGE ${n} ' || g.i, 'Emergency', now() - g.i * interval '20 hours',
+       sha256(convert_to('notify ${n} ' || g.i, 'UTF8')), (SELECT id FROM aliases WHERE pattern = '${c}01')
+FROM generate_series(1, 7) AS g (i);`);
+	return { n, c, plain: `Quillabrine Brigade ${n}`, busy: `Quillabrine Busy ${n}`, range: `Marrowind block ${n}`, agency: `Quilla Rescue ${n}` };
+}
+
+const onOff = (page: Page, name: string) => page.getByRole('switch', { name, exact: true });
+
+/** A picture for the pull request, when SHOTS_DIR says where. */
+async function shot(page: Page, info: TestInfo, name: string) {
+	if (process.env.SHOTS_DIR && info.project.name === 'chromium') await page.screenshot({ path: join(process.env.SHOTS_DIR, `${name}.png`) });
+}
+
+// A211. The Notifications page: reached from the Account menu, adding by
+// capcode, name and agency, the busy warning, pausing, removing with Undo,
+// and turning this device on and off, at desktop and phone widths, light and
+// dark, with axe at every step.
+for (const width of [1280, 375]) {
+	for (const colorScheme of ['light', 'dark'] as const) {
+		test(`A211 notifications, ${width} px, ${colorScheme}`, async ({ browser }, info) => {
+			test.setTimeout(150_000);
+			const a = notifyAliases(info.project.name);
+			const phone = width === 375;
+			const here = phone ? 'phone' : 'browser';
+			const ctx = await newPerson(browser, { viewport: { width, height: 800 }, colorScheme });
+			await fakePush(ctx, 'granted');
+			const page = await ctx.newPage();
+			const steps: string[] = [];
+			const step = async (what: string) => {
+				expect(await axeOf(page), `axe: ${what}`).toEqual([]);
+				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll: ${what}`).toBeLessThanOrEqual(0);
+				steps.push(what);
+				await shot(page, info, `a211-${width}-${colorScheme}-${String(steps.length).padStart(2, '0')}-${what.replace(/ /g, '-')}`);
+			};
+
+			// Just above Integrations, in Account.
+			await page.goto(phone ? '/' : '/account');
+			if (phone) await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click();
+			const menu = phone ? page.getByRole('dialog', { name: 'More' }) : page.getByRole('navigation', { name: 'Main' });
+			await expect(menu.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+			const links = (await menu.getByRole('link').allTextContents()).map((l) => l.trim());
+			expect(links.indexOf('Integrations') - links.indexOf('Notifications'), links.join(', ')).toBe(1);
+			await menu.getByRole('link', { name: 'Notifications', exact: true }).click();
+			await expect(page.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+
+			// Everything is off, and it says it's late on purpose.
+			await expect(page.getByText('Sent a minute late on purpose.')).toBeVisible();
+			await expect(page.getByText("For turnout, use your pager or your brigade's alerting app.")).toBeVisible();
+			await expect(page.getByText('You have no aliases here yet.')).toBeVisible();
+			await expect(onOff(page, `On this ${here}`)).not.toBeChecked();
+			await expect(onOff(page, 'Large events')).not.toBeChecked();
+			await step('empty');
+
+			// By its capcode: one tap, and the results stay put.
+			await page.getByRole('button', { name: 'Add notifications' }).click();
+			const add = page.getByRole('dialog', { name: 'Add notifications' });
+			const box = add.getByLabel('Capcode, name or agency');
+			const found = add.getByTestId('notify-found').getByRole('listitem');
+			await expect(box).toBeFocused();
+			await box.fill(`${a.c}01`);
+			await expect(found).toHaveCount(1);
+			await expect(found).toContainText(a.plain);
+			await expect(found).toContainText(`${a.c}01 · Example Fire`);
+			await expect(found).toContainText('About 1 a day last week');
+			await step('by capcode');
+			await found.getByRole('button', { name: `Add ${a.plain}` }).click();
+			await expect(found).toContainText('Added');
+			await expect(box).toHaveValue(`${a.c}01`);
+
+			// A busy one, by its name, asks once more; Don't add leaves it off.
+			await box.fill(a.busy);
+			await expect(found).toHaveCount(1);
+			await expect(found).toContainText('Busy: about 30 a day last week');
+			await found.getByRole('button', { name: `Add ${a.busy}` }).click();
+			await expect(found).toContainText("That's a lot of notifications.");
+			await step('a busy one');
+			await found.getByRole('button', { name: "Don't add" }).click();
+			await found.getByRole('button', { name: `Add ${a.busy}` }).click();
+			await found.getByRole('button', { name: 'Add anyway' }).click();
+			await expect(found).toContainText('Added');
+
+			// An agency: the first 20, and how many there are.
+			await box.fill(a.agency);
+			await expect(found).toHaveCount(20);
+			await expect(add.getByText('The first 20 of 22. Keep typing to find the one you want.')).toBeVisible();
+			await step('by agency');
+
+			// A capcode in a range can be added on its own; the range never is.
+			await box.fill(`${a.c}55`);
+			await expect(found).toHaveCount(1);
+			await expect(found).toContainText(`Capcode in ${a.range}`);
+			await step('in a range');
+			await box.fill(a.range);
+			await expect(add.getByText(`Nothing found for “${a.range}”`)).toBeVisible();
+			await step('nothing found');
+
+			// No alias: it offers the request there already is.
+			await box.fill('1999901');
+			await expect(add.getByText('1999901 has no alias')).toBeVisible();
+			await expect(add.getByRole('link', { name: 'Request an alias' })).toHaveAttribute('href', '/requests?pattern=1999901');
+			await step('no alias');
+			await add.getByRole('button', { name: 'Done' }).click();
+
+			// After the first Add, turning on this device opens by itself.
+			const on = page.getByRole('dialog', { name: `Turn on this ${here}` });
+			await expect(on).toBeVisible();
+			await expect(on.getByText('Emergency only, and once for each job.')).toBeVisible();
+			await expect(on.getByText('About 31 a day')).toBeVisible();
+			await expect(on.getByText('Sent a minute late on purpose.')).toBeVisible();
+			expect(await page.evaluate(() => (window as unknown as { asked: number }).asked), 'nothing asked before the button').toBe(0);
+			await step('turn on');
+			await on.getByRole('button', { name: 'Turn on notifications' }).click();
+			await expect(on).toHaveCount(0);
+			await expect(onOff(page, `On this ${here}`)).toBeChecked();
+
+			// The list as it was left, after a reload.
+			const list = page.getByTestId('notify-list');
+			await expect(list.getByRole('switch')).toHaveCount(2);
+			await onOff(page, a.busy).click();
+			await expect(onOff(page, a.busy)).not.toBeChecked();
+			await onOff(page, 'Large events').click();
+			await expect(onOff(page, 'Large events')).toBeChecked();
+			await page.reload();
+			await expect(onOff(page, `On this ${here}`)).toBeChecked();
+			await expect(onOff(page, 'Large events')).toBeChecked();
+			await expect(onOff(page, a.plain)).toBeChecked();
+			await expect(onOff(page, a.busy)).not.toBeChecked();
+			await expect(list).toContainText('Paused');
+			await step('the list');
+
+			// What's on the list already says so.
+			await page.getByRole('button', { name: 'Add notifications' }).click();
+			await box.fill(a.plain);
+			await expect(found).toContainText('On your list');
+			await page.keyboard.press('Escape');
+			await expect(add).toHaveCount(0);
+			await expect(on, 'it only opens by itself the first time').toHaveCount(0);
+
+			// One entry: its facts, its switch and Remove, with Undo.
+			await list.getByRole('button', { name: a.busy }).click();
+			const one = page.getByRole('dialog', { name: a.busy });
+			await expect(one.getByText('This one is busy.')).toBeVisible();
+			await expect(one.getByRole('link', { name: 'See its messages' })).toHaveAttribute('href', /^\/aliases\/\d+$/);
+			await step('one entry');
+			await one.getByRole('button', { name: 'Remove' }).click();
+			await expect(one).toHaveCount(0);
+			await expect(page.getByText(`Removed ${a.busy}.`)).toBeVisible();
+			await expect(list.getByRole('button', { name: a.busy })).toHaveCount(0);
+			await step('removed');
+			await page.getByRole('button', { name: 'Undo' }).click();
+			await expect(onOff(page, a.busy)).toBeVisible();
+			await expect(onOff(page, a.busy), 'back as it was: paused').not.toBeChecked();
+
+			// Off here; the list stays.
+			await onOff(page, `On this ${here}`).click();
+			await expect(onOff(page, `On this ${here}`)).not.toBeChecked();
+			expect(await page.evaluate(() => localStorage.getItem('test-push')), "the browser's subscription").toBeNull();
+			await expect(list.getByRole('switch')).toHaveCount(2);
+			console.log(`A211 (${info.project.name}, ${width} px, ${colorScheme}): axe clean at ${steps.length} steps: ${steps.join(', ')}`);
+			await ctx.close();
+		});
+	}
+}
+
+// A212. Turning on a device: what each browser needs, a refusal, a changed
+// push address, signing out, and a deleted alias.
+test('A212 an iPhone is shown how to get to its home screen first', async ({ browser }, info) => {
+	const userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+	for (const colorScheme of ['light', 'dark'] as const) {
+		const ctx = await newPerson(browser, { viewport: { width: 375, height: 800 }, colorScheme, userAgent });
+		const page = await ctx.newPage();
+		await page.goto('/notifications');
+		await onOff(page, 'On this phone').click();
+		const how = page.getByRole('dialog', { name: 'Add it to your home screen first' });
+		await expect(how.getByText('An iPhone only lets apps on the home screen send notifications.')).toBeVisible();
+		await expect(how.getByRole('listitem')).toHaveCount(4);
+		await expect(how.getByRole('button', { name: 'Turn on notifications' })).toHaveCount(0);
+		expect(await axeOf(page), `axe, ${colorScheme}`).toEqual([]);
+		await shot(page, info, `a212-375-${colorScheme}-iphone`);
+		await ctx.close();
+	}
+});
+
+test('A212 blocked or unanswered, it says what to do, and nothing is turned on', async ({ browser }, info) => {
+	for (const [width, colorScheme] of [
+		[1280, 'light'],
+		[375, 'dark']
+	] as const) {
+		const ctx = await newPerson(browser, { viewport: { width, height: 800 }, colorScheme });
+		await fakePush(ctx, 'default');
+		const page = await ctx.newPage();
+		const here = width === 375 ? 'phone' : 'browser';
+		const isOn = async () => (await (await ctx.request.get(`${URL}/api/v1/notifications`)).json()).device.on as boolean;
+		await page.goto('/notifications');
+		await onOff(page, `On this ${here}`).click();
+		const on = page.getByRole('dialog', { name: `Turn on this ${here}` });
+		await on.getByRole('button', { name: 'Turn on notifications' }).click();
+		await expect(on.getByRole('alert')).toContainText("You didn't choose Allow");
+		await page.evaluate(() => ((window as unknown as { answer: string }).answer = 'denied'));
+		await on.getByRole('button', { name: 'Turn on notifications' }).click();
+		await expect(on.getByText('Notifications are blocked for PagerArchive.')).toBeVisible();
+		await expect(on.getByRole('listitem')).toHaveCount(3);
+		expect(await axeOf(page), `axe, ${width} px`).toEqual([]);
+		await shot(page, info, `a212-${width}-${colorScheme}-blocked`);
+		await on.getByRole('button', { name: 'Try again' }).click();
+		await expect(on.getByRole('alert')).toContainText('still blocked');
+		expect(await isOn()).toBe(false);
+		// Allowed in the settings since: Try again turns it on.
+		await page.evaluate(() => {
+			(window as unknown as { answer: string }).answer = 'granted';
+			localStorage.setItem('test-permission', 'granted');
+		});
+		await on.getByRole('button', { name: 'Try again' }).click();
+		await expect(onOff(page, `On this ${here}`)).toBeChecked();
+		expect(await isOn()).toBe(true);
+		await ctx.close();
+	}
+});
+
+test('A212 a changed push address is put right, and signing out turns the browser off', async ({ browser }) => {
+	const ctx = await newPerson(browser);
+	await fakePush(ctx, 'granted');
+	const page = await ctx.newPage();
+	const device = async () => (await (await ctx.request.get(`${URL}/api/v1/notifications`)).json()).device as { on: boolean; endpoint?: string };
+	const turnOn = async () => {
+		await onOff(page, 'On this browser').click();
+		await page.getByRole('button', { name: 'Turn on notifications' }).click();
+		await expect(onOff(page, 'On this browser')).toBeChecked();
+	};
+	await page.goto('/notifications');
+	await turnOn();
+	const before = await device();
+	expect(before.on).toBe(true);
+	// The browser gives itself a new address.
+	await page.evaluate(() => {
+		const s = JSON.parse(localStorage.getItem('test-push')!);
+		s.endpoint += 'moved';
+		localStorage.setItem('test-push', JSON.stringify(s));
+	});
+	await page.reload();
+	await expect(onOff(page, 'On this browser')).toBeChecked();
+	expect((await device()).endpoint).not.toBe(before.endpoint);
+	// The browser's own permission taken away: off at the server too.
+	await page.evaluate(() => localStorage.setItem('test-permission', 'denied'));
+	await page.reload();
+	await expect(onOff(page, 'On this browser')).not.toBeChecked();
+	expect((await device()).on).toBe(false);
+	await page.evaluate(() => localStorage.setItem('test-permission', 'granted'));
+	await turnOn();
+	// Signing out drops the subscription and takes down what's showing.
+	await page.goto('/account/profile');
+	await page.evaluate(() => localStorage.removeItem('test-closed'));
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/signin\?signed_out=1/, { timeout: 10_000 });
+	expect(await page.evaluate(() => [localStorage.getItem('test-push'), localStorage.getItem('test-closed')])).toEqual([null, 'yes']);
+	await ctx.close();
+});
+
+test('A212 a deleted alias is taken off, and the page says so once', async ({ browser, request }, info) => {
+	const pattern = `0940${['chromium', 'firefox', 'webkit'].indexOf(info.project.name) + 1}${String(Date.now() % 100).padStart(2, '0')}`;
+	const name = `Fennabri Brigade ${pattern}`;
+	sql(`INSERT INTO aliases (pattern, name, template_id) SELECT '${pattern}', '${name}', id FROM templates WHERE name = 'Example Fire' ON CONFLICT DO NOTHING;`);
+	const ctx = await newPerson(browser);
+	const found = await (await ctx.request.get(`${URL}/api/v1/notifications/search?q=${pattern}`)).json();
+	const id = found.results[0].alias_id as number;
+	expect((await ctx.request.post(`${URL}/api/v1/notifications/entries`, { data: { alias_id: id } })).status()).toBe(201);
+	expect((await request.delete(`${URL}/api/v1/admin/aliases/${id}`, { headers: asRole('admin') })).ok()).toBe(true);
+	const page = await ctx.newPage();
+	await page.goto('/notifications');
+	const gone = page.getByTestId('notify-removed');
+	await expect(gone).toContainText(`Taken off your list: ${name}.`);
+	expect(await axeOf(page), 'axe').toEqual([]);
+	await gone.getByRole('button', { name: 'OK' }).click();
+	await expect(gone).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByText('You have no aliases here yet.')).toBeVisible();
+	await expect(gone).toHaveCount(0);
+	await ctx.close();
+});
+
+// R93d in the installed app: the service worker shows what it's sent, one
+// per tag, and a tap opens its job in this app only. Only Chromium lets a
+// test hand its service worker a push.
+test('A212 the service worker shows what it is sent, and tapping it opens its job', async ({ browser, browserName, request }) => {
+	test.skip(browserName !== 'chromium', 'only Chromium lets a test deliver a push');
+	const job = uniqueJob();
+	await post(request, '0100001', `@@${job} HSF1 SMOKE FROM ROOF @ 12 FICTION ST, MADEUPTON #STN1`);
+	const ctx = await newPerson(browser, { serviceWorkers: 'allow' });
+	await ctx.grantPermissions(['notifications'], { origin: URL });
+	const page = await ctx.newPage();
+	await controlled(page);
+	const cdp = await ctx.newCDPSession(page);
+	const registration = new Promise<string>((resolve) =>
+		cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => e.registrations[0] && resolve(e.registrations[0].registrationId))
+	);
+	await cdp.send('ServiceWorker.enable');
+	const registrationId = await registration;
+	// Headless Chromium shows no notifications, so the worker keeps what it
+	// would have shown.
+	const worker = ctx.serviceWorkers()[0];
+	await worker.evaluate(() => {
+		const sw = self as unknown as { registration: ServiceWorkerRegistration; kept: object[]; tapped: number };
+		sw.kept = [];
+		sw.tapped = 0;
+		sw.registration.showNotification = async (title, options) =>
+			void sw.kept.push({ title, body: options?.body, tag: options?.tag, data: options?.data, close: () => sw.tapped++ });
+	});
+	const push = (data: string) => cdp.send('ServiceWorker.deliverPushMessage', { origin: URL, registrationId, data });
+	const shown = () =>
+		worker.evaluate(() =>
+			(self as unknown as { kept: { title: string; body: string; tag?: string; data: { url: string } }[] }).kept.map((n) => ({ title: n.title, body: n.body, tag: n.tag, url: n.data.url }))
+		);
+	const one = { title: 'Station 1', body: 'House fire, MADEUPTON. Paged 14:05.', url: `/jobs/${job}`, tag: 'a' };
+	await push(JSON.stringify(one));
+	await push(JSON.stringify({ ...one, url: 'https://elsewhere.example.test/x', tag: 'b' }));
+	await push('not json');
+	await expect.poll(async () => (await shown()).length).toBe(3);
+	const all = await shown();
+	expect(all.find((n) => n.tag === 'a')).toEqual(one);
+	expect(all.find((n) => n.tag === 'b')?.url, 'another site is never opened').toBe('/');
+	expect(all.find((n) => !n.tag)).toMatchObject({ title: 'PagerArchive', url: '/' });
+	// A tap on the first.
+	await worker.evaluate(() => {
+		const sw = self as unknown as { kept: { tag?: string }[]; ExtendableEvent: new (type: string) => Event };
+		self.dispatchEvent(Object.assign(new sw.ExtendableEvent('notificationclick'), { notification: sw.kept.find((n) => n.tag === 'a') }));
+	});
+	await expect(page).toHaveURL(new RegExp(`/jobs/${job}\$`));
+	expect(await worker.evaluate(() => (self as unknown as { tapped: number }).tapped), 'it goes once tapped').toBe(1);
+	await ctx.close();
+});
+
+// R93c: the admins' delay.
+test('A212 notification settings in Administration', async ({ browser, request }) => {
+	await notificationsFor(request, 'everyone');
+	const admin = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 800 } })).newPage();
+	await admin.goto('/admin');
+	await admin.getByTestId('admin-screens').getByRole('link', { name: 'Notification settings' }).click();
+	const field = admin.getByLabel('Delay in minutes');
+	const save = admin.getByRole('button', { name: 'Save' });
+	await expect(field).toHaveValue('1');
+	await field.fill('0');
+	await save.click();
+	await expect(field).toHaveAttribute('aria-invalid', 'true');
+	expect(await axeOf(admin), 'axe: refused').toEqual([]);
+	try {
+		await field.fill('5');
+		await save.click();
+		await expect(admin.getByRole('status').filter({ hasText: 'sent 5 minutes after the page' })).toBeVisible();
+		await admin.goto('/notifications');
+		await expect(admin.getByText('Sent 5 minutes late on purpose.')).toBeVisible();
+	} finally {
+		await admin.goto('/admin/notifications');
+		await expect(field).not.toHaveValue('0');
+		await field.fill('1');
+		await save.click();
+		await expect(admin.getByRole('status').filter({ hasText: 'sent 1 minute after the page' })).toBeVisible();
+	}
+});
+
+// A215. Who notifications are for (R93h): an admin chooses on the settings
+// page, and while it's admins only, nobody else sees a trace of them.
+for (const width of [1280, 375]) {
+	for (const colorScheme of ['light', 'dark'] as const) {
+		test(`A215 who notifications are for, ${width} px, ${colorScheme}`, async ({ browser, request }, info) => {
+			test.setTimeout(120_000);
+			const phone = width === 375;
+			const opts = { viewport: { width, height: 800 }, colorScheme };
+			await notificationsFor(request, 'admins');
+			const admin = await (await signedIn(browser, 'admin', opts)).newPage();
+			const user = await (await signedIn(browser, 'user', opts)).newPage();
+			const clean = async (page: Page, what: string) => {
+				expect(await axeOf(page), `axe: ${what}`).toEqual([]);
+				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll: ${what}`).toBeLessThanOrEqual(0);
+			};
+			/** What the menu (More, on a phone) and the Account page list. */
+			const listed = async (page: Page) => {
+				const me = page.waitForResponse((r) => r.url().endsWith('/api/v1/me'));
+				await page.goto('/account');
+				await (await me).finished();
+				const cards = page.locator('#main').getByRole('link');
+				await expect(cards.filter({ hasText: 'Integrations' })).toBeVisible();
+				if (phone) await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click();
+				const menu = phone ? page.getByRole('dialog', { name: 'More' }) : page.getByRole('navigation', { name: 'Main' });
+				await expect(menu.getByRole('link', { name: 'Integrations', exact: true })).toBeVisible();
+				return { menu: menu.getByRole('link', { name: 'Notifications', exact: true }), card: page.locator('.cards').getByRole('link', { name: 'Notifications' }) };
+			};
+			/** Everything on the page, once it has settled. */
+			const whole = async (page: Page, path: string) => {
+				await page.goto(path);
+				await expect(page.getByRole('heading', { level: 1 })).toHaveText('404');
+				await expect(page.getByRole('searchbox').or(page.getByRole('combobox')).first()).toBeVisible();
+				return { title: await page.title(), text: await page.locator('body').innerText() };
+			};
+			const closed = async () => {
+				const l = await listed(user);
+				await expect(l.menu).toHaveCount(0);
+				await expect(l.card).toHaveCount(0);
+				expect(await user.locator('body').innerText()).not.toMatch(/notification/i);
+				const none = await whole(user, '/there-is-no-such-page');
+				for (const path of ['/notifications', '/admin/notifications']) expect(await whole(user, path), path).toEqual(none);
+			};
+			const adminHasThem = async (what: string) => {
+				const l = await listed(admin);
+				await expect(l.menu, what).toBeVisible();
+				await expect(l.card, what).toBeVisible();
+				await admin.goto('/notifications');
+				await expect(admin.getByText('Sent a minute late on purpose.'), what).toBeVisible();
+			};
+			const choose = async (who: 'Admins only' | 'Everyone', said: string) => {
+				await admin.goto('/admin/notifications');
+				const save = admin.getByRole('button', { name: 'Save' });
+				await expect(save).toBeDisabled();
+				await admin.getByRole('group', { name: 'Who can use them' }).getByLabel(who).check();
+				await save.click();
+				await expect(admin.getByRole('status').filter({ hasText: `notifications are for ${said}, sent 1 minute after the page.` })).toBeVisible();
+				await expect(save).toBeDisabled();
+				await clean(admin, who);
+				await shot(admin, info, `a215-${width}-${colorScheme}-${said.replace(' ', '-')}`);
+			};
+			try {
+				// As it is to begin with.
+				await admin.goto('/admin/notifications');
+				await expect(admin.getByLabel('Admins only')).toBeChecked();
+				await clean(admin, 'the settings');
+				await shot(admin, info, `a215-${width}-${colorScheme}-settings`);
+				await adminHasThem('admins only');
+				await closed();
+
+				await choose('Everyone', 'everyone');
+				await adminHasThem('everyone');
+				const l = await listed(user);
+				await expect(l.menu).toBeVisible();
+				await expect(l.card).toBeVisible();
+				await l.menu.click();
+				await expect(user.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+				await expect(onOff(user, 'Large events')).not.toBeChecked();
+				await user.goto('/admin/notifications');
+				await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
+
+				await choose('Admins only', 'admins only');
+				await closed();
+			} finally {
+				await notificationsFor(request, 'admins');
+			}
+			await admin.context().close();
+			await user.context().close();
+		});
+	}
+}

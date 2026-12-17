@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
+	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
@@ -70,6 +72,7 @@ type env struct {
 	// Integrations (M5). Their clock is e.clock(), which tests can move
 	// (e.advance); every other part keeps the real clock.
 	integ   *integrations.Service
+	notif   *notify.Service // the same clock
 	clockMu sync.Mutex
 	offset  time.Duration
 
@@ -215,23 +218,41 @@ func setup(t *testing.T, with ...traced) *env {
 	e.integ = &integrations.Service{Store: st, Network: n, Agencies: set.Agencies, Box: box, Presets: integrations.DefaultPresets(),
 		AppURL: appURL, Location: time.UTC, Version: "test", Log: log, Now: e.clock, Tracer: tr}
 	e.integ.Guard = &integrations.Guard{Allow: e.integ.AllowList, Restrict: integrations.OnlyLoopback}
+	// Notifications: the same key, and a guard that lets only 127.0.0.0/8
+	// through, where the tests' push service listens.
+	loopback, err := integrations.ParseAllowList([]string{"127.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.notif = &notify.Service{Store: st, Network: n, Agencies: set.Agencies, Box: box, AppURL: &neturl.URL{Scheme: "https", Host: "pager.example.test"},
+		Location: time.UTC, Log: log, Now: e.clock, AnyPort: true,
+		Guard: &integrations.Guard{Allow: func(context.Context) (integrations.AllowList, error) { return loopback, nil }, Restrict: integrations.OnlyLoopback}}
+	if err := e.notif.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 	srv := &server.Server{
 		Store:  st,
 		Tracer: tr,
-		Ingest: &ingest.Service{Store: st, Network: n, Agencies: set.Agencies, Streets: ix, Geo: geocoder, OnStored: e.integ.Enqueue,
-			Events: &events.Detector{Network: n, Fire: e.integ.EnqueueEvent}, Regroup: &events.Regrouper{Network: n}, Tracer: tr},
-		Integrations: e.integ,
-		MetricsToken: metricsToken,
-		Version:      "test",
-		Log:          log,
-		Now:          time.Now,
-		Hub:          hub,
-		Location:     time.UTC,
-		Accounts:     e.acc,
-		Catalog:      &catalog.Catalog{Store: st},
-		Reports:      &reports.Service{Pool: st.Pool, Location: time.UTC, Log: log},
+		Ingest: &ingest.Service{Store: st, Network: n, Agencies: set.Agencies, Streets: ix, Geo: geocoder, OnStored: func(ctx context.Context, q *db.Queries, id int64) error {
+			return errors.Join(e.integ.Enqueue(ctx, q, id), e.notif.Enqueue(ctx, q, id))
+		},
+			Events: &events.Detector{Network: n, Fire: func(ctx context.Context, q *db.Queries, event, id int64, at time.Time) error {
+				return errors.Join(e.integ.EnqueueEvent(ctx, q, event, id, at), e.notif.EnqueueEvent(ctx, q, event, id, at))
+			}}, Regroup: &events.Regrouper{Network: n}, Tracer: tr},
+		Integrations:  e.integ,
+		Notifications: e.notif,
+		MetricsToken:  metricsToken,
+		Version:       "test",
+		Log:           log,
+		Now:           time.Now,
+		Hub:           hub,
+		Location:      time.UTC,
+		Accounts:      e.acc,
+		Catalog:       &catalog.Catalog{Store: st},
+		Reports:       &reports.Service{Pool: st.Pool, Location: time.UTC, Log: log},
 	}
 	srv.Areas = areaSet
+	e.notif.EventAreas = srv.EventAreaNames
 	e.srv = srv
 	e.cat = srv.Catalog
 	e.worker = &reparse.Worker{Store: st, Network: n, Agencies: set.Agencies, Streets: ix, Geo: geocoder, Log: log, Poll: time.Minute, Tracer: tr,

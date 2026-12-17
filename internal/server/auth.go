@@ -433,6 +433,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	// The server's 30-day expiry, renewed by use, decides; the cookie just
 	// lives as long as browsers allow.
 	s.setCookie(w, sessionCookie, token, "/", 400*24*time.Hour)
+	s.replaceSession(r, token)
 	// R92b: beside RadioArchive, the account's look goes into the shared
 	// look cookie, so both apps' next pages are drawn in it.
 	s.setLookCookie(w, pickLook("", u.Look))
