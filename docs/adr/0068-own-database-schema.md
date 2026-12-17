@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (the implementer's calls, 2026-12-15). The owner approved starting it the same day; nothing here merges until the owner says so. SPEC.md R84r; A196 to A199. No migration: 00044 stays free.
+Accepted (owner, 2026-12-17). SPEC.md R84r; A196 to A199. No migration.
 
 ## Context
 
