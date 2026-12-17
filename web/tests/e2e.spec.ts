@@ -9405,6 +9405,17 @@ async function chooseAccess(admin: Page, key: string, name: string, label: 'Off'
 	return f;
 }
 
+/** Someone of the test's own, active and not an admin, who can be chosen as
+ * a tester: what the Features page finds doesn't hang on what other tests did
+ * to the app's people. Deactivated again by gone(), so no later search finds them. */
+function newCandidate() {
+	const key = `e2e-candidate-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const name = `Test Candidate ${key.slice(-6)}`;
+	sql(`INSERT INTO users (subject, email, email_key, name, role, invited_by)
+  SELECT '${key}', '${key}@example.test', '${key}@example.test', '${name}', 'user', id FROM users WHERE subject = 'e2e-admin';`);
+	return { name, gone: () => sql(`UPDATE users SET status = 'deactivated' WHERE subject = '${key}';`) };
+}
+
 // A215. Who notifications are for (R93h, R94): an admin chooses on the
 // Features page, and while they're for admins only, nobody else sees a trace
 // of them.
@@ -9450,7 +9461,10 @@ for (const width of [1280, 375]) {
 test('A220 who sees a feature, in each of its four states', async ({ browser, request }) => {
 	test.setTimeout(240_000);
 	const opts = { viewport: { width: 1280, height: 800 } };
+	// As it is to begin with, whatever an earlier test left: user C not yet chosen.
 	await notificationsFor(request, 'admins');
+	const userC = (await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json()).find((u: { email: string }) => u.email === 'user-c@example.test');
+	await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${userC.id}`, { headers: asRole('admin') });
 	const admin = await (await signedIn(browser, 'admin', opts)).newPage();
 	const tester = await (await signedIn(browser, 'userC', opts)).newPage();
 	const user = await (await signedIn(browser, 'user', opts)).newPage();
@@ -9509,8 +9523,7 @@ test('A220 who sees a feature, in each of its four states', async ({ browser, re
 		await noNotifications(tester, false, 'taken off');
 	} finally {
 		await notificationsFor(request, 'admins');
-		const c = (await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json()).find((u: { email: string }) => u.email === 'user-c@example.test');
-		await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${c.id}`, { headers: asRole('admin') });
+		await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${userC.id}`, { headers: asRole('admin') });
 	}
 	for (const p of [admin, tester, user]) await p.context().close();
 });
@@ -9526,6 +9539,10 @@ for (const width of [1280, 375]) {
 			const phone = width === 375;
 			const admin = await (await signedIn(browser, 'admin', { viewport: { width, height: 900 }, colorScheme })).newPage();
 			const c = (await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json()).find((u: { email: string }) => u.email === 'user-c@example.test');
+			// As it is to begin with, whatever an earlier test left.
+			await notificationsFor(request, 'admins');
+			await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${c.id}`, { headers: asRole('admin') });
+			const candidate = newCandidate();
 			try {
 				await admin.goto('/admin/features');
 				const f = admin.getByTestId('feature-notifications');
@@ -9544,8 +9561,13 @@ for (const width of [1280, 375]) {
 				await chooseAccess(admin, 'notifications', 'Notifications', 'Chosen testers');
 				await f.getByLabel('Add a tester by name').fill('Test User C');
 				await f.getByRole('button', { name: 'Add Test User C' }).click();
-				await f.getByLabel('Add a tester by name').fill('Test');
-				await expect(f.getByRole('list', { name: 'People found' })).toBeVisible();
+				// Saved: the page empties the box once the tester is added, so
+				// typing before then is lost.
+				await expect(f.getByRole('status')).toHaveText('Test User C can see Notifications now.');
+				await f.getByLabel('Add a tester by name').fill('Test Candidate');
+				const found = f.getByRole('list', { name: 'People found' });
+				await expect(found).toBeVisible();
+				await expect(found.getByRole('button', { name: `Add ${candidate.name}` })).toBeVisible();
 				await clean(admin, 'testers');
 				await shot(admin, info, `a220-${width}-${colorScheme}-testers`);
 				for (const b of await f.getByRole('button').all()) expect((await b.boundingBox())!.height, 'a button tall enough to tap').toBeGreaterThanOrEqual(44);
@@ -9560,6 +9582,7 @@ for (const width of [1280, 375]) {
 			} finally {
 				await notificationsFor(request, 'admins');
 				await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${c.id}`, { headers: asRole('admin') });
+				candidate.gone();
 			}
 			await admin.context().close();
 		});
