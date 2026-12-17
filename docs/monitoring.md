@@ -129,7 +129,7 @@ Stop it with `docker compose down` (keeps the data) or `docker compose down -v` 
 
 The stack is **LAN-only**: Grafana's port is the only one published. Tempo, Loki and Prometheus sit on an internal Docker network with no way out, and nothing in the stack calls home (usage reports, update checks and plugin downloads are switched off). Of the stack, only Alloy is on the `monitoring` network, so an app that joins it can send telemetry and be scraped, and can't reach the stores or Grafana. Alloy is also the stack's only part on `monitoring-authentik`, where it scrapes Authentik (see [Authentik](#authentik)).
 
-**Another app** joins the same way, with its own override and an alias of its own, and needs a scrape target in `alloy/config.alloy`, or sends OTLP to `http://alloy:4318`.
+**Another app** joins the same way, with its own override and an alias of its own, and brings its own scrape config or OTLP receiver ([A companion app](#a-companion-app)). Port 4318 is PagerArchive's: metrics another app sends there are dropped.
 
 ### If you made a network named `monitoring` by hand
 
@@ -181,7 +181,7 @@ A client on the **same machine** as the monitoring stack (in Docker on PagerArch
 
    (For the binary on a Pi, put the same line in its systemd unit's `Environment=`.) The client sends its metrics every 15 s, the stack's step, unless `OTEL_METRIC_EXPORT_INTERVAL` says otherwise: the dashboard's rates need more than one sample a minute.
 
-Anyone who can reach that port can send telemetry into your stack, so keep it on the LAN, or reach it over the same VPN the client uses for the server (docs/client.md).
+Anyone who can reach that port can send telemetry into your stack: it asks for no credentials. So publish it on one LAN address, as above, never on the internet, or reach it over the same VPN the client uses for the server (docs/client.md). Metrics sent there can't pass for the API's own (R76b): Alloy keeps only the names the client sends and puts them all under the job `pagerarchive-client`, so nothing pushed keeps "API unreachable" or "Client not receiving" quiet. What someone on your LAN still could do is send made-up traces and log lines, or numbers in a client's name, which the client panels, "Radio stalled" and "Radio not decoding" would believe ([ADR 0066](adr/0066-pushed-metrics-are-the-clients.md) says why there's no password, and how to add one).
 
 The client sends its traces (each page from decode to the server's answer), its log lines and its metrics: lines read, pages decoded and sent, failed sends and retries, pages buffered and dropped, when it last decoded a page and last sent one, and whether the radio pipeline is running (R74). A client that runs the radio itself (`RADIO_FREQUENCY` set) also sends its [radio health](#radio-health). Its `service.instance.id`, and so the `instance` label on its metrics, is its client ID.
 
@@ -446,7 +446,7 @@ otelcol.processor.transform "companion_allowlist" {
 }
 ```
 
-Its logs go to the stack's Loki, kept for `LOGS_RETENTION` like PagerArchive's. Loki turns the dots in an attribute's name into underscores (`companion.job_id` is `companion_job_id` in a query) and keeps service.name as the `service_name` label: `{service_name="companion"}`. Traces or metrics need their own `trace_statements` or `metric_statements` and outputs (`otelcol.exporter.otlphttp.tempo.input`, `otelcol.exporter.prometheus.default.input`). The stack's check (A145) loads a file like this and sends it a record with one allowed and two other attributes: only the allowed one reaches Loki.
+Its logs go to the stack's Loki, kept for `LOGS_RETENTION` like PagerArchive's. Loki turns the dots in an attribute's name into underscores (`companion.job_id` is `companion_job_id` in a query) and keeps service.name as the `service_name` label: `{service_name="companion"}`. Traces or metrics need their own `trace_statements` or `metric_statements` and outputs (`otelcol.exporter.otlphttp.tempo.input`, `otelcol.exporter.prometheus.default.input`). Metrics sent that way can't use the job (service.name) `pagerarchive`, `pagerarchive-client` or `authentik`: those are dropped (R76b). The stack's check (A145) loads a file like this and sends it a record with one allowed and two other attributes: only the allowed one reaches Loki.
 
 ## Upgrading the stack
 
