@@ -163,7 +163,7 @@ otelcol.processor.batch "default" {
   output {
     traces  = [otelcol.exporter.otlphttp.tempo.input]
     logs    = [otelcol.exporter.otlphttp.loki.input]
-    metrics = [otelcol.exporter.prometheus.default.input]
+    metrics = [otelcol.exporter.prometheus.clients.input]
   }
 }
 
@@ -189,7 +189,41 @@ otelcol.exporter.otlphttp "loki" {
 
 // The clients' metrics (R74) into Prometheus: service.instance.id (the
 // client's ID) becomes the instance label.
+otelcol.exporter.prometheus "clients" {
+  forward_to = [prometheus.relabel.clients.receiver]
+}
+
+// The OTLP port takes telemetry from anyone who can reach it, so what's pushed
+// must never pass for what's scraped (R76b, ADR 0066): an `up` pushed as
+// job="pagerarchive" would keep "API unreachable" quiet while the API is down.
+// Only the names the client sends are kept (internal/client/metrics.go:
+// TestA193AlloyKeepsTheClientsMetrics fails when they differ), and the job is
+// always the client's, whatever service.name said.
+prometheus.relabel "clients" {
+  rule {
+    source_labels = ["__name__"]
+    regex         = "pagerarchive_client_(lines_read_total|pages_decoded_total|pages_sent_total|pages_dropped_total|pages_buffered|send_failures_total|send_retries_total|last_decoded_timestamp_seconds|last_sent_timestamp_seconds|radio_running|radio_audio_bytes_total|radio_level|radio_silent_seconds|radio_messages_total|radio_restarts_total)"
+    action        = "keep"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "pagerarchive-client"
+  }
+  forward_to = [prometheus.remote_write.prometheus.receiver]
+}
+
+// For a companion app's own OTLP metrics (R76a, docs/monitoring.md): any name,
+// but never under the job of something this stack scrapes or of the clients.
 otelcol.exporter.prometheus "default" {
+  forward_to = [prometheus.relabel.companions.receiver]
+}
+
+prometheus.relabel "companions" {
+  rule {
+    source_labels = ["job"]
+    regex         = "pagerarchive|pagerarchive-client|authentik"
+    action        = "drop"
+  }
   forward_to = [prometheus.remote_write.prometheus.receiver]
 }
 

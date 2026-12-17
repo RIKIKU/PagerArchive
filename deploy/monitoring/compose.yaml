@@ -37,7 +37,7 @@ services:
     entrypoint: [/bin/sh, /etc/pagerarchive/include.sh, alloy]
     command: [/bin/alloy, run, /tmp/alloy-config, --storage.path=/var/lib/alloy, --server.http.listen-addr=0.0.0.0:12345, --disable-reporting]
     labels:
-      pagerarchive.config: "6140f2b066fd81e9"
+      pagerarchive.config: "b9dce3e20efcd6a9"
     environment:
       # The metrics bearer token the API's METRICS_TOKEN is set to (R75).
       PA_METRICS_TOKEN: ${PA_METRICS_TOKEN:?set PA_METRICS_TOKEN in .env}
