@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, areaName, type Message, type Meta } from '#lib/api.ts';
+	import { api, areaName, searchStopped, type Message, type Meta } from '#lib/api.ts';
 	import { rangeProblem } from '#lib/filters.ts';
 	import { dateTime, isoAttr } from '#lib/format.ts';
 	import AgencyIcon from '#lib/AgencyIcon.svelte';
@@ -15,6 +15,8 @@
 	let messages: Message[] = $state([]);
 	let truncated = $state(false);
 	let error = $state('');
+	// R33c: the search was stopped or refused: offer it again.
+	let stopped = $state(false);
 	let selected: number[] = $state([]);
 	let mapView: MapView | undefined = $state();
 
@@ -34,15 +36,27 @@
 
 	api.meta().then((m) => (meta = m)).catch((e) => (error = e.message));
 
-	async function load(q: URLSearchParams) {
+	// R33c: a search nobody waits for any more is dropped, so the server
+	// stops it. changed: for a new search, so the last one's messages don't
+	// stay under an error if it fails.
+	let searching = new AbortController();
+	async function load(q: URLSearchParams, changed = false) {
+		searching.abort();
+		const mine = (searching = new AbortController());
 		try {
-			const p = await api.map(q);
+			const p = await api.map(q, mine.signal);
+			if (mine.signal.aborted) return;
+			error = '';
+			stopped = false;
 			messages = p.messages;
 			truncated = p.truncated;
 			selected = [];
 			mapView?.refit();
 		} catch (e) {
+			if (mine.signal.aborted) return;
 			error = (e as Error).message;
+			stopped = searchStopped(e);
+			if (changed) messages = [];
 		}
 	}
 
@@ -53,11 +67,12 @@
 		// error is only written here: reading it would make this effect depend on it.
 		const problem = rangeProblem(q.get('from'), q.get('to')) || askedProblem;
 		error = problem;
+		stopped = false;
 		if (problem) {
 			messages = [];
 			return;
 		}
-		load(q);
+		load(q, true);
 		const es = new EventSource(`/api/v1/stream?${q}`);
 		let opened = false;
 		es.onopen = () => {
@@ -68,7 +83,10 @@
 			const m: Message = JSON.parse((ev as MessageEvent).data);
 			if ((m.location || m.station) && !messages.some((x) => x.id === m.id)) messages = [m, ...messages];
 		});
-		return () => es.close();
+		return () => {
+			es.close();
+			searching.abort();
+		};
 	});
 
 	function where(m: Message): string {
@@ -102,6 +120,7 @@
 	</p>
 </div>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if stopped}<p><button class="secondary" type="button" onclick={() => queryKey !== undefined && load(new URLSearchParams(queryKey), true)}>Try again</button></p>{/if}
 
 {#if meta}
 	<MapView bind:this={mapView} {messages} {meta} {focus} {strip} onselect={(ids) => (selected = ids)} />

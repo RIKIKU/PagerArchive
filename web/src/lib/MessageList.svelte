@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { tick, untrack, type Snippet } from 'svelte';
-	import { api, type Message, type Meta } from './api.ts';
+	import { api, searchStopped, type Message, type Meta } from './api.ts';
 	import { rangeProblem } from './filters.ts';
 	import Icon from './Icon.svelte';
 	import { keep, keptFor, type Kept } from './listState.svelte.ts';
@@ -76,6 +76,8 @@
 	let loading = $state(false);
 	let loadingNewer = $state(false);
 	let error = $state('');
+	// R33c: the first page's search was stopped or refused: offer it again.
+	let stopped = $state(false);
 	let fresh = $state(new Set<number>());
 	let announce = $state('');
 	let live = $state<'connecting' | 'live' | 'reconnecting'>('connecting');
@@ -113,21 +115,39 @@
 	// page of older or newer rows asked for before it is then left out, so a
 	// scrub's quick jumps never mix two places' rows.
 	let gen = 0;
-
-	async function loadFirst(q: URLSearchParams) {
-		loading = true;
+	// R33c: what the start before it still has running is dropped, so the
+	// server stops it.
+	let searching = new AbortController();
+	function start() {
+		searching.abort();
+		searching = new AbortController();
 		error = '';
-		const g = ++gen;
+		stopped = false;
+		return ++gen;
+	}
+
+	// changed: for a new search, so the last one's rows don't stay under an
+	// error if it fails.
+	async function loadFirst(q: URLSearchParams, changed = false) {
+		const g = start();
+		loading = true;
 		try {
-			const p = await api.messages(q);
+			const p = await api.messages(q, undefined, searching.signal);
 			if (g !== gen) return;
 			messages = p.messages;
 			next = p.next;
 			newer = undefined;
 		} catch (e) {
+			if (g !== gen) return;
 			error = (e as Error).message;
+			stopped = searchStopped(e);
+			if (changed) {
+				messages = [];
+				next = undefined;
+				newer = undefined;
+			}
 		} finally {
-			loading = false;
+			if (g === gen) loading = false;
 		}
 	}
 
@@ -137,16 +157,16 @@
 		let ok = false;
 		const g = gen;
 		try {
-			const p = await api.messages(new URLSearchParams(askedKey), next);
+			const p = await api.messages(new URLSearchParams(askedKey), next, searching.signal);
 			if (g !== gen) return;
 			const seen = new Set(messages.map((m) => m.id));
 			messages = [...messages, ...p.messages.filter((m) => !seen.has(m.id))];
 			next = p.next;
 			ok = true;
 		} catch (e) {
-			error = (e as Error).message;
+			if (g === gen) error = (e as Error).message;
 		} finally {
-			loading = false;
+			if (g === gen) loading = false;
 		}
 		// Still within reach of the bottom (a tall window, a fast scroll):
 		// the next page now, as the observer won't say so again.
@@ -171,11 +191,10 @@
 	async function jump(before: string) {
 		if (askedKey === undefined) return;
 		const q = new URLSearchParams(askedKey);
+		const g = start();
 		loading = true;
-		error = '';
-		const g = ++gen;
 		try {
-			const p = await api.messagesAt(q, before);
+			const p = await api.messagesAt(q, before, searching.signal);
 			if (askedKey !== q.toString() || g !== gen) return;
 			messages = p.messages;
 			next = p.next;
@@ -185,9 +204,9 @@
 			if (listEl) window.scrollTo(0, Math.max(0, window.scrollY + listEl.getBoundingClientRect().top - below()));
 			updatePosition();
 		} catch (e) {
-			error = (e as Error).message;
+			if (g === gen) error = (e as Error).message;
 		} finally {
-			loading = false;
+			if (g === gen) loading = false;
 		}
 		// The newer rows above: the observer may not say so again, as its
 		// line was in reach before the jump too.
@@ -205,7 +224,7 @@
 		const g = gen;
 		let stale = false;
 		try {
-			const p = await api.messagesAfter(q, newer);
+			const p = await api.messagesAfter(q, newer, searching.signal);
 			if (askedKey !== q.toString() || g !== gen) return void (stale = true);
 			// The rows in view stay where they are as newer ones go in above them.
 			const anchor = rowsInView().find((r) => r.getBoundingClientRect().bottom > below());
@@ -216,7 +235,8 @@
 			await tick();
 			if (anchor?.isConnected) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
 		} catch (e) {
-			error = (e as Error).message;
+			if (g !== gen) stale = true;
+			else error = (e as Error).message;
 		} finally {
 			loadingNewer = false;
 			// Left out for a jump made meanwhile: that jump's newer rows instead.
@@ -346,6 +366,8 @@
 		// without asking the API.
 		const problem = rangeProblem(q.get('from'), q.get('to')) || askedProblem;
 		if (problem) {
+			untrack(start);
+			loading = false;
 			error = problem;
 			messages = [];
 			next = undefined;
@@ -355,19 +377,20 @@
 		const kept = remember ? keptFor(askedKey) : undefined;
 		if (kept) {
 			// Back to what it had and where it was, then anything newer.
+			untrack(start);
+			loading = false;
 			messages = kept.messages;
 			next = kept.next;
 			newer = kept.newer;
-			error = '';
 			pendingScroll = kept.place;
 			tick().then(applyScroll);
 			if (!kept.newer)
 				api
-					.messages(q)
+					.messages(q, undefined, searching.signal)
 					.then((p) => p.messages.forEach((m) => insert(m, true)))
 					.catch(() => {});
-		} else untrack(() => loadFirst(q));
-		if (!liveUpdates) return;
+		} else untrack(() => loadFirst(q, true));
+		if (!liveUpdates) return () => searching.abort();
 		const es = new EventSource(`/api/v1/stream?${q}`);
 		let opened = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -419,6 +442,7 @@
 		return () => {
 			clearTimeout(timer);
 			es.close();
+			searching.abort();
 		};
 	});
 
@@ -509,6 +533,7 @@
 			</div>
 		{/if}
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
+		{#if stopped}<p class="again"><button class="secondary" type="button" onclick={() => askedKey !== undefined && loadFirst(new URLSearchParams(askedKey), true)}>Try again</button></p>{/if}
 
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (only notes which row was used; the links do the work) -->
 		<div class="list" data-testid="message-list" bind:this={listEl} onclickcapture={used} onfocusin={used}>
@@ -595,6 +620,10 @@
 	.none,
 	.error {
 		padding: var(--space-lg) var(--row-pad-x);
+	}
+	.again {
+		margin: 0;
+		padding: 0 var(--row-pad-x) var(--space-lg);
 	}
 	.more {
 		padding: var(--space-lg);

@@ -2,7 +2,7 @@
 
 ## Status
 
-Status: Proposed (the implementer's calls, 2026-12-15), for the owner's review on the pull request. It closes a low-severity finding of the security review. SPEC.md R76b; A193. No migration, no setting and no change to the API or the client.
+Status: Accepted (owner, 2026-12-17). It closes a low-severity finding of the security review. SPEC.md R76b; A193. No migration, no setting and no change to the API or the client.
 
 ## Context
 
