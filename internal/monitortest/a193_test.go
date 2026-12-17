@@ -142,6 +142,15 @@ func TestA193ForgedMetricsSilenceNothing(t *testing.T) {
 	} else {
 		t.Log("A193: \"Client not receiving\" fired while its last-seen time was forged")
 	}
+	// The client is heard again, so its alert resolves here rather than going
+	// on firing into the checks after this one: revoking it at the end only
+	// drops its series, and Grafana takes a minute or more to resolve an
+	// alert whose series has gone. A65 would see it fire beside its own.
+	heard := time.Now()
+	s.post(t, id, key, "QDA193 "+id+" is heard again")
+	if !waitFor(3*time.Minute, func() bool { _, ok := hook.find(heard, "Client not receiving", "resolved", id); return ok }) {
+		t.Errorf("\"Client not receiving\" for %s didn't resolve within 3 minutes of it posting, so it's left firing for the checks after this one", id)
+	}
 
 	stopped := time.Now()
 	s.sh(t, s.stopAPI)
