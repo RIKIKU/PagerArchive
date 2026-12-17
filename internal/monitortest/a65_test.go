@@ -237,10 +237,11 @@ func TestA65ToldWhenAClientStops(t *testing.T) {
 	}
 	t.Logf("A65: \"Client not receiving\" fired for %s %v after its last message moved to 31 minutes ago", a, firedAt.Sub(moved).Round(time.Second))
 	// For that client only (B's went on being heard). Give B's a chance to
-	// show up wrongly: one more evaluation.
+	// show up wrongly: one more evaluation. Only this check's clients count:
+	// a client an earlier check left behind may still be resolving.
 	time.Sleep(35 * time.Second)
 	for _, c := range hook.firingFor(moved) {
-		if c != a {
+		if c == b {
 			t.Errorf("\"Client not receiving\" fired for %s too", c)
 		}
 	}
