@@ -302,7 +302,11 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		for _, res := range notify.Results {
 			m.sample("pagerarchive_notifications_total", labels{"result", res}, float64(s.Notifications.Stats.Count(res)))
 		}
-		devices, err := s.Store.CountNotificationDevices(ctx)
+		everyone, err := notify.Everyone(ctx, s.Store.Queries)
+		var devices int64
+		if err == nil {
+			devices, err = s.Store.CountNotificationDevices(ctx, everyone)
+		}
 		if err != nil {
 			if s.abandoned(w, r, err) {
 				return

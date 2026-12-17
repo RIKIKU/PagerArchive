@@ -12,6 +12,8 @@ export interface Entry {
 	text: string;
 	/** R81: left out of the phone menu (still opens from a link). */
 	desktopOnly?: boolean;
+	/** R93h: only for those notifications are for; nobody else is told of it. */
+	notified?: boolean;
 }
 
 export interface Group {
@@ -72,11 +74,11 @@ export const groups: Group[] = [
 		id: 'account',
 		label: 'Account',
 		icon: 'account',
-		text: 'Your profile, notifications, integrations, requests and invitations',
+		text: 'Your profile, integrations, requests and invitations',
 		href: '/account',
 		entries: [
 			{ href: '/account/profile', label: 'Profile', icon: 'profile', text: 'Who you are, who invited you, and deleting your account.' },
-			{ href: '/notifications', label: 'Notifications', icon: 'notifications', text: 'New jobs and large events, sent to your phone or browser.' },
+			{ href: '/notifications', label: 'Notifications', icon: 'notifications', notified: true, text: 'New jobs and large events, sent to your phone or browser.' },
 			{ href: '/integrations', label: 'Integrations', icon: 'integrations', text: 'Send pages on to your own systems.' },
 			{ href: '/requests', label: 'My requests', icon: 'requests', text: 'Aliases you asked for or asked to change, and what the admins said.' },
 			{ href: '/account/invite', label: 'Invite someone', icon: 'invite', text: 'Send someone an invitation, and see the ones you sent.' }
@@ -103,13 +105,14 @@ export const groups: Group[] = [
 			{ href: '/admin/noise', label: 'Discarded noise', icon: 'noise', text: 'Turn discarding of probably-noise pages on or off, and see and restore the pages discarded in the last 7 days.' },
 			{ href: '/admin/integration-hosts', label: 'Integration addresses', icon: 'hosts', desktopOnly: true, text: 'Private hosts and ranges that integrations may reach.' },
 			{ href: '/admin/large-events', label: 'Large event settings', icon: 'largeevents', desktopOnly: true, text: 'How many Emergency pages on one job open a large event.' },
-			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, text: 'How long after the page notifications are sent.' }
+			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, text: 'Who can use notifications, and how long after the page they are sent.' }
 		]
 	}
 ];
 
-/** The groups this person sees. */
-export const visible = (admin: boolean) => groups.filter((g) => admin || !g.adminOnly);
+/** The groups this person sees, with the pages they see in each. */
+export const visible = (admin: boolean, notifications: boolean): Group[] =>
+	groups.filter((g) => admin || !g.adminOnly).map((g) => ({ ...g, entries: g.entries.filter((e) => notifications || !e.notified) }));
 
 /** The menu entry a path belongs to: its own, or the one above it
  * (/admin/users/7 is under Users). */

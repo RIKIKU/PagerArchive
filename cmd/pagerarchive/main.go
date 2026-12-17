@@ -458,7 +458,7 @@ func serve(stderr io.Writer) error {
 	}
 	go integ.Run(ctx)
 
-	// Notifications (R93-R93g, ADR 0069), with the same secrets key, and off
+	// Notifications (R93-R93i, ADR 0069), with the same secrets key, and off
 	// without it. They run once the server has its areas, below.
 	notif := &notify.Service{
 		Store: st, Network: net, Agencies: set.Agencies, Box: box, Guard: &integrations.Guard{}, AppURL: auth.appURL,

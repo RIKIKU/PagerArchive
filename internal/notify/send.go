@@ -31,6 +31,11 @@ const (
 	// a push service was).
 	Late           = 15 * time.Minute
 	attemptTimeout = 10 * time.Second
+	// A reminder (R93i) is sent this long before the session ends, in the
+	// daytime where the server is.
+	remindBefore = 3 * 24 * time.Hour
+	dayStarts    = 9
+	dayEnds      = 20
 	// keepTold is how long a job someone was told of is remembered.
 	keepTold    = 30 * 24 * time.Hour
 	maxParallel = 32
@@ -44,7 +49,7 @@ const (
 	resultGone      = "gone"      // the push service no longer has the device, so it was turned off
 	resultRefused   = "refused"   // any other answer that trying again won't change
 	resultFailed    = "failed"    // no answer, so it isn't known whether it was taken
-	resultTooLate   = "too_late"  // still not sent 15 minutes after it was due
+	resultTooLate   = "too_late"  // still not sent 15 minutes after it was due, or by the session's end for a reminder
 	resultCancelled = "cancelled" // no longer wanted, or nobody to send it to
 )
 
@@ -90,7 +95,11 @@ func (s *Service) Enqueue(ctx context.Context, q *db.Queries, messageID int64) e
 	if err != nil {
 		return store.SafeErr("notification delay", err)
 	}
-	if _, err := q.QueueJobNotifications(ctx, db.QueueJobNotificationsParams{DueAt: due, MessageID: messageID, After: s.now().Add(-MaxAge)}); err != nil {
+	everyone, err := Everyone(ctx, q)
+	if err != nil {
+		return store.SafeErr("who notifications are for", err)
+	}
+	if _, err := q.QueueJobNotifications(ctx, db.QueueJobNotificationsParams{DueAt: due, MessageID: messageID, After: s.now().Add(-MaxAge), Everyone: everyone}); err != nil {
 		return store.SafeErr("queue notifications", err)
 	}
 	return nil
@@ -106,7 +115,11 @@ func (s *Service) EnqueueEvent(ctx context.Context, q *db.Queries, _, messageID 
 	if err != nil {
 		return store.SafeErr("notification delay", err)
 	}
-	if _, err := q.QueueLargeEventNotifications(ctx, db.QueueLargeEventNotificationsParams{MessageID: messageID, DueAt: due}); err != nil {
+	everyone, err := Everyone(ctx, q)
+	if err != nil {
+		return store.SafeErr("who notifications are for", err)
+	}
+	if _, err := q.QueueLargeEventNotifications(ctx, db.QueueLargeEventNotificationsParams{MessageID: messageID, DueAt: due, Everyone: everyone}); err != nil {
 		return store.SafeErr("queue large event notifications", err)
 	}
 	return nil
@@ -190,8 +203,21 @@ func (s *Service) fail(ctx context.Context, what string, err error) {
 	}
 }
 
+// daytime is t, or if that's at night, when the day next starts.
+func (s *Service) daytime(t time.Time) time.Time {
+	l := t.In(s.location())
+	switch h := l.Hour(); {
+	case h < dayStarts:
+		return time.Date(l.Year(), l.Month(), l.Day(), dayStarts, 0, 0, 0, l.Location())
+	case h >= dayEnds:
+		return time.Date(l.Year(), l.Month(), l.Day()+1, dayStarts, 0, 0, 0, l.Location())
+	}
+	return t
+}
+
 // settle decides each notification that's due, oldest first: whether the
-// person still wants it, and the devices it goes to.
+// person still wants it, and the devices it goes to. It also queues the
+// reminders due (R93i).
 func (s *Service) settle(ctx context.Context) (int, error) {
 	n := 0
 	var results []string
@@ -205,6 +231,15 @@ func (s *Service) settle(ctx context.Context) (int, error) {
 		}
 		if _, err := q.ForgetOldNotifications(ctx, now.Add(-keepTold)); err != nil {
 			return err
+		}
+		everyone, err := Everyone(ctx, q)
+		if err != nil {
+			return err
+		}
+		if s.daytime(now).Equal(now) {
+			if _, err := q.QueueNotificationReminders(ctx, db.QueueNotificationRemindersParams{Now: now, EndingBy: now.Add(remindBefore), Everyone: everyone}); err != nil {
+				return err
+			}
 		}
 		due, err := q.DueNotifications(ctx, db.DueNotificationsParams{Now: now, MaxRows: batch})
 		if err != nil {
@@ -225,7 +260,8 @@ func (s *Service) settle(ctx context.Context) (int, error) {
 					result = resultCancelled
 					break
 				}
-				sends, err := q.SendNotification(ctx, db.SendNotificationParams{MessageID: d.MessageID, UserID: d.UserID, Kind: d.Kind, At: now})
+				sends, err := q.SendNotification(ctx, db.SendNotificationParams{MessageID: d.MessageID, UserID: d.UserID, Kind: d.Kind, At: now,
+					SendBefore: d.DueAt.Add(Late), Everyone: everyone})
 				if err != nil {
 					return err
 				}
@@ -271,7 +307,13 @@ func (s *Service) start(ctx context.Context) (int, error) {
 	if room <= 0 {
 		return 0, nil // each that finishes wakes the worker
 	}
-	rows, err := s.Store.ClaimNotificationSends(ctx, db.ClaimNotificationSendsParams{Now: s.now(), MaxRows: int32(room)})
+	// Asked again just before they're sent, so closing them to everyone but
+	// admins stops what's waiting too (R93h).
+	everyone, err := Everyone(ctx, s.Store.Queries)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.Store.ClaimNotificationSends(ctx, db.ClaimNotificationSendsParams{Now: s.now(), MaxRows: int32(room), Everyone: everyone})
 	if err != nil {
 		return 0, err
 	}
@@ -295,9 +337,12 @@ func (s *Service) start(ctx context.Context) (int, error) {
 func (s *Service) sendOne(ctx context.Context, r db.ClaimNotificationSendsRow) {
 	result, code, retry := s.attempt(ctx, r)
 	if retry > 0 {
+		if r.Kind == kindReminder && r.Attempts > 3 {
+			retry = max(retry, time.Hour) // it has days, not minutes
+		}
 		at := s.now().Add(retry)
-		if at.Before(r.DueAt.Add(Late)) {
-			if err := s.Store.RetryNotificationSend(ctx, db.RetryNotificationSendParams{At: at, MessageID: r.MessageID, UserID: r.UserID, Kind: r.Kind, DeviceID: r.DeviceID}); err != nil {
+		if at.Before(r.SendBefore) {
+			if err := s.Store.RetryNotificationSend(ctx, db.RetryNotificationSendParams{At: at, ID: r.ID}); err != nil {
 				s.fail(ctx, "retry", err)
 			}
 			return
@@ -313,7 +358,7 @@ func (s *Service) sendOne(ctx context.Context, r db.ClaimNotificationSendsRow) {
 		}
 		return // its deliveries went with it
 	}
-	if err := s.Store.FinishNotificationSend(ctx, db.FinishNotificationSendParams{MessageID: r.MessageID, UserID: r.UserID, Kind: r.Kind, DeviceID: r.DeviceID}); err != nil {
+	if err := s.Store.FinishNotificationSend(ctx, r.ID); err != nil {
 		s.fail(ctx, "finish", err)
 	}
 }
@@ -333,9 +378,16 @@ func (s *Service) attempt(ctx context.Context, r db.ClaimNotificationSendsRow) (
 	if !r.Allowed {
 		return resultCancelled, 0, 0
 	}
-	left := r.DueAt.Add(Late).Sub(s.now())
+	now := s.now()
+	left := r.SendBefore.Sub(now)
 	if left <= 0 {
 		return resultTooLate, 0, 0
+	}
+	if r.Kind == kindReminder {
+		// Night since it was queued, or since it was last tried.
+		if day := s.daytime(now); day.After(now) {
+			return resultFailed, 0, day.Sub(now)
+		}
 	}
 	key := s.key(r.PushKeyID)
 	plain, err := s.Box.Open(deviceAAD(r.Uid), r.Subscription)
@@ -364,8 +416,11 @@ func (s *Service) attempt(ctx context.Context, r db.ClaimNotificationSendsRow) (
 // content is what a delivery says now; false when there's nothing to say any
 // more.
 func (s *Service) content(ctx context.Context, r db.ClaimNotificationSendsRow) (content, bool, error) {
+	if r.MessageID == nil { // the table has it so for a reminder, and nothing else
+		return s.reminderText(r.SendBefore), true, nil
+	}
 	if r.Kind == kindEvent {
-		e, err := s.Store.NotificationEvent(ctx, r.MessageID)
+		e, err := s.Store.NotificationEvent(ctx, *r.MessageID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return content{}, false, nil
 		}
@@ -378,9 +433,9 @@ func (s *Service) content(ctx context.Context, r db.ClaimNotificationSendsRow) (
 				return content{}, false, err
 			}
 		}
-		return s.eventText(e, areas, r.MessageID), true, nil
+		return s.eventText(e, areas, *r.MessageID), true, nil
 	}
-	m, err := s.Store.NotificationPage(ctx, r.MessageID)
+	m, err := s.Store.NotificationPage(ctx, *r.MessageID)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && m.AliasName == nil {
 		return content{}, false, nil
 	}

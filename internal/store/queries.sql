@@ -2073,7 +2073,7 @@ SET text = sqlc.arg(text)::text,
     receptions = sqlc.arg(receptions)::jsonb
 WHERE message_id = sqlc.arg(id)::bigint;
 
--- Notifications (R93-R93g, ADR 0069).
+-- Notifications (R93-R93i, ADR 0069).
 
 -- name: PushKeys :many
 -- The server's key pairs, newest first. Few: one for each secrets key.
@@ -2136,10 +2136,11 @@ WHERE d.session_hash = o.token_hash AND o.token_hash = sqlc.arg(old_hash)::bytea
   AND n.token_hash = sqlc.arg(new_hash)::bytea AND n.user_id = o.user_id;
 
 -- name: CountNotificationDevices :one
--- Devices turned on by people who can still sign in, for the metrics.
+-- Devices turned on by people who can still sign in and whom notifications
+-- are for (R93h), for the metrics.
 SELECT count(*)::bigint FROM notification_devices d
 JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
-JOIN users u ON u.id = s.user_id AND u.status = 'active';
+JOIN users u ON u.id = s.user_id AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool);
 
 -- name: LargeEventNotifications :one
 SELECT COALESCE((SELECT large_events FROM notification_settings WHERE user_id = sqlc.arg(user_id)::bigint), false)::bool;
@@ -2293,7 +2294,8 @@ SELECT count(*)::bigint FROM large_events WHERE first_at >= sqlc.arg(since)::tim
 -- A newly stored page's notifications, in its ingest transaction: one for
 -- each person with a device turned on whose list has the page's alias or
 -- capcode, unpaused, and who hasn't been told of its job. Emergency pages
--- only, to a capcode with an alias.
+-- only, to a capcode with an alias. Only those notifications are for (R93h),
+-- here and in each query below that has "everyone".
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT m.id, e.user_id, 'job', sqlc.arg(due_at)::timestamptz
 FROM messages m
@@ -2302,7 +2304,7 @@ WHERE m.id = sqlc.arg(message_id)::bigint AND m.priority = 'Emergency' AND NOT m
   AND m.sent_at > sqlc.arg(after)::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
               JOIN users u ON u.id = s.user_id
-              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active')
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool))
   AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                   WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
 ON CONFLICT DO NOTHING;
@@ -2312,7 +2314,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT sqlc.arg(message_id)::bigint, p.user_id, 'large_event', sqlc.arg(due_at)::timestamptz
 FROM notification_settings p
-JOIN users u ON u.id = p.user_id AND u.status = 'active'
+JOIN users u ON u.id = p.user_id AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
 JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
 WHERE p.large_events
@@ -2356,35 +2358,55 @@ WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind
 -- name: SendNotification :execrows
 -- One delivery for each of the person's devices, checked now: an active
 -- account, a session that hasn't expired.
-INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at)
-SELECT sqlc.arg(message_id)::bigint, u.id, sqlc.arg(kind)::text, d.id, sqlc.arg(at)::timestamptz
+INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at, send_before)
+SELECT sqlc.arg(message_id)::bigint, u.id, sqlc.arg(kind)::text, d.id, sqlc.arg(at)::timestamptz, sqlc.arg(send_before)::timestamptz
 FROM users u
 JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
-WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person'
+WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+ON CONFLICT DO NOTHING;
+
+-- name: QueueNotificationReminders :execrows
+-- R93i: one reminder for each device whose session ends by a time, unless
+-- it's had one for that end. Only for someone who'd miss something: large
+-- events, or an unpaused entry.
+WITH ending AS (
+    UPDATE notification_devices d SET reminded_for = s.expires_at
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = d.session_hash AND s.expires_at > sqlc.arg(now)::timestamptz AND s.expires_at <= sqlc.arg(ending_by)::timestamptz
+      AND d.reminded_for IS DISTINCT FROM s.expires_at
+      AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+      AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
+           OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))
+    RETURNING d.id, s.user_id, s.expires_at
+)
+INSERT INTO notification_sends (user_id, kind, device_id, next_attempt_at, send_before)
+SELECT user_id, 'reminder', id, sqlc.arg(now)::timestamptz, expires_at FROM ending
 ON CONFLICT DO NOTHING;
 
 -- name: ClaimNotificationSends :many
 -- The deliveries due, marked as being sent. Checked again: the person's
--- session may have ended since they were queued.
+-- session may have ended since they were queued. A reminder is still wanted
+-- only if the app hasn't been opened since (the session ends when it did)
+-- and something is still turned on.
 UPDATE notification_sends n SET status = 'sending', attempts = n.attempts + 1, next_attempt_at = sqlc.arg(now)::timestamptz
-FROM notifications o, notification_devices d, sessions s, users u
-WHERE (n.message_id, n.user_id, n.kind, n.device_id) IN (
-        SELECT c.message_id, c.user_id, c.kind, c.device_id FROM notification_sends c
+FROM notification_devices d, sessions s, users u
+WHERE n.id IN (
+        SELECT c.id FROM notification_sends c
         WHERE c.status = 'pending' AND c.next_attempt_at <= sqlc.arg(now)::timestamptz
         ORDER BY c.next_attempt_at LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
-  AND o.message_id = n.message_id AND o.user_id = n.user_id AND o.kind = n.kind
   AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
-RETURNING n.message_id, n.user_id, n.kind, n.device_id, n.attempts, o.due_at, d.uid, d.subscription, d.push_key_id,
-          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active')::bool AS allowed;
+RETURNING n.id, n.message_id, n.user_id, n.kind, n.device_id, n.attempts, n.send_before, d.uid, d.subscription, d.push_key_id,
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+           AND (n.kind <> 'reminder' OR s.expires_at = n.send_before
+                AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
+                     OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))))::bool AS allowed;
 
 -- name: RetryNotificationSend :exec
-UPDATE notification_sends SET status = 'pending', next_attempt_at = sqlc.arg(at)::timestamptz
-WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind = sqlc.arg(kind) AND device_id = sqlc.arg(device_id);
+UPDATE notification_sends SET status = 'pending', next_attempt_at = sqlc.arg(at)::timestamptz WHERE id = sqlc.arg(id);
 
 -- name: FinishNotificationSend :exec
-DELETE FROM notification_sends
-WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind = sqlc.arg(kind) AND device_id = sqlc.arg(device_id);
+DELETE FROM notification_sends WHERE id = $1;
 
 -- name: ForgetInterruptedSends :execrows
 -- A delivery still being sent long after its time-out: the server stopped

@@ -548,6 +548,8 @@ export interface Me {
 	look: Look;
 	/** R77f: whether the frame shows them the app switcher (worked out by the server: RadioArchive set, and they're a person, not a service account). */
 	show_switcher: boolean;
+	/** R93h: the app has notifications for them. Absent for anybody else. */
+	notifications?: boolean;
 }
 
 /** R77b: the version running, and whether to tell the user of it now (the server records it as told). */
@@ -907,6 +909,12 @@ export interface Notifications {
 	removed: string[];
 }
 
+/** The admins' notification settings (R93c, R93h). */
+export interface NotificationSettings {
+	delay_minutes: number;
+	audience: 'admins' | 'everyone';
+}
+
 export interface FoundNotification {
 	alias_id: number | null;
 	name: string;
@@ -970,7 +978,7 @@ export const api = {
 	largeEventSettings: () => get<{ job_pages: number }>('/api/v1/admin/large-events'),
 	setLargeEventSettings: (pages: number) =>
 		request<{ job_pages: number }>('PUT', '/api/v1/admin/large-events', { job_pages: pages }),
-	// Notifications (R93-R93g).
+	// Notifications (R93-R93i).
 	notifications: () => get<Notifications>('/api/v1/notifications'),
 	findNotifications: (q: string) => get<NotificationSearch>(`/api/v1/notifications/search?q=${encodeURIComponent(q)}`),
 	addNotification: (e: { alias_id?: number; capcode?: string; paused?: boolean }) => request<{ id: number }>('POST', '/api/v1/notifications/entries', e),
@@ -981,8 +989,8 @@ export const api = {
 	turnOnDevice: (public_key: string, { endpoint, keys }: PushSubscriptionJSON) =>
 		request<void>('PUT', '/api/v1/notifications/device', { public_key, subscription: { endpoint, keys } }),
 	turnOffDevice: () => request<void>('DELETE', '/api/v1/notifications/device'),
-	notificationSettings: () => get<{ delay_minutes: number }>('/api/v1/admin/notifications'),
-	setNotificationSettings: (delay_minutes: number) => request<{ delay_minutes: number }>('PUT', '/api/v1/admin/notifications', { delay_minutes }),
+	notificationSettings: () => get<NotificationSettings>('/api/v1/admin/notifications'),
+	setNotificationSettings: (s: NotificationSettings) => request<NotificationSettings>('PUT', '/api/v1/admin/notifications', s),
 	// Albums (R82-R82f).
 	albums: () => get<Album[]>('/api/v1/albums'),
 	album: (id: string | number) => get<Album>(`/api/v1/albums/${encodeURIComponent(id)}`),

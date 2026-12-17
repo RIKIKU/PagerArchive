@@ -26,18 +26,29 @@ func (c content) json() ([]byte, error) { return json.Marshal(c) }
 
 // Kinds of notification.
 const (
-	kindJob   = "job"
-	kindEvent = "large_event"
+	kindJob      = "job"
+	kindEvent    = "large_event"
+	kindReminder = "reminder"
 )
 
 func tag(kind string, messageID int64) string { return kind + "-" + strconv.FormatInt(messageID, 10) }
 
-func (s *Service) clock(t time.Time) string {
-	loc := s.Location
-	if loc == nil {
-		loc = time.UTC
+// location is the deployment's time zone.
+func (s *Service) location() *time.Location {
+	if s.Location == nil {
+		return time.UTC
 	}
-	return t.In(loc).Format("15:04")
+	return s.Location
+}
+
+func (s *Service) clock(t time.Time) string { return t.In(s.location()).Format("15:04") }
+
+// reminderText says this device's notifications are about to stop, as its
+// session ends then unless the app is opened first (R93i).
+func (s *Service) reminderText(ends time.Time) content {
+	return content{Title: "Notifications are about to stop",
+		Body: "Open PagerArchive to keep getting notifications here. They stop on " + ends.In(s.location()).Format("Monday 2 January") + ".",
+		URL:  "/notifications", Tag: kindReminder}
 }
 
 // eventType is a page's type of job in words, from the profiles: the

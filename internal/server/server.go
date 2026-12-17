@@ -118,7 +118,7 @@ type Server struct {
 	// Integrations forwards new pages to users' systems (R47-R51c); nil
 	// leaves them out.
 	Integrations *integrations.Service
-	// Notifications sends to people's phones and browsers (R93-R93g).
+	// Notifications sends to people's phones and browsers (R93-R93i).
 	Notifications *notify.Service
 	// MetricsToken guards /metrics ("" turns it off); Locks counts locked
 	// accounts for it (nil leaves that metric out) (R52).
@@ -176,7 +176,7 @@ func (s *Server) Handler() http.Handler {
 		handle(pattern, s.signedIn(s.serviceGate(pattern, h)))
 	}
 	// Any other /api/v1 path: 401 without a session, 404 with one.
-	handle("/api/", s.signedIn(func(w http.ResponseWriter, r *http.Request) { problem(w, http.StatusNotFound, "not found") }))
+	handle("/api/", s.signedIn(noSuchRoute))
 	handle("GET /auth/login", http.HandlerFunc(s.login))
 	handle("GET /auth/passkey", http.HandlerFunc(s.passkey))
 	handle("GET /auth/callback", http.HandlerFunc(s.callback))
@@ -209,6 +209,11 @@ func (s *Server) Handler() http.Handler {
 	// Browsers may only change things from this site; API clients (no
 	// Origin or Sec-Fetch-Site header) are unaffected.
 	return s.http.Handler(securityHeaders(http.NewCrossOriginProtection().Handler(mux)))
+}
+
+// noSuchRoute answers a signed-in request for an API path there isn't.
+func noSuchRoute(w http.ResponseWriter, _ *http.Request) {
+	problem(w, http.StatusNotFound, "not found")
 }
 
 // securityHeaders sets headers every response gets.
@@ -535,18 +540,18 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/integrations/{id}/resume":       s.adminOnly(s.resumeIntegration(true)),
 		"GET /api/v1/admin/integration-hosts":               s.adminOnly(s.getAllowList),
 		"PUT /api/v1/admin/integration-hosts":               s.adminOnly(s.putAllowList),
-		// Notifications (R93-R93g, ADR 0069).
-		"GET /api/v1/notifications":                 s.getNotifications,
-		"GET /api/v1/notifications/search":          s.searchNotifications,
-		"POST /api/v1/notifications/entries":        s.addNotification,
-		"PATCH /api/v1/notifications/entries/{id}":  s.pauseNotification,
-		"DELETE /api/v1/notifications/entries/{id}": s.removeNotification,
-		"PUT /api/v1/notifications/large-events":    s.putLargeEventNotifications,
-		"PUT /api/v1/notifications/device":          s.putNotificationDevice,
-		"DELETE /api/v1/notifications/device":       s.deleteNotificationDevice,
-		"DELETE /api/v1/notifications/removed":      s.clearNotificationRemovals,
-		"GET /api/v1/admin/notifications":           s.adminOnly(s.getNotificationSettings),
-		"PUT /api/v1/admin/notifications":           s.adminOnly(s.putNotificationSettings),
+		// Notifications (R93-R93i, ADR 0069).
+		"GET /api/v1/notifications":                 s.notified(s.getNotifications),
+		"GET /api/v1/notifications/search":          s.notified(s.searchNotifications),
+		"POST /api/v1/notifications/entries":        s.notified(s.addNotification),
+		"PATCH /api/v1/notifications/entries/{id}":  s.notified(s.pauseNotification),
+		"DELETE /api/v1/notifications/entries/{id}": s.notified(s.removeNotification),
+		"PUT /api/v1/notifications/large-events":    s.notified(s.putLargeEventNotifications),
+		"PUT /api/v1/notifications/device":          s.notified(s.putNotificationDevice),
+		"DELETE /api/v1/notifications/device":       s.notified(s.deleteNotificationDevice),
+		"DELETE /api/v1/notifications/removed":      s.notified(s.clearNotificationRemovals),
+		"GET /api/v1/admin/notifications":           s.notifySettings(s.getNotificationSettings),
+		"PUT /api/v1/admin/notifications":           s.notifySettings(s.putNotificationSettings),
 		// Aliases in the browser (R53-R58, ADR 0007).
 		"GET /api/v1/templates":                          s.listTemplates,
 		"GET /api/v1/alias-requests":                     s.myRequests,

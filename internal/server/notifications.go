@@ -11,9 +11,38 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/store/db"
 )
 
-// Notifications on people's phones and browsers (R93-R93g, ADR 0069). Each
+// Notifications on people's phones and browsers (R93-R93i, ADR 0069). Each
 // person has one list, reads and changes only their own, and turns on only
 // the browser they're signed in on.
+
+// notified admits only those notifications are for (R93h). To anybody else
+// the route answers as one that doesn't exist.
+func (s *Server) notified(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ok, err := s.Notifications.IsFor(r.Context(), currentUser(r))
+		switch {
+		case err != nil:
+			s.notifyFailed(w, r, "who they're for", err)
+		case !ok:
+			noSuchRoute(w, r)
+		default:
+			h(w, r)
+		}
+	}
+}
+
+// notifySettings is adminOnly for the notification settings: while
+// notifications are for admins only, even being refused would say there are
+// some.
+func (s *Server) notifySettings(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.isAdmin(r) {
+			h(w, r)
+			return
+		}
+		s.notified(s.adminOnly(h))(w, r)
+	}
+}
 
 // notifyFailed answers a request that failed: a refusal in its own words,
 // anything else as a failure, logged.
@@ -170,34 +199,32 @@ func (s *Server) clearNotificationRemovals(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// NotificationSettings are the admins' settings for notifications (R93c).
-type NotificationSettings struct {
-	DelayMinutes int `json:"delay_minutes"`
-}
-
 func (s *Server) getNotificationSettings(w http.ResponseWriter, r *http.Request) {
-	n, err := notify.Delay(r.Context(), s.Store.Queries)
+	set, err := notify.ReadSettings(r.Context(), s.Store.Queries)
 	if err != nil {
 		s.notifyFailed(w, r, "settings", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, NotificationSettings{DelayMinutes: n})
+	writeJSON(w, http.StatusOK, set)
 }
 
 func (s *Server) putNotificationSettings(w http.ResponseWriter, r *http.Request) {
-	var req NotificationSettings
+	var req notify.Settings
 	if !decodeIntegration(w, r, &req) {
 		return
 	}
-	if err := notify.SetDelay(r.Context(), s.Store.Queries, req.DelayMinutes); err != nil {
-		if errors.Is(err, notify.ErrDelay) {
-			problem(w, http.StatusUnprocessableEntity, fmt.Sprintf("The delay must be a whole number of minutes from %d to %d.", notify.MinDelay, notify.MaxDelay))
-			return
-		}
+	switch err := s.Notifications.SetSettings(r.Context(), req); {
+	case errors.Is(err, notify.ErrDelay):
+		problem(w, http.StatusUnprocessableEntity, fmt.Sprintf("The delay must be a whole number of minutes from %d to %d.", notify.MinDelay, notify.MaxDelay))
+		return
+	case errors.Is(err, notify.ErrAudience):
+		problem(w, http.StatusUnprocessableEntity, "Choose who can use notifications: admins only, or everyone.")
+		return
+	case err != nil:
 		s.notifyFailed(w, r, "settings", err)
 		return
 	}
-	s.Log.Info("notification delay changed", "by", currentUser(r).ID, "minutes", req.DelayMinutes)
+	s.Log.Info("notification settings changed", "by", currentUser(r).ID, "minutes", req.DelayMinutes, "audience", req.Audience)
 	writeJSON(w, http.StatusOK, req)
 }
 

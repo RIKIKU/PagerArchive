@@ -442,11 +442,13 @@ Users forward new pages to their own systems from **Integrations**: a webhook, M
 
 ## Notifications
 
-People turn on [notifications](phone.md#notifications) for themselves; there's nothing to install or sign up for.
+People turn on [notifications](phone.md#notifications) for themselves; there's nothing to install or sign up for. **They're for admins only until an admin opens them to everyone.**
 
+- **Who can use them:** **Administration → Notification settings**, **Admins only** (to begin with) or **Everyone**. It applies at once, with no restart. While it's admins only, nobody else sees that the app has them. Going back to it stops everyone else's, and keeps their lists and devices for when you open it again.
 - **They need** HTTPS (the reverse proxy), `INTEGRATION_SECRETS_KEY` (above), and the API able to reach the internet on port 443: each browser's maker runs its own push service (Apple, Google, Mozilla, Microsoft), and the API sends to whichever address a browser gives it, if it's public.
 - **The server's key pair** (VAPID), which push services know it by, is made the first time the API starts with `INTEGRATION_SECRETS_KEY`, and kept in the database, sealed with it. It's in the backups. After a restore with the same `.env`, the phones turned on at the backup carry on; with another `INTEGRATION_SECRETS_KEY`, the API makes a new pair and everyone turns theirs on again.
 - **The delay** is 1 minute after the page was stored. Admins can make it longer, up to 60, in **Administration → Notification settings**. It can't be 0.
+- **A phone that isn't used:** notifications stop with its sign-in, after 30 days without opening the app. It gets one reminder about 3 days before, between 9:00 and 20:00 in the server's time zone (`TZ`).
 - **If the API is down** during the delay, they're sent when it's back, unless it's more than 15 minutes late.
 - [Metrics](monitoring.md#notifications) count devices and sends by result, never by person.
 

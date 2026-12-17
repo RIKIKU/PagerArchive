@@ -1,5 +1,5 @@
 // Package notify sends notifications to the phones and browsers people turn
-// on (R93-R93g, ADR 0069): an alias's new jobs and large events, on purpose
+// on (R93-R93i, ADR 0069): an alias's new jobs and large events, on purpose
 // later than the page. Each is encrypted for one browser and handed to that
 // browser's push service (RFC 8030, 8291, 8292). It never holds an address, a
 // page's text or a capcode, and nothing it says, nor any push address or

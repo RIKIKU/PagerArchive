@@ -1,5 +1,5 @@
 <script lang="ts">
-	// R93-R93g (ADR 0069): the one place notifications are chosen. The list is
+	// R93-R93i (ADR 0069): the one place notifications are chosen. The list is
 	// the account's; the switch at the top is this phone's or browser's alone.
 	import { api, type NotificationEntry, type Notifications } from '#lib/api.ts';
 	import Callout from '#lib/Callout.svelte';
@@ -12,6 +12,7 @@
 	import Sheet from '#lib/Sheet.svelte';
 	import Switch from '#lib/Switch.svelte';
 
+	let { data } = $props();
 	let list: Notifications | undefined = $state();
 	let on = $state(false);
 	let admin = $state(false);
@@ -29,17 +30,19 @@
 
 	const load = async () => (list = await api.notifications());
 
-	async function start() {
+	async function start(n: Notifications | undefined, failed = '') {
+		error = failed;
+		if (!n) return;
 		try {
-			const [n, me] = await Promise.all([api.notifications(), api.me()]);
-			admin = me.role === 'admin';
+			admin = (await api.me()).role === 'admin';
 			if (n.enabled) on = await reallyOn(n);
 			list = n;
 		} catch (err) {
 			error = (err as Error).message;
 		}
 	}
-	void start();
+	// svelte-ignore state_referenced_locally (the page as it opened; what changes it reads again)
+	void start(data.given, data.failed);
 
 	/** Makes a change, then shows the list as it is now. */
 	async function act(change: () => Promise<unknown>, done = ''): Promise<boolean> {

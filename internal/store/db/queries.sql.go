@@ -1351,29 +1351,33 @@ func (q *Queries) CaseDuplicateTemplates(ctx context.Context) ([]CaseDuplicateTe
 
 const claimNotificationSends = `-- name: ClaimNotificationSends :many
 UPDATE notification_sends n SET status = 'sending', attempts = n.attempts + 1, next_attempt_at = $1::timestamptz
-FROM notifications o, notification_devices d, sessions s, users u
-WHERE (n.message_id, n.user_id, n.kind, n.device_id) IN (
-        SELECT c.message_id, c.user_id, c.kind, c.device_id FROM notification_sends c
+FROM notification_devices d, sessions s, users u
+WHERE n.id IN (
+        SELECT c.id FROM notification_sends c
         WHERE c.status = 'pending' AND c.next_attempt_at <= $1::timestamptz
         ORDER BY c.next_attempt_at LIMIT $2::int FOR UPDATE SKIP LOCKED)
-  AND o.message_id = n.message_id AND o.user_id = n.user_id AND o.kind = n.kind
   AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
-RETURNING n.message_id, n.user_id, n.kind, n.device_id, n.attempts, o.due_at, d.uid, d.subscription, d.push_key_id,
-          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active')::bool AS allowed
+RETURNING n.id, n.message_id, n.user_id, n.kind, n.device_id, n.attempts, n.send_before, d.uid, d.subscription, d.push_key_id,
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR $3::bool)
+           AND (n.kind <> 'reminder' OR s.expires_at = n.send_before
+                AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
+                     OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))))::bool AS allowed
 `
 
 type ClaimNotificationSendsParams struct {
-	Now     time.Time
-	MaxRows int32
+	Now      time.Time
+	MaxRows  int32
+	Everyone bool
 }
 
 type ClaimNotificationSendsRow struct {
-	MessageID    int64
+	ID           int64
+	MessageID    *int64
 	UserID       int64
 	Kind         string
 	DeviceID     int64
 	Attempts     int32
-	DueAt        time.Time
+	SendBefore   time.Time
 	Uid          string
 	Subscription []byte
 	PushKeyID    int64
@@ -1381,9 +1385,11 @@ type ClaimNotificationSendsRow struct {
 }
 
 // The deliveries due, marked as being sent. Checked again: the person's
-// session may have ended since they were queued.
+// session may have ended since they were queued. A reminder is still wanted
+// only if the app hasn't been opened since (the session ends when it did)
+// and something is still turned on.
 func (q *Queries) ClaimNotificationSends(ctx context.Context, arg ClaimNotificationSendsParams) ([]ClaimNotificationSendsRow, error) {
-	rows, err := q.db.Query(ctx, claimNotificationSends, arg.Now, arg.MaxRows)
+	rows, err := q.db.Query(ctx, claimNotificationSends, arg.Now, arg.MaxRows, arg.Everyone)
 	if err != nil {
 		return nil, err
 	}
@@ -1392,12 +1398,13 @@ func (q *Queries) ClaimNotificationSends(ctx context.Context, arg ClaimNotificat
 	for rows.Next() {
 		var i ClaimNotificationSendsRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.MessageID,
 			&i.UserID,
 			&i.Kind,
 			&i.DeviceID,
 			&i.Attempts,
-			&i.DueAt,
+			&i.SendBefore,
 			&i.Uid,
 			&i.Subscription,
 			&i.PushKeyID,
@@ -1681,12 +1688,13 @@ func (q *Queries) CountMessagesToReparse(ctx context.Context, pattern string) (i
 const countNotificationDevices = `-- name: CountNotificationDevices :one
 SELECT count(*)::bigint FROM notification_devices d
 JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
-JOIN users u ON u.id = s.user_id AND u.status = 'active'
+JOIN users u ON u.id = s.user_id AND u.status = 'active' AND (u.role = 'admin' OR $1::bool)
 `
 
-// Devices turned on by people who can still sign in, for the metrics.
-func (q *Queries) CountNotificationDevices(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countNotificationDevices)
+// Devices turned on by people who can still sign in and whom notifications
+// are for (R93h), for the metrics.
+func (q *Queries) CountNotificationDevices(ctx context.Context, everyone bool) (int64, error) {
+	row := q.db.QueryRow(ctx, countNotificationDevices, everyone)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -3300,24 +3308,11 @@ func (q *Queries) FinishDelivery(ctx context.Context, arg FinishDeliveryParams) 
 }
 
 const finishNotificationSend = `-- name: FinishNotificationSend :exec
-DELETE FROM notification_sends
-WHERE message_id = $1 AND user_id = $2 AND kind = $3 AND device_id = $4
+DELETE FROM notification_sends WHERE id = $1
 `
 
-type FinishNotificationSendParams struct {
-	MessageID int64
-	UserID    int64
-	Kind      string
-	DeviceID  int64
-}
-
-func (q *Queries) FinishNotificationSend(ctx context.Context, arg FinishNotificationSendParams) error {
-	_, err := q.db.Exec(ctx, finishNotificationSend,
-		arg.MessageID,
-		arg.UserID,
-		arg.Kind,
-		arg.DeviceID,
-	)
+func (q *Queries) FinishNotificationSend(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, finishNotificationSend, id)
 	return err
 }
 
@@ -6359,7 +6354,7 @@ func (q *Queries) NotificationCapcodeAliases(ctx context.Context, capcodes []str
 }
 
 const notificationDeviceOf = `-- name: NotificationDeviceOf :one
-SELECT id, uid, session_hash, push_key_id, endpoint_hash, subscription, created_at FROM notification_devices WHERE session_hash = $1
+SELECT id, uid, session_hash, push_key_id, endpoint_hash, subscription, reminded_for, created_at FROM notification_devices WHERE session_hash = $1
 `
 
 func (q *Queries) NotificationDeviceOf(ctx context.Context, sessionHash []byte) (NotificationDevice, error) {
@@ -6372,6 +6367,7 @@ func (q *Queries) NotificationDeviceOf(ctx context.Context, sessionHash []byte) 
 		&i.PushKeyID,
 		&i.EndpointHash,
 		&i.Subscription,
+		&i.RemindedFor,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -6687,7 +6683,7 @@ const pushKeys = `-- name: PushKeys :many
 SELECT id, uid, public_key, private_key, created_at FROM push_keys ORDER BY id DESC
 `
 
-// Notifications (R93-R93g, ADR 0069).
+// Notifications (R93-R93i, ADR 0069).
 // The server's key pairs, newest first. Few: one for each secrets key.
 func (q *Queries) PushKeys(ctx context.Context) ([]PushKey, error) {
 	rows, err := q.db.Query(ctx, pushKeys)
@@ -6765,7 +6761,7 @@ WHERE m.id = $2::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.a
   AND m.sent_at > $3::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
               JOIN users u ON u.id = s.user_id
-              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active')
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR $4::bool))
   AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                   WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
 ON CONFLICT DO NOTHING
@@ -6775,14 +6771,21 @@ type QueueJobNotificationsParams struct {
 	DueAt     time.Time
 	MessageID int64
 	After     time.Time
+	Everyone  bool
 }
 
 // A newly stored page's notifications, in its ingest transaction: one for
 // each person with a device turned on whose list has the page's alias or
 // capcode, unpaused, and who hasn't been told of its job. Emergency pages
-// only, to a capcode with an alias.
+// only, to a capcode with an alias. Only those notifications are for (R93h),
+// here and in each query below that has "everyone".
 func (q *Queries) QueueJobNotifications(ctx context.Context, arg QueueJobNotificationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, queueJobNotifications, arg.DueAt, arg.MessageID, arg.After)
+	result, err := q.db.Exec(ctx, queueJobNotifications,
+		arg.DueAt,
+		arg.MessageID,
+		arg.After,
+		arg.Everyone,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -6793,7 +6796,7 @@ const queueLargeEventNotifications = `-- name: QueueLargeEventNotifications :exe
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT $1::bigint, p.user_id, 'large_event', $2::timestamptz
 FROM notification_settings p
-JOIN users u ON u.id = p.user_id AND u.status = 'active'
+JOIN users u ON u.id = p.user_id AND u.status = 'active' AND (u.role = 'admin' OR $3::bool)
 JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
 WHERE p.large_events
@@ -6803,11 +6806,45 @@ ON CONFLICT DO NOTHING
 type QueueLargeEventNotificationsParams struct {
 	MessageID int64
 	DueAt     time.Time
+	Everyone  bool
 }
 
 // A large event that has just opened, carried by the page that opened it.
 func (q *Queries) QueueLargeEventNotifications(ctx context.Context, arg QueueLargeEventNotificationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, queueLargeEventNotifications, arg.MessageID, arg.DueAt)
+	result, err := q.db.Exec(ctx, queueLargeEventNotifications, arg.MessageID, arg.DueAt, arg.Everyone)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const queueNotificationReminders = `-- name: QueueNotificationReminders :execrows
+WITH ending AS (
+    UPDATE notification_devices d SET reminded_for = s.expires_at
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = d.session_hash AND s.expires_at > $1::timestamptz AND s.expires_at <= $2::timestamptz
+      AND d.reminded_for IS DISTINCT FROM s.expires_at
+      AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR $3::bool)
+      AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
+           OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))
+    RETURNING d.id, s.user_id, s.expires_at
+)
+INSERT INTO notification_sends (user_id, kind, device_id, next_attempt_at, send_before)
+SELECT user_id, 'reminder', id, $1::timestamptz, expires_at FROM ending
+ON CONFLICT DO NOTHING
+`
+
+type QueueNotificationRemindersParams struct {
+	Now      time.Time
+	EndingBy time.Time
+	Everyone bool
+}
+
+// R93i: one reminder for each device whose session ends by a time, unless
+// it's had one for that end. Only for someone who'd miss something: large
+// events, or an unpaused entry.
+func (q *Queries) QueueNotificationReminders(ctx context.Context, arg QueueNotificationRemindersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, queueNotificationReminders, arg.Now, arg.EndingBy, arg.Everyone)
 	if err != nil {
 		return 0, err
 	}
@@ -7719,26 +7756,16 @@ func (q *Queries) RetryDelivery(ctx context.Context, arg RetryDeliveryParams) er
 }
 
 const retryNotificationSend = `-- name: RetryNotificationSend :exec
-UPDATE notification_sends SET status = 'pending', next_attempt_at = $1::timestamptz
-WHERE message_id = $2 AND user_id = $3 AND kind = $4 AND device_id = $5
+UPDATE notification_sends SET status = 'pending', next_attempt_at = $1::timestamptz WHERE id = $2
 `
 
 type RetryNotificationSendParams struct {
-	At        time.Time
-	MessageID int64
-	UserID    int64
-	Kind      string
-	DeviceID  int64
+	At time.Time
+	ID int64
 }
 
 func (q *Queries) RetryNotificationSend(ctx context.Context, arg RetryNotificationSendParams) error {
-	_, err := q.db.Exec(ctx, retryNotificationSend,
-		arg.At,
-		arg.MessageID,
-		arg.UserID,
-		arg.Kind,
-		arg.DeviceID,
-	)
+	_, err := q.db.Exec(ctx, retryNotificationSend, arg.At, arg.ID)
 	return err
 }
 
@@ -8312,20 +8339,22 @@ func (q *Queries) SelectCapcodeInsteadOfAlias(ctx context.Context, arg SelectCap
 }
 
 const sendNotification = `-- name: SendNotification :execrows
-INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at)
-SELECT $1::bigint, u.id, $2::text, d.id, $3::timestamptz
+INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at, send_before)
+SELECT $1::bigint, u.id, $2::text, d.id, $3::timestamptz, $4::timestamptz
 FROM users u
 JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
-WHERE u.id = $4::bigint AND u.status = 'active' AND u.kind = 'person'
+WHERE u.id = $5::bigint AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR $6::bool)
 ON CONFLICT DO NOTHING
 `
 
 type SendNotificationParams struct {
-	MessageID int64
-	Kind      string
-	At        time.Time
-	UserID    int64
+	MessageID  int64
+	Kind       string
+	At         time.Time
+	SendBefore time.Time
+	UserID     int64
+	Everyone   bool
 }
 
 // One delivery for each of the person's devices, checked now: an active
@@ -8335,7 +8364,9 @@ func (q *Queries) SendNotification(ctx context.Context, arg SendNotificationPara
 		arg.MessageID,
 		arg.Kind,
 		arg.At,
+		arg.SendBefore,
 		arg.UserID,
+		arg.Everyone,
 	)
 	if err != nil {
 		return 0, err

@@ -231,8 +231,8 @@ The API's metrics count [notifications](phone.md#notifications) (SPEC.md R93g), 
 
 | Metric | What it is |
 |---|---|
-| `pagerarchive_notification_devices` | Phones and browsers turned on |
-| `pagerarchive_notifications_total{result}` | Sends since the API started: `sent` (the push service took it), `gone` (the browser's subscription has ended, so the device was turned off), `refused` (the push service won't take it), `failed` (sent, but never answered, so it isn't sent again), `too_late` (still not sent after 15 minutes: the push service couldn't be reached or kept failing, or the API was stopped) and `cancelled` (the person signed out, paused it or lost access during the delay) |
+| `pagerarchive_notification_devices` | Phones and browsers turned on, of the people [they're for](deploy.md#notifications) (admins only, or everyone) |
+| `pagerarchive_notifications_total{result}` | Sends since the API started: `sent` (the push service took it), `gone` (the browser's subscription has ended, so the device was turned off), `refused` (the push service won't take it), `failed` (sent, but never answered, so it isn't sent again), `too_late` (still not sent after 15 minutes: the push service couldn't be reached or kept failing, or the API was stopped; for the reminder that a phone's are about to stop, not sent before they did) and `cancelled` (the person signed out, paused it or lost access during the delay, or opened the app before a reminder was sent) |
 
 A rise in `too_late` with few `sent` usually means the API can't reach the internet on port 443, or a push service is down. There's no alert for it: notifications are best effort.
 

@@ -18,6 +18,8 @@ PagerArchive can go on your phone's home screen and open like an app, full scree
 
 PagerArchive can tell your phone about new jobs for the brigades you choose, and about large events. **They're sent a minute late on purpose** (your admin may have set longer), so don't rely on them for turnout: use your pager or your brigade's alerting app.
 
+**No Notifications in your menu?** They're off for everyone but admins until an admin of your PagerArchive opens them to everyone.
+
 1. Open **Account → Notifications**.
 2. Tap **Add** and look up a brigade by its capcode, name or agency. Each shows about how many a day it would have sent last week. Add as many as you like, then **Done**.
 3. Turn on **On this phone**, then choose **Allow** when your phone asks. Turn on **Large events** too if you want those.
@@ -26,7 +28,7 @@ On an **iPhone or iPad** (iOS 16.4 or later), add PagerArchive to your home scre
 
 - **Your list is your account's**, so it's the same on every device. Each phone or browser is turned on by itself, up to 10.
 - **You get** one for each Emergency job, however many pages or brigades it has, with the brigade's name, the type of job, the suburb and the time. Tap it for the job. They never show the street address, the page's text or the capcode. A large event sends one, when it opens.
-- **Signing out** turns that phone off, so the next person to use it doesn't get yours. So does not opening PagerArchive on it for 30 days: open it and turn it on again.
+- **Signing out** turns that phone off, so the next person to use it doesn't get yours. So does not opening PagerArchive on it for 30 days. About 3 days before that, in the daytime, it gets one last notification saying when they stop: open PagerArchive and they carry on. After that, sign in and turn it on again.
 - **Not getting any?** Check **On this phone** is on, the brigade isn't paused, and your phone's own settings (Focus, Do Not Disturb, battery saving) let PagerArchive through. They're best effort: one that can't be sent within 15 minutes isn't sent.
 - **If notifications are blocked**, only you can allow them: the page says where.
 

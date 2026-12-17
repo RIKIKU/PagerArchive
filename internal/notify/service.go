@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/RIKIKU/PagerArchive/internal/accounts"
 	"github.com/RIKIKU/PagerArchive/internal/decoder"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
@@ -48,7 +49,15 @@ const (
 	maxSearchLength = 80
 )
 
-// Service keeps each person's list and devices, and sends (R93-R93g).
+// Who notifications are for (R93h). Admins set it. Anything else stored, or
+// nothing, is AudienceAdmins.
+const (
+	AudienceAdmins   = "admins"
+	AudienceEveryone = "everyone"
+	audienceKey      = "notification_audience"
+)
+
+// Service keeps each person's list and devices, and sends (R93-R93i).
 type Service struct {
 	Store    *store.Store
 	Network  *profile.Network
@@ -223,15 +232,75 @@ func Delay(ctx context.Context, q *db.Queries) (int, error) {
 	return n, nil
 }
 
-// ErrDelay is a delay out of range.
-var ErrDelay = fmt.Errorf("the delay must be a whole number of minutes from %d to %d", MinDelay, MaxDelay)
+// Audience is who notifications are for now (R93h).
+func Audience(ctx context.Context, q *db.Queries) (string, error) {
+	v, err := q.GetSetting(ctx, audienceKey)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if v == AudienceEveryone {
+		return AudienceEveryone, nil
+	}
+	return AudienceAdmins, nil
+}
 
-// SetDelay changes the delay, for pages stored from now on.
-func SetDelay(ctx context.Context, q *db.Queries, n int) error {
-	if n < MinDelay || n > MaxDelay {
+// Everyone reports whether notifications are for everyone, not only admins.
+func Everyone(ctx context.Context, q *db.Queries) (bool, error) {
+	a, err := Audience(ctx, q)
+	return a == AudienceEveryone, err
+}
+
+// IsFor reports whether notifications are for u now (R93h): an admin, or
+// anyone once an admin has opened them to everyone. For anybody else the app
+// has no notifications.
+func (s *Service) IsFor(ctx context.Context, u db.User) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	if u.Role == accounts.RoleAdmin {
+		return true, nil
+	}
+	return Everyone(ctx, s.Store.Queries)
+}
+
+// Settings are the admins' (R93c, R93h).
+type Settings struct {
+	DelayMinutes int    `json:"delay_minutes"`
+	Audience     string `json:"audience"`
+}
+
+// Settings a change can't have.
+var (
+	ErrDelay    = fmt.Errorf("the delay must be a whole number of minutes from %d to %d", MinDelay, MaxDelay)
+	ErrAudience = fmt.Errorf("notifications are for %q or %q", AudienceAdmins, AudienceEveryone)
+)
+
+// ReadSettings reads them.
+func ReadSettings(ctx context.Context, q *db.Queries) (Settings, error) {
+	var out Settings
+	var err error
+	if out.DelayMinutes, err = Delay(ctx, q); err != nil {
+		return out, err
+	}
+	out.Audience, err = Audience(ctx, q)
+	return out, err
+}
+
+// SetSettings changes them both: the delay for pages stored from now on, who
+// they're for at once, what's waiting included.
+func (s *Service) SetSettings(ctx context.Context, set Settings) error {
+	if set.DelayMinutes < MinDelay || set.DelayMinutes > MaxDelay {
 		return ErrDelay
 	}
-	return q.SetSetting(ctx, db.SetSettingParams{Key: delayKey, Value: strconv.Itoa(n)})
+	if set.Audience != AudienceAdmins && set.Audience != AudienceEveryone {
+		return ErrAudience
+	}
+	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		if err := q.SetSetting(ctx, db.SetSettingParams{Key: delayKey, Value: strconv.Itoa(set.DelayMinutes)}); err != nil {
+			return err
+		}
+		return q.SetSetting(ctx, db.SetSettingParams{Key: audienceKey, Value: set.Audience})
+	})
 }
 
 // Refusal is a change refused for a reason the person can act on.

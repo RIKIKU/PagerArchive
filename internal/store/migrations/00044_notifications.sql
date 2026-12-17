@@ -29,6 +29,10 @@ CREATE TABLE notification_devices (
     -- the address itself in the clear.
     endpoint_hash bytea NOT NULL UNIQUE CHECK (octet_length(endpoint_hash) = 32),
     subscription  bytea NOT NULL,        -- the push address and the browser's keys, encrypted
+    -- When the session was to end as the person was last reminded of it
+    -- (R93i): once for each time it's left to run down, as using the app
+    -- moves its end.
+    reminded_for  timestamptz,
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX notification_devices_key_idx ON notification_devices (push_key_id);
@@ -82,18 +86,22 @@ CREATE INDEX notifications_pending_idx ON notifications (due_at) WHERE status = 
 CREATE INDEX notifications_due_idx ON notifications (due_at);
 CREATE INDEX notifications_user_idx ON notifications (user_id);
 
--- A told notification's deliveries still to make, one for each device. The
--- row is marked 'sending' before the request and deleted after it, so a
--- server that stops in between never sends it twice.
+-- The deliveries still to make: a told notification's, one for each device,
+-- and a device's reminder that its session is about to end, which is about no
+-- page. The row is marked 'sending' before the request and deleted after it,
+-- so a server that stops in between never sends it twice.
 CREATE TABLE notification_sends (
-    message_id      bigint NOT NULL,
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    message_id      bigint,
     user_id         bigint NOT NULL,
-    kind            text NOT NULL,
+    kind            text NOT NULL CHECK (kind IN ('job', 'large_event', 'reminder')),
     device_id       bigint NOT NULL REFERENCES notification_devices (id) ON DELETE CASCADE,
     status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending')),
     attempts        integer NOT NULL DEFAULT 0,
     next_attempt_at timestamptz NOT NULL,
-    PRIMARY KEY (message_id, user_id, kind, device_id),
+    send_before     timestamptz NOT NULL,  -- never sent from then on; a reminder's is its session's end
+    CHECK ((message_id IS NULL) = (kind = 'reminder')),
+    UNIQUE NULLS NOT DISTINCT (message_id, user_id, kind, device_id),
     FOREIGN KEY (message_id, user_id, kind) REFERENCES notifications (message_id, user_id, kind) ON DELETE CASCADE
 );
 CREATE INDEX notification_sends_due_idx ON notification_sends (next_attempt_at) WHERE status = 'pending';

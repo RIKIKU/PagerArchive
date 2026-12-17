@@ -284,6 +284,7 @@ type NotificationDevice struct {
 	PushKeyID    int64
 	EndpointHash []byte
 	Subscription []byte
+	RemindedFor  *time.Time
 	CreatedAt    time.Time
 }
 
@@ -304,13 +305,15 @@ type NotificationRemoval struct {
 }
 
 type NotificationSend struct {
-	MessageID     int64
+	ID            int64
+	MessageID     *int64
 	UserID        int64
 	Kind          string
 	DeviceID      int64
 	Status        string
 	Attempts      int32
 	NextAttemptAt time.Time
+	SendBefore    time.Time
 }
 
 type NotificationSetting struct {

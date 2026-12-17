@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (owner, 2026-12-17) for what's in the first section below, which the owner decided from mock-ups that day. The decisions after it were left to the builder (Claude) and are marked as such; they're open to change. SPEC.md R93-R93g (section 7.31); A201-A212; migration 00044.
+Accepted (owner, 2026-12-17) for what's in the first section below, which the owner decided from mock-ups that day. The decisions after it were left to the builder (Claude) and are marked as such; they're open to change. SPEC.md R93-R93i (section 7.31); A201-A215; migration 00044.
 
 It reverses the decision of 2026-11-17 (SPEC.md section 4, ADR 0037) that the app sends no notifications.
 
@@ -18,6 +18,11 @@ Why: "integrations are too hard for most people, so they miss out on notificatio
 - It says the alias, the type of job, the suburb and the time; for a large event its area, number of jobs and start. Never a street address, page text or a capcode.
 - An iPhone is walked to its home screen first. Blocked notifications are explained. A deleted alias goes from the list and the page says so; a renamed one stays.
 - Left out: choosing event types, saved searches, and more notices as an event grows.
+
+Two more, later the same day:
+
+- **Admins first.** To try them in production on real phones before others see them: "we could use a feature flag to hide it in prod till it's ready". A setting in the app, Admins only to begin with, then Everyone, with no restart or release. While it's admins only, nobody else sees a trace.
+- **A last message before they stop.** A device's notifications end with its session after 30 days without opening the app, and nobody was told. One reminder goes to that device about 3 days before, in the daytime (9:00 to 20:00), since opening the app then keeps them going with no sign-in.
 
 ## The builder's decisions
 
@@ -37,7 +42,7 @@ Push services know a server by its VAPID key, and a subscription works only with
 ### 3. Who gets them
 
 - **A device belongs to the session that turned it on**, as a row that goes with the session's. Signing out, deactivating someone, deleting an account, Authentik's back-channel sign-out and a session unused for 30 days all end a session already, so all of them turn the device off with nothing more to remember. Signing out also drops the browser's own subscription and takes down what it's showing.
-- The cost: someone who doesn't open the app for 30 days is signed out, and stops getting notifications without being told. The alternative, devices that outlive sessions, would go on sending the archive's news to a phone nobody is signed in on. `docs/phone.md` says it.
+- The cost: someone who doesn't open the app for 30 days is signed out, and stops getting notifications. The owner's reminder (section 10) tells them first. The alternative, devices that outlive sessions, would go on sending the archive's news to a phone nobody is signed in on. `docs/phone.md` says it.
 - **Signing in again** on the same browser keeps it on for the same person (Authentik's sign-in replaces the session). Anyone else turns it off.
 - **Everyone who can sign in sees every page**, so there's nothing to check per alias. Whether the account is active, the session is live and the entry is still wanted are checked when a notification falls due, and again as each is sent.
 
@@ -77,9 +82,29 @@ On the phone, the notification is on the lock screen unless its owner has set ot
 - **No PowerShell.** The routes are for a person's own browser, so the module has no commands for them.
 - **No alert.** Sends are best effort, and a failed one isn't the operator's emergency. The metrics are there to look at.
 
+### 9. Admins only, or everyone
+
+- **The server decides**, on every request and from the account as it is then, so an admin who stops being one loses them at once. The routes are refused with the same answer as a path that doesn't exist, the settings' routes too, since "admins only" there would say what's being hidden. The account (`/api/v1/me`) has a `notifications` member only for those they're for; the menu goes by it. The app's pages ask the server as they open, and show what an address with no page shows.
+- **What can't be hidden:** the app's own files, the same for everyone, hold the pages' code, and this repository is public. Someone who reads those can learn the feature exists, but not use it.
+- **A menu already drawn** keeps its entry until the app is next loaded. The page behind it is gone at once.
+- **When sending**, it's read as a page's rows are written, as they fall due, and as each delivery is claimed, retries included. A page that comes while they're closed writes no row for the others, so opening them sends nothing old.
+- **Closing deletes nothing.** Sending looks past the others' lists and devices. One thing can be lost meanwhile: a browser that changes its own push address can't say so, and shows as off when they're opened again, until it's turned on.
+- **Service accounts** aren't admins here. They have no notifications of their own, so `404` while it's admins only costs them nothing. The settings they read as they read every admin setting: only admins have service accounts.
+- **Anything stored but "everyone"** is admins only, as is nothing.
+
+### 10. The reminder
+
+- **How a session is renewed** (R40): any request with its cookie, at most once an hour, makes it end 30 days from then. The service worker makes no request when it's pushed a notification or when one is dismissed, so neither renews anything. A tap opens the app, whose requests do, and that's the point of it. One thing renews a session with nobody there: a browser changing its own push address, which the service worker tells the server. It's rare, and that device is reminded later instead, so it's left.
+- **Once for each end.** The device keeps the session's end it was last reminded of, written in the transaction that queues the reminder. Opening the app moves the end, so the next time it's left to run down is another. A restart finds the same end, and one cut off as it was being sent isn't repeated, as for jobs.
+- **When:** from 3 days before, when it's next between 9:00 and 20:00 in the deployment's time zone, so 2½ to 3 days before. Someone who gets them only later (notifications opened to everyone with a day to go) is told then.
+- **It has until the session ends to arrive**, not 15 minutes, at the push service too: a phone that's off for a day still gets it, perhaps at night if that's when it's turned on. A failed one is tried again soon, then hourly, never at night.
+- **Checked again as it's sent:** the session's end is still the one it's about, something is still turned on, and notifications are for them.
+- **It's a delivery with no page**, in the same table and through the same sender as the rest, so the guard, encryption, padding, results and log are the same. How long the push service is asked to keep it is longer than a job's, so it could tell the two apart. It can't read either.
+
 ## Consequences
 
 - An upgrade needs nothing done: the migration adds empty tables, and the key is made at the next start if `INTEGRATION_SECRETS_KEY` is set. Where it isn't, the page says notifications are off.
+- After the upgrade only admins have them, until one chooses Everyone in Administration, Notification settings.
 - The server makes connections to Apple's, Google's, Mozilla's and Microsoft's push services once people turn devices on. Until then, none.
 - The API now holds something about what each person is interested in: their list. Only they see it. It goes with their account.
 - The app's service worker now handles pushes. It still keeps nothing but the shell (R90a).

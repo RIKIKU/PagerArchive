@@ -184,7 +184,9 @@
 	});
 
 	const admin = $derived(meta?.role === 'admin');
-	const route = $derived(page.route.id ?? '');
+	// A page that says it isn't there (R93h) has no place in the tree, as for
+	// an address with no page.
+	const route = $derived((page.status !== 404 && page.route.id) || '');
 	const path = $derived(page.url.pathname);
 	const title = $derived(here.path === path ? here.title : '');
 	const trail = $derived(crumbs(route, page.params as Record<string, string>, title));
@@ -199,7 +201,7 @@
 	const mapHref = $derived(list.query ? `/map?${list.query}` : '/map');
 
 	// R77d: the menu's tree and marks, for ArchiveUx's Menu and BottomBar.
-	const marks: Marks = $derived({ admin, waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
+	const marks: Marks = $derived({ admin, notifications: me?.notifications === true, waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
 	const home = $derived(listHref());
 	const version = $derived(meta?.version ?? '');
 	// R77b: More's dot while a release the user was told of goes unopened.

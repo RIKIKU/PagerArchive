@@ -41,6 +41,8 @@ export interface FrameGroup {
 /** What the frame counts, for the menu's marks. */
 export interface Marks {
 	admin: boolean;
+	/** R93h: whether notifications are for them. */
+	notifications: boolean;
 	/** R55: alias requests waiting for review. */
 	waiting: number;
 	/** R67: messages on the print sheet. */
@@ -74,7 +76,7 @@ export const menuTop = (listHref: string): FrameEntry[] => [{ href: listHref, la
 /** The groups this person sees, with their marks. Administration starts
  * closed (menu.svelte.ts), and is left out of the phone's More (R81). */
 export function menuGroups(m: Marks): FrameGroup[] {
-	return visible(m.admin).map((g: Group) => {
+	return visible(m.admin, m.notifications).map((g: Group) => {
 		const dot = g.id === 'tools' && m.newEvent;
 		const count = g.id === 'admin' ? m.waiting : 0;
 		const says = `${waitingName(count)}${dot ? NEW_GROUP : ''}`;

@@ -98,7 +98,8 @@ var serviceReads = map[string]serviceAccess{
 	"GET /api/v1/integrations/selection":       serviceAllowed,
 	"GET /api/v1/integrations/levels":          serviceAllowed,
 	// Its own notifications, of which it has none, and the aliases they can
-	// be for.
+	// be for: only while they're for everyone, as it isn't an admin (R93h).
+	// The setting itself it reads as it does every admin setting.
 	"GET /api/v1/notifications":        serviceAllowed,
 	"GET /api/v1/notifications/search": serviceAllowed,
 	"GET /api/v1/admin/notifications":  serviceAllowed,
