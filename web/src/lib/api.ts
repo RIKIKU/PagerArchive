@@ -548,8 +548,8 @@ export interface Me {
 	look: Look;
 	/** R77f: whether the frame shows them the app switcher (worked out by the server: RadioArchive set, and they're a person, not a service account). */
 	show_switcher: boolean;
-	/** R93h: the app has notifications for them. Absent for anybody else. */
-	notifications?: boolean;
+	/** R94: the features being tried out that are open to them, by key. Absent when none are. */
+	features?: string[];
 }
 
 /** R77b: the version running, and whether to tell the user of it now (the server records it as told). */
@@ -909,10 +909,21 @@ export interface Notifications {
 	removed: string[];
 }
 
-/** The admins' notification settings (R93c, R93h). */
+/** The admins' notification settings (R93c). Who can see notifications is on the Features page (R94). */
 export interface NotificationSettings {
 	delay_minutes: number;
-	audience: 'admins' | 'everyone';
+}
+
+/** R94: who can see a feature being tried out. */
+export type FeatureAccess = 'off' | 'admins' | 'testers' | 'everyone';
+
+/** R94: a feature being tried out, on the Features page. testers is null for a service account, which isn't told who they are. */
+export interface FeatureState {
+	key: string;
+	name: string;
+	description: string;
+	access: FeatureAccess;
+	testers: { id: number; name: string }[] | null;
 }
 
 export interface FoundNotification {
@@ -991,6 +1002,11 @@ export const api = {
 	turnOffDevice: () => request<void>('DELETE', '/api/v1/notifications/device'),
 	notificationSettings: () => get<NotificationSettings>('/api/v1/admin/notifications'),
 	setNotificationSettings: (s: NotificationSettings) => request<NotificationSettings>('PUT', '/api/v1/admin/notifications', s),
+	// R94: features being tried out.
+	features: () => get<{ features: FeatureState[] }>('/api/v1/admin/features').then((p) => p.features),
+	setFeatureAccess: (key: string, access: FeatureAccess) => request<FeatureState>('PUT', `/api/v1/admin/features/${encodeURIComponent(key)}`, { access }),
+	addFeatureTester: (key: string, id: number) => request<FeatureState>('PUT', `/api/v1/admin/features/${encodeURIComponent(key)}/testers/${id}`),
+	removeFeatureTester: (key: string, id: number) => request<FeatureState>('DELETE', `/api/v1/admin/features/${encodeURIComponent(key)}/testers/${id}`),
 	// Albums (R82-R82f).
 	albums: () => get<Album[]>('/api/v1/albums'),
 	album: (id: string | number) => get<Album>(`/api/v1/albums/${encodeURIComponent(id)}`),

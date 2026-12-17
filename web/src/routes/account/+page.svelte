@@ -9,13 +9,14 @@
 	const invite = location.hash === '#invite';
 	if (invite) goto('/account/invite', { replaceState: true });
 
-	// R93h: Notifications is listed only for those it's for.
-	let notifications = $state(false);
+	// R94: a page behind a feature being tried out is listed only for those
+	// it's open to.
+	let features: string[] = $state([]);
 	api
 		.me()
-		.then((m) => (notifications = m.notifications === true))
+		.then((m) => (features = m.features ?? []))
 		.catch(() => {});
-	const group = $derived(visible(false, notifications).find((g) => g.id === 'account')!);
+	const group = $derived(visible(false, features).find((g) => g.id === 'account')!);
 </script>
 
 {#if !invite}<GroupPage {group} />{/if}

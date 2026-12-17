@@ -442,15 +442,33 @@ Users forward new pages to their own systems from **Integrations**: a webhook, M
 
 ## Notifications
 
-People turn on [notifications](phone.md#notifications) for themselves; there's nothing to install or sign up for. **They're for admins only until an admin opens them to everyone.**
+People turn on [notifications](phone.md#notifications) for themselves; there's nothing to install or sign up for. **They're a [feature being tried out](#features-being-tried-out), for admins only until an admin opens them to more people.**
 
-- **Who can use them:** **Administration → Notification settings**, **Admins only** (to begin with) or **Everyone**. It applies at once, with no restart. While it's admins only, nobody else sees that the app has them. Going back to it stops everyone else's, and keeps their lists and devices for when you open it again.
+- **Who can use them:** **Administration → Features**, Notifications (below). Admins to begin with. Closing them to someone stops theirs at once, and keeps their lists and devices for when they're opened to them again.
 - **They need** HTTPS (the reverse proxy), `INTEGRATION_SECRETS_KEY` (above), and the API able to reach the internet on port 443: each browser's maker runs its own push service (Apple, Google, Mozilla, Microsoft), and the API sends to whichever address a browser gives it, if it's public.
 - **The server's key pair** (VAPID), which push services know it by, is made the first time the API starts with `INTEGRATION_SECRETS_KEY`, and kept in the database, sealed with it. It's in the backups. After a restore with the same `.env`, the phones turned on at the backup carry on; with another `INTEGRATION_SECRETS_KEY`, the API makes a new pair and everyone turns theirs on again.
 - **The delay** is 1 minute after the page was stored. Admins can make it longer, up to 60, in **Administration → Notification settings**. It can't be 0.
-- **A phone that isn't used:** notifications stop with its sign-in, after 30 days without opening the app. It gets one reminder about 3 days before, between 9:00 and 20:00 in the server's time zone (`TZ`).
+- **A phone that isn't used:** notifications stop with its sign-in, after 30 days without opening the app. It gets one reminder about 3 days before, between 9:00 and 20:00 in the server's time zone (`TZ`). A phone that's off until after 20:00 doesn't get it at night: it's sent again the next morning.
 - **If the API is down** during the delay, they're sent when it's back, unless it's more than 15 minutes late.
 - [Metrics](monitoring.md#notifications) count devices and sends by result, never by person.
+
+## Features being tried out
+
+A new feature can be in a release but hidden until it's ready. **Administration → Features** lists each one being tried out, with who can see it. Choose one and it's saved, working at once, with no restart:
+
+- **Off:** nobody, admins included.
+- **Admins:** admins only. Usually where a feature starts.
+- **Chosen testers:** admins, and the people you pick by name for that feature. Type part of a name to find them; **Remove** takes one off. Someone deactivated or deleted drops out, and isn't a tester again if reactivated.
+- **Everyone:** everyone signed in, service accounts included.
+
+To anybody a feature isn't open to there's **no trace of it**: no menu entry, and its pages and API routes answer as addresses that don't exist. The server decides, on every request. Someone who has the app open keeps a menu entry until they next load it, but the page behind it is gone at once.
+
+- **Changes are logged**: who, which feature, from what to what (`feature access changed`), and each tester added or removed.
+- **If the setting can't be read** (the database is unwell), the feature is off for everyone until it can, and the rest of the app carries on.
+- **When a feature is open for good**, a later release takes it off the page, and its setting is deleted when the API starts (one line in the log). With nothing being tried out, the page says so.
+- **Service accounts** read the page, but not who the testers are, and can't change it.
+
+Developers: [How to put a feature behind this](features.md).
 
 ## Metrics
 

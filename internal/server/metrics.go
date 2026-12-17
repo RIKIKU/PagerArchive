@@ -18,6 +18,7 @@ import (
 
 	"github.com/RIKIKU/PagerArchive/internal/authentik"
 	"github.com/RIKIKU/PagerArchive/internal/backup"
+	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/neardup"
@@ -302,11 +303,7 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 		for _, res := range notify.Results {
 			m.sample("pagerarchive_notifications_total", labels{"result", res}, float64(s.Notifications.Stats.Count(res)))
 		}
-		everyone, err := notify.Everyone(ctx, s.Store.Queries)
-		var devices int64
-		if err == nil {
-			devices, err = s.Store.CountNotificationDevices(ctx, everyone)
-		}
+		devices, err := s.Store.CountNotificationDevices(ctx, string(s.Features.Access(ctx, features.Notifications)))
 		if err != nil {
 			if s.abandoned(w, r, err) {
 				return

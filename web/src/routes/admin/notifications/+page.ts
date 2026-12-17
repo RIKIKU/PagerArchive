@@ -1,6 +1,6 @@
 import { api } from '#lib/api.ts';
-import { orNoPage } from '#lib/notifications.ts';
+import { orNoPage } from '#lib/features.ts';
 
-// R93h: to anyone but an admin, not there while notifications are for admins
-// only.
+// R93h, R94: not there to anyone the notifications feature isn't open to,
+// nor to anybody while it's off.
 export const load = () => orNoPage(api.notificationSettings());

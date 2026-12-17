@@ -230,11 +230,23 @@ if [ -d "$src/web/node_modules" ] && command -v docker >/dev/null; then
 		'href="/favicon.svg"' 'href="/favicon-gone.svg"'
 	mutate "the favicon link is relative, so it breaks on a deep page" web/src/app.html 'e2e:R82e' \
 		'href="/favicon.svg"' 'href="favicon.svg"'
-	# Who notifications are for (R93h).
-	mutate "notify: the menu shows Notifications to anybody" web/src/lib/nav.ts 'e2e:A215' \
-		'notifications || !e.notified' 'true'
-	mutate "notify: the page says they aren't for you" web/src/lib/notifications.ts 'e2e:A215' \
+	# Who notifications are for (R93h), and features being tried out (R94).
+	mutate "features: the menu shows a feature to anybody" web/src/lib/nav.ts 'e2e:A215|A220 who' \
+		'!e.feature || features.includes(e.feature)' 'true'
+	mutate "features: a hidden feature's page says it's there" web/src/lib/features.ts 'e2e:A215|A220 who' \
 		"if (e instanceof ApiError && e.status === 404) error(404, 'Not Found');" ''
+	mutate "features: Administration lists a hidden feature's settings" web/src/routes/admin/+page.svelte 'e2e:A220 who' \
+		'visible(true, features)' 'visible(true, ["notifications"])'
+	mutate "features: the chosen one is told by colour alone" web/src/routes/admin/features/+page.svelte 'e2e:A220 the Features page' \
+		'{#if f.access === c.access}<Icon name="check" />{/if}' ''
+	mutate "features: the testers' box shows whatever the choice" web/src/routes/admin/features/+page.svelte 'e2e:A220 who' \
+		"{#if f.access === 'testers'}" '{#if true}'
+	mutate "features: admins are offered as testers" web/src/routes/admin/features/+page.svelte 'e2e:A220 who' \
+		"u.role !== 'admin' &&" ''
+	mutate "notify: the service worker hands back no receipt" web/src/service-worker/index.ts 'e2e:A212 the service worker' \
+		'.then(() => received(n.receipt))' ''
+	mutate "notify: the receipt is handed back with the cookie" web/src/service-worker/index.ts 'e2e:A212 the service worker' \
+		"credentials: 'omit'" "credentials: 'include'"
 else
 	echo "=== the browser mutations skipped: no web/node_modules or no Docker"
 fi
@@ -724,7 +736,7 @@ mutate "notify: bodies of their own length" internal/notify/webpush.go 'unit:int
 mutate "notify: the push address and keys stored in the clear" internal/notify/service.go go:TestA202 \
 	'sealed, err := s.Box.Seal(deviceAAD(id), plain)' 'sealed, err := plain, error(nil)'
 mutate "notify: old pages" internal/notify/send.go go:TestA205 \
-	's.now().Add(-MaxAge), Everyone' 's.now().Add(-24 * time.Hour), Everyone'
+	's.now().Add(-MaxAge), Access' 's.now().Add(-24 * time.Hour), Access'
 mutate "notify: overdue ones are still sent" internal/notify/send.go go:TestA205 \
 	'case !now.Before(d.DueAt.Add(Late)):' 'case false:' internal/notify/send.go \
 	'if left <= 0 {' 'if false {'
@@ -755,26 +767,84 @@ mutate "notify: a new key pair at each start" internal/notify/service.go go:Test
 			private'
 mutate "notify: a deleted alias goes unsaid" internal/catalog/catalog.go go:TestA207 \
 	'q.RemoveNotificationAlias(ctx, db.RemoveNotificationAliasParams{AliasID: id, Name: cur.name})' 'error(nil)'
-# Who they're for (R93h, A213), and the reminder (R93i, A214).
-mutate "notify: a new install is for everyone" internal/notify/service.go go:TestA213 \
-	'return AudienceAdmins, nil' 'return AudienceEveryone, nil'
-mutate "notify: the routes answer anybody" internal/server/notifications.go go:TestA213 \
-	'noSuchRoute(w, r)' 'h(w, r)'
-mutate "notify: the settings refuse a user, and so say they're there" internal/server/notifications.go go:TestA213 \
-	's.notified(s.adminOnly(h))(w, r)' 's.adminOnly(h)(w, r)'
-mutate "notify: the account says there are notifications" internal/server/accounts.go go:TestA213 \
-	'json:"notifications,omitempty"' 'json:"notifications"'
-mutate "notify: jobs are queued for anybody" internal/notify/send.go go:TestA213 \
-	'Add(-MaxAge), Everyone: everyone' 'Add(-MaxAge), Everyone: everyone || true'
-mutate "notify: large events are queued for anybody" internal/notify/send.go go:TestA213 \
-	'DueAt: due, Everyone: everyone' 'DueAt: due, Everyone: everyone || true'
-mutate "notify: closed during the delay, they're still sent" internal/notify/send.go go:TestA213 \
-	'Add(Late), Everyone: everyone' 'Add(Late), Everyone: everyone || true' internal/notify/send.go \
-	'int32(room), Everyone: everyone' 'int32(room), Everyone: everyone || true'
-mutate "notify: closed before another try, they're still sent" internal/notify/send.go go:TestA213 \
-	'int32(room), Everyone: everyone' 'int32(room), Everyone: everyone || true'
+# Who they're for (R93h, A213), features being tried out (R94, A216-A219),
+# and the reminder (R93i, A214).
+mutate "features: a new install opens them to everyone" internal/features/features.go go:TestA213 \
+	'case errors.Is(err, pgx.ErrNoRows):
+		return f.Start' 'case errors.Is(err, pgx.ErrNoRows):
+		return Everyone'
+mutate "features: an unreadable setting opens them to everyone" internal/features/features.go go:TestA219 \
+	'store.SafeError(err))
+		}
+		return Off
+	}
+	if a := Access(v)' 'store.SafeError(err))
+		}
+		return Everyone
+	}
+	if a := Access(v)'
+mutate "features: a feature no longer declared is still read" internal/features/features.go go:TestA219 \
+	'f, ok := g.Find(key)
+	if !ok {
+		return Off
+	}' 'f, _ := g.Find(key)'
+mutate "features: a deactivated account still has them" internal/features/features.go go:TestA217 \
+	'if u.Status != "active" {
+		return false
+	}' ''
+mutate "features: admins aren't testers" internal/features/features.go go:TestA217 \
+	'if admin {
+			return true
+		}
+		if !person' 'if !person'
+mutate "features: Off is open to admins" internal/features/features.go go:TestA217 \
+	'case Admins:
+		return admin' 'case Admins, Off:
+		return admin'
+mutate "features: the routes answer anybody" internal/server/features.go go:TestA213 \
+	'if !s.Features.Open(r.Context(), key, currentUser(r)) {' 'if false {'
+mutate "features: a feature's settings refuse a user, and so say they're there" internal/server/features.go go:TestA213 \
+	'		default:
+			noSuchRoute(w, r)' '		default:
+			problem(w, http.StatusForbidden, "admins only")'
+mutate "features: a feature's settings are there while it's off" internal/server/features.go go:TestA217 \
+	'case a == features.Off:' 'case false:'
+mutate "features: a service account reads who the testers are" internal/server/features.go go:TestA216 \
+	'list[i].Testers = nil' '_ = i'
+mutate "features: a change isn't logged" internal/server/features.go go:TestA216 \
+	'"feature access changed"' '"feature changed"'
+mutate "features: a service account can be chosen" internal/store/db/queries.sql.go go:TestA216 \
+	"WHERE u.id = \$3::bigint AND u.status = 'active' AND u.kind = 'person'" "WHERE u.id = \$3::bigint"
+mutate "features: a deactivated tester stays a tester" internal/store/migrations/00045_features.sql go:TestA217 \
+	"DELETE FROM feature_testers WHERE user_id = NEW.id;" "SELECT 1;"
+mutate "features: a feature's setting is read on the caller's connections" internal/features/features.go go:TestA219ReadsOfTheirOwn \
+	'return g.Reads
+	}' 'return g.Store.Queries
+	}'
+mutate "features: an undeclared feature's leftovers are kept" internal/features/features.go go:TestA219 \
+	'if settings, err = q.PruneFeatureAccess(ctx, keys); err != nil {' 'if settings, err = 0, error(nil); err != nil {'
+mutate "features: the account says what's hidden" internal/server/accounts.go go:TestA219 \
+	'json:"features,omitempty"' 'json:"features"'
+mutate "features: background work is for admins whatever the choice" internal/store/migrations/00045_features.sql go:TestA218 \
+	'OR EXISTS (SELECT 1 FROM feature_testers t' 'OR false AND EXISTS (SELECT 1 FROM feature_testers t'
+mutate "features: Off sends to admins" internal/store/migrations/00045_features.sql go:TestA218 \
+	"ELSE false" "ELSE p_role = 'admin'"
+mutate "notify: jobs are queued for anybody" internal/store/db/queries.sql.go go:TestA213 \
+	"feature_open(\$4::text, 'notifications'" "true OR feature_open(\$4::text, 'notifications'"
+mutate "notify: closed before they're sent, they're still sent" internal/notify/send.go go:TestA213 \
+	'MaxRows: int32(room), Access: s.access(ctx)' 'MaxRows: int32(room), Access: "everyone"'
 mutate "notify: a reminder for somebody they aren't for" internal/notify/send.go go:TestA214 \
-	'Add(remindBefore), Everyone: everyone' 'Add(remindBefore), Everyone: everyone || true'
+	'Add(remindBefore), Access: access' 'Add(remindBefore), Access: "everyone"'
+mutate "notify: a reminder is kept into the night" internal/notify/send.go go:TestA214 \
+	'	return end
+}' '	return r.SendBefore
+}'
+mutate "notify: a reminder that wasn't shown isn't sent again" internal/notify/send.go go:TestA214 \
+	'_, err = q.RequeueExpiredReminders' '_, err = 0, err; _ = q.RequeueExpiredReminders'
+mutate "notify: a reminder that was shown is sent again" internal/store/db/queries.sql.go go:TestA214 \
+	"DELETE FROM notification_sends WHERE receipt = \$1::bytea AND kind = 'reminder'" "DELETE FROM notification_sends WHERE receipt = \$1::bytea AND false"
+mutate "notify: any receipt is taken" internal/server/notifications.go go:TestA214 \
+	's.signedIn(noSuchRoute)(w, r)' 'w.WriteHeader(http.StatusNoContent)'
 mutate "notify: reminded too early" internal/notify/send.go go:TestA214 \
 	'remindBefore = 3 * 24' 'remindBefore = 20 * 24'
 mutate "notify: reminded again and again" internal/store/db/queries.sql.go go:TestA214 \
@@ -795,7 +865,7 @@ fi
 
 echo "=== unmutated"
 go test -count=1 -run 'TestR84|TestR44c|TestA79|TestVersion' . 2>&1 | tail -3
-go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestA20[1-9]|TestA21[34]|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
+go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestA20[1-9]|TestA21[3-9]|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
 go test -count=1 -run 'TestR44c|TestEmailHolders|TestErrorsLeaveOutTheQuery|TestServiceAccountGate|TestServiceAccountReadsClassified|TestHidePeople|TestHideRequestPeople' ./internal/accounts/ ./internal/authentik/ ./internal/server/ 2>&1 | tail -4
 ! command -v docker >/dev/null || sh scripts/a76-checks.sh 2>&1 | grep -E '^(ok|FAIL|--- (PASS|FAIL)|API log lines)'
 ! command -v docker >/dev/null || sh scripts/a77.sh -o "$work/a77-results" 2>&1 | grep -E '^(ok|FAIL|=== A77|--- (PASS|FAIL))'

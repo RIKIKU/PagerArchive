@@ -6,6 +6,8 @@ Accepted (owner, 2026-12-17) for what's in the first section below, which the ow
 
 It reverses the decision of 2026-11-17 (SPEC.md section 4, ADR 0037) that the app sends no notifications.
 
+Section 9 ("Admins only, or everyone") and the consequence about choosing Everyone in Notification settings are replaced by ADR 0070: who sees notifications is chosen on the Features page, like every feature being tried out, before either was released. Section 10's reminder is now kept only until 20:00 (ADR 0070, section 9).
+
 ## The owner's decisions
 
 Why: "integrations are too hard for most people, so they miss out on notifications; this is the easy way through the web app they can already install". The worry in November was people using the app to turn out. The delay answers it: a notification is always late, says so where it's turned on, and points to the pager or the brigade's alerting app, naming none.

@@ -138,6 +138,20 @@ type DiscardedPage struct {
 	Areas       []byte
 }
 
+type FeatureAccess struct {
+	Feature   string
+	Access    string
+	ChangedBy *int64
+	ChangedAt time.Time
+}
+
+type FeatureTester struct {
+	Feature string
+	UserID  int64
+	AddedBy *int64
+	AddedAt time.Time
+}
+
 type ImportReception struct {
 	MessageID  int64
 	ReceivedAt time.Time
@@ -314,6 +328,7 @@ type NotificationSend struct {
 	Attempts      int32
 	NextAttemptAt time.Time
 	SendBefore    time.Time
+	Receipt       []byte
 }
 
 type NotificationSetting struct {

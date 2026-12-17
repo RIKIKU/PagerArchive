@@ -37,6 +37,8 @@ type Message struct {
 	Body  string `json:"body"`
 	URL   string `json:"url"`
 	Tag   string `json:"tag"`
+	// Receipt is a reminder's, which its service worker hands back (R93i).
+	Receipt string `json:"receipt"`
 	// What the push service sees.
 	Raw    string      `json:"-"` // the decrypted text
 	Header http.Header `json:"-"`

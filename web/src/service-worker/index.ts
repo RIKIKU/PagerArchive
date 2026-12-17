@@ -97,23 +97,45 @@ async function fromShell(req: Request, path: string): Promise<Response> {
 // R93d: a notification from the server, encrypted for this browser until
 // now: what's in it is only shown. One per job or event, by its tag. A
 // browser expects every push to show something, so one that can't be read
-// says only that there's something new.
+// says only that there's something new. R93i: a reminder that notifications
+// are about to stop carries a receipt, handed back once it's shown, so the
+// server knows it arrived and doesn't send it again the next day. It goes
+// with no cookie: it mustn't keep the session going, which is the
+// reminder's whole point.
 sw.addEventListener('push', (event) => {
-	let n: { title?: string; body?: string; url?: string; tag?: string } = {};
+	let n: { title?: string; body?: string; url?: string; tag?: string; receipt?: string } = {};
 	try {
 		n = event.data?.json() ?? {};
 	} catch {
 		// Not ours, or cut short.
 	}
 	event.waitUntil(
-		sw.registration.showNotification(n.title || 'PagerArchive', {
-			body: n.body ?? 'Open PagerArchive to see what is new.',
-			tag: n.tag,
-			icon: '/icons/icon-192.png',
-			data: { url: here(n.url) }
-		})
+		sw.registration
+			.showNotification(n.title || 'PagerArchive', {
+				body: n.body ?? 'Open PagerArchive to see what is new.',
+				tag: n.tag,
+				icon: '/icons/icon-192.png',
+				data: { url: here(n.url) }
+			})
+			.then(() => received(n.receipt))
 	);
 });
+
+/** Hands a shown reminder's receipt back (R93i). Nothing is kept of it. */
+async function received(receipt: unknown) {
+	if (typeof receipt !== 'string' || !receipt) return;
+	try {
+		await fetch('/api/v1/notifications/received', {
+			method: 'POST',
+			credentials: 'omit',
+			cache: 'no-store',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ receipt })
+		});
+	} catch {
+		// Offline: it's sent again the next day.
+	}
+}
 
 /** A page of this app, whatever was sent: never another site. */
 function here(url: unknown): string {

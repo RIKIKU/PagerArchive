@@ -31,6 +31,8 @@ ns AS (
 ),
 expected (signature, body) AS (VALUES
 	('area_at(text,public.geography)', 'e6e5dd99c89cbc85fc91689ab3088a82'),
+	('feature_open(text,text,bigint,text,text)', 'e5aef3ddf90c6f0b7e9a00b614f3ced3'),
+	('feature_testers_drop_inactive()', '896604198f0ce01cc51ed241b0798e9d'),
 	('insert_jsonb_rows(regclass,jsonb)', '07712150bda46241578514ba71ba69a7'),
 	('message_probably_noise(bigint,text,text,timestamp with time zone)', 'e6cd707a2783f4a577fb62c5beb559cd'),
 	('message_search_bigrams(text,jsonb)', '4c748785199b3ed5a76bb0774a5ae387'),

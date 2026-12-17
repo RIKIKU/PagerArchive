@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,36 +14,9 @@ import (
 
 // Notifications on people's phones and browsers (R93-R93i, ADR 0069). Each
 // person has one list, reads and changes only their own, and turns on only
-// the browser they're signed in on.
-
-// notified admits only those notifications are for (R93h). To anybody else
-// the route answers as one that doesn't exist.
-func (s *Server) notified(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ok, err := s.Notifications.IsFor(r.Context(), currentUser(r))
-		switch {
-		case err != nil:
-			s.notifyFailed(w, r, "who they're for", err)
-		case !ok:
-			noSuchRoute(w, r)
-		default:
-			h(w, r)
-		}
-	}
-}
-
-// notifySettings is adminOnly for the notification settings: while
-// notifications are for admins only, even being refused would say there are
-// some.
-func (s *Server) notifySettings(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.isAdmin(r) {
-			h(w, r)
-			return
-		}
-		s.notified(s.adminOnly(h))(w, r)
-	}
-}
+// the browser they're signed in on. Every route is behind the notifications
+// feature (R93h, R94): to anybody it isn't open to, it answers as one that
+// doesn't exist.
 
 // notifyFailed answers a request that failed: a refusal in its own words,
 // anything else as a failure, logged.
@@ -217,15 +191,35 @@ func (s *Server) putNotificationSettings(w http.ResponseWriter, r *http.Request)
 	case errors.Is(err, notify.ErrDelay):
 		problem(w, http.StatusUnprocessableEntity, fmt.Sprintf("The delay must be a whole number of minutes from %d to %d.", notify.MinDelay, notify.MaxDelay))
 		return
-	case errors.Is(err, notify.ErrAudience):
-		problem(w, http.StatusUnprocessableEntity, "Choose who can use notifications: admins only, or everyone.")
-		return
 	case err != nil:
 		s.notifyFailed(w, r, "settings", err)
 		return
 	}
-	s.Log.Info("notification settings changed", "by", currentUser(r).ID, "minutes", req.DelayMinutes, "audience", req.Audience)
+	s.Log.Info("notification settings changed", "by", currentUser(r).ID, "minutes", req.DelayMinutes)
 	writeJSON(w, http.StatusOK, req)
+}
+
+// notificationReceived is a phone's service worker saying it showed a
+// reminder (R93i), with no cookie: it mustn't renew the session, which is
+// the reminder's whole point. A receipt the server isn't waiting on gets the
+// answer any path under /api/ there isn't gets, so this route says nothing
+// of notifications to anyone they aren't open to.
+func (s *Server) notificationReceived(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Receipt string `json:"receipt"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<10)
+	if json.NewDecoder(r.Body).Decode(&req) == nil {
+		ok, err := s.Notifications.Received(r.Context(), req.Receipt)
+		if err != nil && !s.noteAbandoned(r, err) {
+			s.Log.Error("notifications failed", "step", "receipt", "error", store.SafeError(err))
+		}
+		if ok {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	s.signedIn(noSuchRoute)(w, r)
 }
 
 // EventAreaNames names the areas a large event's pages are in, for its
