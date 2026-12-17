@@ -98,11 +98,15 @@ var serviceReads = map[string]serviceAccess{
 	"GET /api/v1/integrations/selection":       serviceAllowed,
 	"GET /api/v1/integrations/levels":          serviceAllowed,
 	// Its own notifications, of which it has none, and the aliases they can
-	// be for: only while they're for everyone, as it isn't an admin (R93h).
-	// The setting itself it reads as it does every admin setting.
+	// be for: only while they're for everyone, as it's never an admin or a
+	// tester of a feature (R93h, R94). Their settings it reads as it does
+	// every admin setting, unless the feature is off.
 	"GET /api/v1/notifications":        serviceAllowed,
 	"GET /api/v1/notifications/search": serviceAllowed,
 	"GET /api/v1/admin/notifications":  serviceAllowed,
+	// Who can see each feature being tried out; who its testers are is hidden
+	// (getFeatures).
+	"GET /api/v1/admin/features": serviceAllowed,
 	// Reports: counts of pages, jobs, appliances and places, no people.
 	"GET /api/v1/reports/capcode":      serviceAllowed,
 	"GET /api/v1/reports/options":      serviceAllowed,

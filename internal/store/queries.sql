@@ -2140,7 +2140,7 @@ WHERE d.session_hash = o.token_hash AND o.token_hash = sqlc.arg(old_hash)::bytea
 -- are for (R93h), for the metrics.
 SELECT count(*)::bigint FROM notification_devices d
 JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
-JOIN users u ON u.id = s.user_id AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool);
+JOIN users u ON u.id = s.user_id AND u.status = 'active' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind);
 
 -- name: LargeEventNotifications :one
 SELECT COALESCE((SELECT large_events FROM notification_settings WHERE user_id = sqlc.arg(user_id)::bigint), false)::bool;
@@ -2294,8 +2294,9 @@ SELECT count(*)::bigint FROM large_events WHERE first_at >= sqlc.arg(since)::tim
 -- A newly stored page's notifications, in its ingest transaction: one for
 -- each person with a device turned on whose list has the page's alias or
 -- capcode, unpaused, and who hasn't been told of its job. Emergency pages
--- only, to a capcode with an alias. Only those notifications are for (R93h),
--- here and in each query below that has "everyone".
+-- only, to a capcode with an alias. Only those the notifications feature is open to
+-- (R93h, R94), here and in each query below that calls feature_open: access
+-- is the feature's, as features.Gate.Access read it.
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT m.id, e.user_id, 'job', sqlc.arg(due_at)::timestamptz
 FROM messages m
@@ -2304,7 +2305,7 @@ WHERE m.id = sqlc.arg(message_id)::bigint AND m.priority = 'Emergency' AND NOT m
   AND m.sent_at > sqlc.arg(after)::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
               JOIN users u ON u.id = s.user_id
-              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool))
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind))
   AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                   WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
 ON CONFLICT DO NOTHING;
@@ -2314,7 +2315,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT sqlc.arg(message_id)::bigint, p.user_id, 'large_event', sqlc.arg(due_at)::timestamptz
 FROM notification_settings p
-JOIN users u ON u.id = p.user_id AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+JOIN users u ON u.id = p.user_id AND u.status = 'active' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind)
 JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
 WHERE p.large_events
@@ -2337,6 +2338,8 @@ SELECT min(t)::timestamptz FROM (
     (SELECT due_at AS t FROM notifications WHERE status = 'pending' ORDER BY due_at LIMIT 1)
     UNION ALL
     (SELECT next_attempt_at FROM notification_sends WHERE status = 'pending' ORDER BY next_attempt_at LIMIT 1)
+    UNION ALL
+    (SELECT next_attempt_at FROM notification_sends WHERE status = 'delivered' ORDER BY next_attempt_at LIMIT 1)
 ) d;
 
 -- name: StillWanted :one
@@ -2363,7 +2366,7 @@ SELECT sqlc.arg(message_id)::bigint, u.id, sqlc.arg(kind)::text, d.id, sqlc.arg(
 FROM users u
 JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
-WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind)
 ON CONFLICT DO NOTHING;
 
 -- name: QueueNotificationReminders :execrows
@@ -2375,7 +2378,7 @@ WITH ending AS (
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = d.session_hash AND s.expires_at > sqlc.arg(now)::timestamptz AND s.expires_at <= sqlc.arg(ending_by)::timestamptz
       AND d.reminded_for IS DISTINCT FROM s.expires_at
-      AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+      AND u.status = 'active' AND u.kind = 'person' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind)
       AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
            OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))
     RETURNING d.id, s.user_id, s.expires_at
@@ -2397,7 +2400,7 @@ WHERE n.id IN (
         ORDER BY c.next_attempt_at LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
   AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
 RETURNING n.id, n.message_id, n.user_id, n.kind, n.device_id, n.attempts, n.send_before, d.uid, d.subscription, d.push_key_id,
-          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR sqlc.arg(everyone)::bool)
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open(sqlc.arg(access)::text, 'notifications', u.id, u.role, u.kind)
            AND (n.kind <> 'reminder' OR s.expires_at = n.send_before
                 AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
                      OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))))::bool AS allowed;
@@ -2443,3 +2446,81 @@ WITH gone AS (
 INSERT INTO notification_entries (user_id, alias_id, paused)
 SELECT user_id, sqlc.arg(alias_id)::bigint, paused FROM gone
 ON CONFLICT (user_id, alias_id) DO NOTHING;
+
+-- Features being tried out (R94, ADR 0070): who can see each.
+
+-- name: FeatureAccess :one
+SELECT access FROM feature_access WHERE feature = $1;
+
+-- name: FeatureAccesses :many
+SELECT feature, access FROM feature_access;
+
+-- name: LockFeatureAccess :one
+-- The feature's row, made with its starting choice if it has none, locked
+-- until the change is made: two admins changing it at once each see what
+-- the other left.
+INSERT INTO feature_access (feature, access) VALUES (sqlc.arg(feature)::text, sqlc.arg(start)::text)
+ON CONFLICT (feature) DO UPDATE SET feature = EXCLUDED.feature
+RETURNING access;
+
+-- name: SetFeatureAccess :exec
+UPDATE feature_access SET access = sqlc.arg(access)::text, changed_by = sqlc.arg(changed_by)::bigint, changed_at = now()
+WHERE feature = sqlc.arg(feature)::text;
+
+-- name: IsFeatureTester :one
+-- Whether an active person was chosen to try a feature.
+SELECT EXISTS (SELECT 1 FROM feature_testers t JOIN users u ON u.id = t.user_id
+               WHERE t.feature = sqlc.arg(feature)::text AND t.user_id = sqlc.arg(user_id)::bigint
+                 AND u.status = 'active' AND u.kind = 'person')::bool;
+
+-- name: FeatureTesters :many
+-- Each feature's chosen testers, by name. The trigger on users takes out
+-- anyone deactivated or deleted; the join checks again.
+SELECT t.feature, u.id, u.name, u.email FROM feature_testers t
+JOIN users u ON u.id = t.user_id AND u.status = 'active' AND u.kind = 'person'
+ORDER BY t.feature, lower(COALESCE(u.name, u.email, '')), u.id;
+
+-- name: AddFeatureTester :execrows
+-- Only an active person can be chosen: never a service account.
+INSERT INTO feature_testers (feature, user_id, added_by)
+SELECT sqlc.arg(feature)::text, u.id, sqlc.arg(added_by)::bigint FROM users u
+WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person'
+ON CONFLICT DO NOTHING;
+
+-- name: FeatureTesterExists :one
+SELECT EXISTS (SELECT 1 FROM feature_testers WHERE feature = sqlc.arg(feature)::text AND user_id = sqlc.arg(user_id)::bigint)::bool;
+
+-- name: RemoveFeatureTester :execrows
+DELETE FROM feature_testers WHERE feature = sqlc.arg(feature)::text AND user_id = sqlc.arg(user_id)::bigint;
+
+-- name: PruneFeatureAccess :execrows
+-- What's left of features no longer declared: open for good, their
+-- declaration and checks taken out.
+DELETE FROM feature_access WHERE NOT (feature = ANY (sqlc.arg(declared)::text[]));
+
+-- name: PruneFeatureTesters :execrows
+DELETE FROM feature_testers WHERE NOT (feature = ANY (sqlc.arg(declared)::text[]));
+
+-- A reminder's receipt (R93i): the push service keeps a reminder only until
+-- 20:00, and its phone hands its receipt back as it shows it. One the phone
+-- never showed is sent again the next day.
+
+-- name: SetNotificationReceipt :exec
+UPDATE notification_sends SET receipt = sqlc.arg(receipt)::bytea WHERE id = sqlc.arg(id);
+
+-- name: AwaitNotificationReceipt :exec
+-- The push service took it, and keeps it until then.
+UPDATE notification_sends SET status = 'delivered', next_attempt_at = sqlc.arg(until)::timestamptz
+WHERE id = sqlc.arg(id) AND status = 'sending';
+
+-- name: NotificationReceived :execrows
+DELETE FROM notification_sends WHERE receipt = sqlc.arg(receipt)::bytea AND kind = 'reminder';
+
+-- name: ForgetExpiredReminders :execrows
+-- Expired with no time left to send it again before its session ends.
+DELETE FROM notification_sends
+WHERE status = 'delivered' AND next_attempt_at <= sqlc.arg(now)::timestamptz AND send_before <= sqlc.arg(at)::timestamptz;
+
+-- name: RequeueExpiredReminders :execrows
+UPDATE notification_sends SET status = 'pending', receipt = NULL, next_attempt_at = sqlc.arg(at)::timestamptz
+WHERE status = 'delivered' AND next_attempt_at <= sqlc.arg(now)::timestamptz;

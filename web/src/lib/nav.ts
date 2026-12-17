@@ -2,6 +2,7 @@
 // breadcrumbs. The tree is the one source for both, so a page's breadcrumbs
 // are the same however it was reached. The Albums group's pages are the
 // person's own albums (R82), added by the menu from albums.svelte.ts.
+import type { FeatureKey } from './features.ts';
 import type { IconName } from './icons.ts';
 
 export interface Entry {
@@ -12,8 +13,8 @@ export interface Entry {
 	text: string;
 	/** R81: left out of the phone menu (still opens from a link). */
 	desktopOnly?: boolean;
-	/** R93h: only for those notifications are for; nobody else is told of it. */
-	notified?: boolean;
+	/** R94: behind a feature being tried out: only for those it's open to; nobody else is told of it. */
+	feature?: FeatureKey;
 }
 
 export interface Group {
@@ -78,7 +79,7 @@ export const groups: Group[] = [
 		href: '/account',
 		entries: [
 			{ href: '/account/profile', label: 'Profile', icon: 'profile', text: 'Who you are, who invited you, and deleting your account.' },
-			{ href: '/notifications', label: 'Notifications', icon: 'notifications', notified: true, text: 'New jobs and large events, sent to your phone or browser.' },
+			{ href: '/notifications', label: 'Notifications', icon: 'notifications', feature: 'notifications', text: 'New jobs and large events, sent to your phone or browser.' },
 			{ href: '/integrations', label: 'Integrations', icon: 'integrations', text: 'Send pages on to your own systems.' },
 			{ href: '/requests', label: 'My requests', icon: 'requests', text: 'Aliases you asked for or asked to change, and what the admins said.' },
 			{ href: '/account/invite', label: 'Invite someone', icon: 'invite', text: 'Send someone an invitation, and see the ones you sent.' }
@@ -105,14 +106,16 @@ export const groups: Group[] = [
 			{ href: '/admin/noise', label: 'Discarded noise', icon: 'noise', text: 'Turn discarding of probably-noise pages on or off, and see and restore the pages discarded in the last 7 days.' },
 			{ href: '/admin/integration-hosts', label: 'Integration addresses', icon: 'hosts', desktopOnly: true, text: 'Private hosts and ranges that integrations may reach.' },
 			{ href: '/admin/large-events', label: 'Large event settings', icon: 'largeevents', desktopOnly: true, text: 'How many Emergency pages on one job open a large event.' },
-			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, text: 'Who can use notifications, and how long after the page they are sent.' }
+			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, feature: 'notifications', text: 'How long after the page notifications are sent.' },
+			{ href: '/admin/features', label: 'Features', icon: 'features', text: 'Features being tried out, and who can see each: nobody, admins, chosen testers or everyone.' }
 		]
 	}
 ];
 
-/** The groups this person sees, with the pages they see in each. */
-export const visible = (admin: boolean, notifications: boolean): Group[] =>
-	groups.filter((g) => admin || !g.adminOnly).map((g) => ({ ...g, entries: g.entries.filter((e) => notifications || !e.notified) }));
+/** The groups this person sees, with the pages they see in each: features
+ * is what the server says is open to them (R94, /api/v1/me). */
+export const visible = (admin: boolean, features: readonly string[]): Group[] =>
+	groups.filter((g) => admin || !g.adminOnly).map((g) => ({ ...g, entries: g.entries.filter((e) => !e.feature || features.includes(e.feature)) }));
 
 /** The menu entry a path belongs to: its own, or the one above it
  * (/admin/users/7 is under Users). */

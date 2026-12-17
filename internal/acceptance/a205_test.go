@@ -25,7 +25,7 @@ func (e *env) restartNotifications() {
 	e.t.Helper()
 	old := e.notif
 	e.notif = &notify.Service{Store: old.Store, Network: old.Network, Agencies: old.Agencies, Box: old.Box, Guard: old.Guard, AppURL: old.AppURL,
-		Location: old.Location, Log: old.Log, Now: old.Now, AnyPort: true, TLS: old.TLS, EventAreas: old.EventAreas}
+		Location: old.Location, Log: old.Log, Now: old.Now, AnyPort: true, TLS: old.TLS, EventAreas: old.EventAreas, Features: old.Features}
 	if err := e.notif.Start(e.ctx); err != nil {
 		e.t.Fatal(err)
 	}

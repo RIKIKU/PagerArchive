@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
+	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/notify/pushtest"
 	"github.com/RIKIKU/PagerArchive/internal/server"
@@ -18,10 +19,11 @@ import (
 // Notifications (R93-R93i, A201-A214, ADR 0069), against a push service that
 // checks each request and decrypts it as a browser would.
 
-// audience sets who notifications are for, as an admin does (R93h).
-func (e *env) audience(who string) {
+// access sets who can see notifications, as an admin does on the Features
+// page (R93h, R94).
+func (e *env) access(who features.Access) {
 	e.t.Helper()
-	e.done(e.admin, http.MethodPut, "/api/v1/admin/notifications", notify.Settings{DelayMinutes: 1, Audience: who})
+	e.done(e.admin, http.MethodPut, "/api/v1/admin/features/"+features.Notifications, server.FeatureChange{Access: who})
 }
 
 // pushes starts the push service; every request in the test has to be right.
@@ -30,7 +32,7 @@ func (e *env) audience(who string) {
 func (e *env) pushes() *pushtest.Server {
 	e.t.Helper()
 	e.clocked()
-	e.audience(notify.AudienceEveryone)
+	e.access(features.Everyone)
 	s := pushtest.New()
 	e.notif.TLS = s.TLS()
 	e.t.Cleanup(func() {
@@ -358,7 +360,7 @@ func TestA203NotificationDelay(t *testing.T) {
 
 	// The admin's setting: 1 to 60, for pages from now on.
 	set := func(m *member, n any) int {
-		code, _ := m.call(http.MethodPut, "/api/v1/admin/notifications", map[string]any{"delay_minutes": n, "audience": "everyone"}, nil)
+		code, _ := m.call(http.MethodPut, "/api/v1/admin/notifications", map[string]any{"delay_minutes": n}, nil)
 		return code
 	}
 	for _, n := range []any{0, -1, 61, 1.5, "1"} {

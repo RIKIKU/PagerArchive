@@ -20,6 +20,9 @@ type content struct {
 	// Tag is the same for the same notification, so a second copy replaces
 	// the first rather than showing beside it.
 	Tag string `json:"tag"`
+	// Receipt, on a reminder only, is handed back by the phone as it shows it
+	// (R93i).
+	Receipt string `json:"receipt,omitempty"`
 }
 
 func (c content) json() ([]byte, error) { return json.Marshal(c) }

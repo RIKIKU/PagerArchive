@@ -46,6 +46,28 @@ func (q *Queries) ActiveClientByKeyHash(ctx context.Context, keyHash []byte) (st
 	return id, err
 }
 
+const addFeatureTester = `-- name: AddFeatureTester :execrows
+INSERT INTO feature_testers (feature, user_id, added_by)
+SELECT $1::text, u.id, $2::bigint FROM users u
+WHERE u.id = $3::bigint AND u.status = 'active' AND u.kind = 'person'
+ON CONFLICT DO NOTHING
+`
+
+type AddFeatureTesterParams struct {
+	Feature string
+	AddedBy int64
+	UserID  int64
+}
+
+// Only an active person can be chosen: never a service account.
+func (q *Queries) AddFeatureTester(ctx context.Context, arg AddFeatureTesterParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addFeatureTester, arg.Feature, arg.AddedBy, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addIntegrationAliases = `-- name: AddIntegrationAliases :exec
 INSERT INTO integration_aliases (integration_id, alias_id)
 SELECT $1::bigint, unnest($2::bigint[])
@@ -1066,6 +1088,22 @@ func (q *Queries) AllIntegrationSecrets(ctx context.Context) ([]AllIntegrationSe
 	return items, nil
 }
 
+const awaitNotificationReceipt = `-- name: AwaitNotificationReceipt :exec
+UPDATE notification_sends SET status = 'delivered', next_attempt_at = $1::timestamptz
+WHERE id = $2 AND status = 'sending'
+`
+
+type AwaitNotificationReceiptParams struct {
+	Until time.Time
+	ID    int64
+}
+
+// The push service took it, and keeps it until then.
+func (q *Queries) AwaitNotificationReceipt(ctx context.Context, arg AwaitNotificationReceiptParams) error {
+	_, err := q.db.Exec(ctx, awaitNotificationReceipt, arg.Until, arg.ID)
+	return err
+}
+
 const backfillNoise = `-- name: BackfillNoise :execrows
 UPDATE messages m SET probably_noise = true
 WHERE m.sent_at >= $1::timestamptz AND m.sent_at < $2::timestamptz
@@ -1358,16 +1396,16 @@ WHERE n.id IN (
         ORDER BY c.next_attempt_at LIMIT $2::int FOR UPDATE SKIP LOCKED)
   AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
 RETURNING n.id, n.message_id, n.user_id, n.kind, n.device_id, n.attempts, n.send_before, d.uid, d.subscription, d.push_key_id,
-          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR $3::bool)
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open($3::text, 'notifications', u.id, u.role, u.kind)
            AND (n.kind <> 'reminder' OR s.expires_at = n.send_before
                 AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
                      OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))))::bool AS allowed
 `
 
 type ClaimNotificationSendsParams struct {
-	Now      time.Time
-	MaxRows  int32
-	Everyone bool
+	Now     time.Time
+	MaxRows int32
+	Access  string
 }
 
 type ClaimNotificationSendsRow struct {
@@ -1389,7 +1427,7 @@ type ClaimNotificationSendsRow struct {
 // only if the app hasn't been opened since (the session ends when it did)
 // and something is still turned on.
 func (q *Queries) ClaimNotificationSends(ctx context.Context, arg ClaimNotificationSendsParams) ([]ClaimNotificationSendsRow, error) {
-	rows, err := q.db.Query(ctx, claimNotificationSends, arg.Now, arg.MaxRows, arg.Everyone)
+	rows, err := q.db.Query(ctx, claimNotificationSends, arg.Now, arg.MaxRows, arg.Access)
 	if err != nil {
 		return nil, err
 	}
@@ -1688,13 +1726,13 @@ func (q *Queries) CountMessagesToReparse(ctx context.Context, pattern string) (i
 const countNotificationDevices = `-- name: CountNotificationDevices :one
 SELECT count(*)::bigint FROM notification_devices d
 JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
-JOIN users u ON u.id = s.user_id AND u.status = 'active' AND (u.role = 'admin' OR $1::bool)
+JOIN users u ON u.id = s.user_id AND u.status = 'active' AND feature_open($1::text, 'notifications', u.id, u.role, u.kind)
 `
 
 // Devices turned on by people who can still sign in and whom notifications
 // are for (R93h), for the metrics.
-func (q *Queries) CountNotificationDevices(ctx context.Context, everyone bool) (int64, error) {
-	row := q.db.QueryRow(ctx, countNotificationDevices, everyone)
+func (q *Queries) CountNotificationDevices(ctx context.Context, access string) (int64, error) {
+	row := q.db.QueryRow(ctx, countNotificationDevices, access)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -3195,6 +3233,104 @@ func (q *Queries) ExportAliases(ctx context.Context) ([]ExportAliasesRow, error)
 	return items, nil
 }
 
+const featureAccess = `-- name: FeatureAccess :one
+
+SELECT access FROM feature_access WHERE feature = $1
+`
+
+// Features being tried out (R94, ADR 0070): who can see each.
+func (q *Queries) FeatureAccess(ctx context.Context, feature string) (string, error) {
+	row := q.db.QueryRow(ctx, featureAccess, feature)
+	var access string
+	err := row.Scan(&access)
+	return access, err
+}
+
+const featureAccesses = `-- name: FeatureAccesses :many
+SELECT feature, access FROM feature_access
+`
+
+type FeatureAccessesRow struct {
+	Feature string
+	Access  string
+}
+
+func (q *Queries) FeatureAccesses(ctx context.Context) ([]FeatureAccessesRow, error) {
+	rows, err := q.db.Query(ctx, featureAccesses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FeatureAccessesRow
+	for rows.Next() {
+		var i FeatureAccessesRow
+		if err := rows.Scan(&i.Feature, &i.Access); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const featureTesterExists = `-- name: FeatureTesterExists :one
+SELECT EXISTS (SELECT 1 FROM feature_testers WHERE feature = $1::text AND user_id = $2::bigint)::bool
+`
+
+type FeatureTesterExistsParams struct {
+	Feature string
+	UserID  int64
+}
+
+func (q *Queries) FeatureTesterExists(ctx context.Context, arg FeatureTesterExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, featureTesterExists, arg.Feature, arg.UserID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const featureTesters = `-- name: FeatureTesters :many
+SELECT t.feature, u.id, u.name, u.email FROM feature_testers t
+JOIN users u ON u.id = t.user_id AND u.status = 'active' AND u.kind = 'person'
+ORDER BY t.feature, lower(COALESCE(u.name, u.email, '')), u.id
+`
+
+type FeatureTestersRow struct {
+	Feature string
+	ID      int64
+	Name    *string
+	Email   *string
+}
+
+// Each feature's chosen testers, by name. The trigger on users takes out
+// anyone deactivated or deleted; the join checks again.
+func (q *Queries) FeatureTesters(ctx context.Context) ([]FeatureTestersRow, error) {
+	rows, err := q.db.Query(ctx, featureTesters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FeatureTestersRow
+	for rows.Next() {
+		var i FeatureTestersRow
+		if err := rows.Scan(
+			&i.Feature,
+			&i.ID,
+			&i.Name,
+			&i.Email,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findDuplicate = `-- name: FindDuplicate :one
 SELECT id, sent_at
 FROM messages
@@ -3386,6 +3522,25 @@ func (q *Queries) FirstReceptions(ctx context.Context) ([]time.Time, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const forgetExpiredReminders = `-- name: ForgetExpiredReminders :execrows
+DELETE FROM notification_sends
+WHERE status = 'delivered' AND next_attempt_at <= $1::timestamptz AND send_before <= $2::timestamptz
+`
+
+type ForgetExpiredRemindersParams struct {
+	Now time.Time
+	At  time.Time
+}
+
+// Expired with no time left to send it again before its session ends.
+func (q *Queries) ForgetExpiredReminders(ctx context.Context, arg ForgetExpiredRemindersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetExpiredReminders, arg.Now, arg.At)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const forgetImportSourceID = `-- name: ForgetImportSourceID :exec
@@ -4280,6 +4435,25 @@ func (q *Queries) InviteTree(ctx context.Context, arg InviteTreeParams) ([]Invit
 		return nil, err
 	}
 	return items, nil
+}
+
+const isFeatureTester = `-- name: IsFeatureTester :one
+SELECT EXISTS (SELECT 1 FROM feature_testers t JOIN users u ON u.id = t.user_id
+               WHERE t.feature = $1::text AND t.user_id = $2::bigint
+                 AND u.status = 'active' AND u.kind = 'person')::bool
+`
+
+type IsFeatureTesterParams struct {
+	Feature string
+	UserID  int64
+}
+
+// Whether an active person was chosen to try a feature.
+func (q *Queries) IsFeatureTester(ctx context.Context, arg IsFeatureTesterParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isFeatureTester, arg.Feature, arg.UserID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const jobAreas = `-- name: JobAreas :many
@@ -5369,6 +5543,27 @@ func (q *Queries) LockCapcode(ctx context.Context, capcode string) error {
 	return err
 }
 
+const lockFeatureAccess = `-- name: LockFeatureAccess :one
+INSERT INTO feature_access (feature, access) VALUES ($1::text, $2::text)
+ON CONFLICT (feature) DO UPDATE SET feature = EXCLUDED.feature
+RETURNING access
+`
+
+type LockFeatureAccessParams struct {
+	Feature string
+	Start   string
+}
+
+// The feature's row, made with its starting choice if it has none, locked
+// until the change is made: two admins changing it at once each see what
+// the other left.
+func (q *Queries) LockFeatureAccess(ctx context.Context, arg LockFeatureAccessParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockFeatureAccess, arg.Feature, arg.Start)
+	var access string
+	err := row.Scan(&access)
+	return access, err
+}
+
 const lockInvitation = `-- name: LockInvitation :one
 SELECT id, email, email_key, invited_by, first_admin, reactivates, authentik_id, status, created_at, expires_at, used_by, used_at, cancelled_at, resent_at, link_lost_at, cleared_at FROM invitations WHERE id = $1 FOR UPDATE
 `
@@ -6378,6 +6573,8 @@ SELECT min(t)::timestamptz FROM (
     (SELECT due_at AS t FROM notifications WHERE status = 'pending' ORDER BY due_at LIMIT 1)
     UNION ALL
     (SELECT next_attempt_at FROM notification_sends WHERE status = 'pending' ORDER BY next_attempt_at LIMIT 1)
+    UNION ALL
+    (SELECT next_attempt_at FROM notification_sends WHERE status = 'delivered' ORDER BY next_attempt_at LIMIT 1)
 ) d
 `
 
@@ -6497,6 +6694,18 @@ func (q *Queries) NotificationPage(ctx context.Context, id int64) (NotificationP
 		&i.Locality,
 	)
 	return i, err
+}
+
+const notificationReceived = `-- name: NotificationReceived :execrows
+DELETE FROM notification_sends WHERE receipt = $1::bytea AND kind = 'reminder'
+`
+
+func (q *Queries) NotificationReceived(ctx context.Context, receipt []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, notificationReceived, receipt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const notificationRemovals = `-- name: NotificationRemovals :many
@@ -6678,6 +6887,32 @@ func (q *Queries) PruneDeliveries(ctx context.Context, before time.Time) (int64,
 	return result.RowsAffected(), nil
 }
 
+const pruneFeatureAccess = `-- name: PruneFeatureAccess :execrows
+DELETE FROM feature_access WHERE NOT (feature = ANY ($1::text[]))
+`
+
+// What's left of features no longer declared: open for good, their
+// declaration and checks taken out.
+func (q *Queries) PruneFeatureAccess(ctx context.Context, declared []string) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneFeatureAccess, declared)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneFeatureTesters = `-- name: PruneFeatureTesters :execrows
+DELETE FROM feature_testers WHERE NOT (feature = ANY ($1::text[]))
+`
+
+func (q *Queries) PruneFeatureTesters(ctx context.Context, declared []string) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneFeatureTesters, declared)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pushKeys = `-- name: PushKeys :many
 
 SELECT id, uid, public_key, private_key, created_at FROM push_keys ORDER BY id DESC
@@ -6761,7 +6996,7 @@ WHERE m.id = $2::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.a
   AND m.sent_at > $3::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
               JOIN users u ON u.id = s.user_id
-              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND (u.role = 'admin' OR $4::bool))
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open($4::text, 'notifications', u.id, u.role, u.kind))
   AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                   WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
 ON CONFLICT DO NOTHING
@@ -6771,20 +7006,21 @@ type QueueJobNotificationsParams struct {
 	DueAt     time.Time
 	MessageID int64
 	After     time.Time
-	Everyone  bool
+	Access    string
 }
 
 // A newly stored page's notifications, in its ingest transaction: one for
 // each person with a device turned on whose list has the page's alias or
 // capcode, unpaused, and who hasn't been told of its job. Emergency pages
-// only, to a capcode with an alias. Only those notifications are for (R93h),
-// here and in each query below that has "everyone".
+// only, to a capcode with an alias. Only those the notifications feature is open to
+// (R93h, R94), here and in each query below that calls feature_open: access
+// is the feature's, as features.Gate.Access read it.
 func (q *Queries) QueueJobNotifications(ctx context.Context, arg QueueJobNotificationsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, queueJobNotifications,
 		arg.DueAt,
 		arg.MessageID,
 		arg.After,
-		arg.Everyone,
+		arg.Access,
 	)
 	if err != nil {
 		return 0, err
@@ -6796,7 +7032,7 @@ const queueLargeEventNotifications = `-- name: QueueLargeEventNotifications :exe
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT $1::bigint, p.user_id, 'large_event', $2::timestamptz
 FROM notification_settings p
-JOIN users u ON u.id = p.user_id AND u.status = 'active' AND (u.role = 'admin' OR $3::bool)
+JOIN users u ON u.id = p.user_id AND u.status = 'active' AND feature_open($3::text, 'notifications', u.id, u.role, u.kind)
 JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
 WHERE p.large_events
@@ -6806,12 +7042,12 @@ ON CONFLICT DO NOTHING
 type QueueLargeEventNotificationsParams struct {
 	MessageID int64
 	DueAt     time.Time
-	Everyone  bool
+	Access    string
 }
 
 // A large event that has just opened, carried by the page that opened it.
 func (q *Queries) QueueLargeEventNotifications(ctx context.Context, arg QueueLargeEventNotificationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, queueLargeEventNotifications, arg.MessageID, arg.DueAt, arg.Everyone)
+	result, err := q.db.Exec(ctx, queueLargeEventNotifications, arg.MessageID, arg.DueAt, arg.Access)
 	if err != nil {
 		return 0, err
 	}
@@ -6824,7 +7060,7 @@ WITH ending AS (
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = d.session_hash AND s.expires_at > $1::timestamptz AND s.expires_at <= $2::timestamptz
       AND d.reminded_for IS DISTINCT FROM s.expires_at
-      AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR $3::bool)
+      AND u.status = 'active' AND u.kind = 'person' AND feature_open($3::text, 'notifications', u.id, u.role, u.kind)
       AND (EXISTS (SELECT 1 FROM notification_settings p WHERE p.user_id = u.id AND p.large_events)
            OR EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = u.id AND NOT e.paused))
     RETURNING d.id, s.user_id, s.expires_at
@@ -6837,14 +7073,14 @@ ON CONFLICT DO NOTHING
 type QueueNotificationRemindersParams struct {
 	Now      time.Time
 	EndingBy time.Time
-	Everyone bool
+	Access   string
 }
 
 // R93i: one reminder for each device whose session ends by a time, unless
 // it's had one for that end. Only for someone who'd miss something: large
 // events, or an unpaused entry.
 func (q *Queries) QueueNotificationReminders(ctx context.Context, arg QueueNotificationRemindersParams) (int64, error) {
-	result, err := q.db.Exec(ctx, queueNotificationReminders, arg.Now, arg.EndingBy, arg.Everyone)
+	result, err := q.db.Exec(ctx, queueNotificationReminders, arg.Now, arg.EndingBy, arg.Access)
 	if err != nil {
 		return 0, err
 	}
@@ -7468,6 +7704,23 @@ func (q *Queries) RemoveExpiredDiscarded(ctx context.Context, arg RemoveExpiredD
 	return result.RowsAffected(), nil
 }
 
+const removeFeatureTester = `-- name: RemoveFeatureTester :execrows
+DELETE FROM feature_testers WHERE feature = $1::text AND user_id = $2::bigint
+`
+
+type RemoveFeatureTesterParams struct {
+	Feature string
+	UserID  int64
+}
+
+func (q *Queries) RemoveFeatureTester(ctx context.Context, arg RemoveFeatureTesterParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeFeatureTester, arg.Feature, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeFromAlbum = `-- name: RemoveFromAlbum :execrows
 DELETE FROM album_messages am
 USING albums a
@@ -7627,6 +7880,24 @@ type RequestReparseParams struct {
 func (q *Queries) RequestReparse(ctx context.Context, arg RequestReparseParams) error {
 	_, err := q.db.Exec(ctx, requestReparse, arg.CapcodePattern, arg.Reason)
 	return err
+}
+
+const requeueExpiredReminders = `-- name: RequeueExpiredReminders :execrows
+UPDATE notification_sends SET status = 'pending', receipt = NULL, next_attempt_at = $1::timestamptz
+WHERE status = 'delivered' AND next_attempt_at <= $2::timestamptz
+`
+
+type RequeueExpiredRemindersParams struct {
+	At  time.Time
+	Now time.Time
+}
+
+func (q *Queries) RequeueExpiredReminders(ctx context.Context, arg RequeueExpiredRemindersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requeueExpiredReminders, arg.At, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resendInvitation = `-- name: ResendInvitation :exec
@@ -8344,7 +8615,7 @@ SELECT $1::bigint, u.id, $2::text, d.id, $3::timestamptz, $4::timestamptz
 FROM users u
 JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
 JOIN notification_devices d ON d.session_hash = s.token_hash
-WHERE u.id = $5::bigint AND u.status = 'active' AND u.kind = 'person' AND (u.role = 'admin' OR $6::bool)
+WHERE u.id = $5::bigint AND u.status = 'active' AND u.kind = 'person' AND feature_open($6::text, 'notifications', u.id, u.role, u.kind)
 ON CONFLICT DO NOTHING
 `
 
@@ -8354,7 +8625,7 @@ type SendNotificationParams struct {
 	At         time.Time
 	SendBefore time.Time
 	UserID     int64
-	Everyone   bool
+	Access     string
 }
 
 // One delivery for each of the person's devices, checked now: an active
@@ -8366,7 +8637,7 @@ func (q *Queries) SendNotification(ctx context.Context, arg SendNotificationPara
 		arg.At,
 		arg.SendBefore,
 		arg.UserID,
-		arg.Everyone,
+		arg.Access,
 	)
 	if err != nil {
 		return 0, err
@@ -8579,6 +8850,22 @@ func (q *Queries) SetClientVersion(ctx context.Context, arg SetClientVersionPara
 	return err
 }
 
+const setFeatureAccess = `-- name: SetFeatureAccess :exec
+UPDATE feature_access SET access = $1::text, changed_by = $2::bigint, changed_at = now()
+WHERE feature = $3::text
+`
+
+type SetFeatureAccessParams struct {
+	Access    string
+	ChangedBy int64
+	Feature   string
+}
+
+func (q *Queries) SetFeatureAccess(ctx context.Context, arg SetFeatureAccessParams) error {
+	_, err := q.db.Exec(ctx, setFeatureAccess, arg.Access, arg.ChangedBy, arg.Feature)
+	return err
+}
+
 const setIntegrationSecrets = `-- name: SetIntegrationSecrets :exec
 UPDATE integrations SET secrets = $2 WHERE id = $1
 `
@@ -8710,6 +8997,24 @@ type SetMessageLocalityParams struct {
 // none. Unchanged rows aren't written, so its job isn't counted again.
 func (q *Queries) SetMessageLocality(ctx context.Context, arg SetMessageLocalityParams) error {
 	_, err := q.db.Exec(ctx, setMessageLocality, arg.ID, arg.Locality)
+	return err
+}
+
+const setNotificationReceipt = `-- name: SetNotificationReceipt :exec
+
+UPDATE notification_sends SET receipt = $1::bytea WHERE id = $2
+`
+
+type SetNotificationReceiptParams struct {
+	Receipt []byte
+	ID      int64
+}
+
+// A reminder's receipt (R93i): the push service keeps a reminder only until
+// 20:00, and its phone hands its receipt back as it shows it. One the phone
+// never showed is sent again the next day.
+func (q *Queries) SetNotificationReceipt(ctx context.Context, arg SetNotificationReceiptParams) error {
+	_, err := q.db.Exec(ctx, setNotificationReceipt, arg.Receipt, arg.ID)
 	return err
 }
 

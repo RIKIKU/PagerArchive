@@ -18,7 +18,7 @@ PagerArchive can go on your phone's home screen and open like an app, full scree
 
 PagerArchive can tell your phone about new jobs for the brigades you choose, and about large events. **They're sent a minute late on purpose** (your admin may have set longer), so don't rely on them for turnout: use your pager or your brigade's alerting app.
 
-**No Notifications in your menu?** They're off for everyone but admins until an admin of your PagerArchive opens them to everyone.
+**No Notifications in your menu?** They're being tried out, so only some people have them until an admin of your PagerArchive opens them to everyone.
 
 1. Open **Account → Notifications**.
 2. Tap **Add** and look up a brigade by its capcode, name or agency. Each shows about how many a day it would have sent last week. Add as many as you like, then **Done**.

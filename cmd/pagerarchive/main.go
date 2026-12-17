@@ -36,6 +36,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/authentik"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
 	"github.com/RIKIKU/PagerArchive/internal/events"
+	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/geocode"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
@@ -464,11 +465,19 @@ func serve(stderr io.Writer) error {
 	}
 	go integ.Run(ctx)
 
+	// Features being tried out (R94, ADR 0070): what's left of one no longer
+	// declared goes. A failure only leaves it there for the next start.
+	gate := &features.Gate{Store: st, Log: log}
+	if err := gate.Prune(ctx); err != nil {
+		log.Warn("features no longer being tried out", "error", store.SafeError(err))
+	}
+
 	// Notifications (R93-R93i, ADR 0069), with the same secrets key, and off
 	// without it. They run once the server has its areas, below.
 	notif := &notify.Service{
 		Store: st, Network: net, Agencies: set.Agencies, Box: box, Guard: &integrations.Guard{}, AppURL: auth.appURL,
 		Location: loc, Log: log, Now: time.Now,
+		Features: gate,
 	}
 	if err := notif.Start(ctx); err != nil {
 		return fmt.Errorf("notifications: %w", err)
@@ -591,6 +600,7 @@ func serve(stderr io.Writer) error {
 		Stations:              stationMatcher,
 		Integrations:          integ,
 		Notifications:         notif,
+		Features:              gate,
 		MetricsToken:          os.Getenv("METRICS_TOKEN"),
 		Locks:                 locks,
 		Version:               version,

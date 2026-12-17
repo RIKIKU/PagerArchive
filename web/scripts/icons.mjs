@@ -104,7 +104,9 @@ const icons = {
 	late: 'clock',
 	check: 'check',
 	share: 'share-2',
-	homescreen: 'square-plus'
+	homescreen: 'square-plus',
+	// R94: features being tried out, in Administration.
+	features: 'flask'
 };
 
 const version = JSON.parse(readFileSync(`${pkg}package.json`, 'utf8')).version;

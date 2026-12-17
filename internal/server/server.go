@@ -23,6 +23,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
 	"github.com/RIKIKU/PagerArchive/internal/decoder"
+	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
@@ -120,6 +121,8 @@ type Server struct {
 	Integrations *integrations.Service
 	// Notifications sends to people's phones and browsers (R93-R93i).
 	Notifications *notify.Service
+	// Features says who can see each feature being tried out (R94); nil: nobody.
+	Features *features.Gate
 	// MetricsToken guards /metrics ("" turns it off); Locks counts locked
 	// accounts for it (nil leaves that metric out) (R52).
 	MetricsToken string
@@ -188,6 +191,8 @@ func (s *Server) Handler() http.Handler {
 	handle("GET /auth/powershell", http.HandlerFunc(s.powershellSettings))
 	handle("POST /auth/first-admin", http.HandlerFunc(s.firstAdmin))
 	handle("GET /metrics", http.HandlerFunc(s.metrics))
+	// R93i: a phone showed a reminder. No session: it mustn't renew one.
+	handle("POST /api/v1/notifications/received", http.HandlerFunc(s.notificationReceived))
 	// The app says its name, so a receiving client can tell it has reached
 	// PagerArchive and not another app (R15a, ADR 0065). Nothing more: no
 	// version, no state.
@@ -541,17 +546,22 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"GET /api/v1/admin/integration-hosts":               s.adminOnly(s.getAllowList),
 		"PUT /api/v1/admin/integration-hosts":               s.adminOnly(s.putAllowList),
 		// Notifications (R93-R93i, ADR 0069).
-		"GET /api/v1/notifications":                 s.notified(s.getNotifications),
-		"GET /api/v1/notifications/search":          s.notified(s.searchNotifications),
-		"POST /api/v1/notifications/entries":        s.notified(s.addNotification),
-		"PATCH /api/v1/notifications/entries/{id}":  s.notified(s.pauseNotification),
-		"DELETE /api/v1/notifications/entries/{id}": s.notified(s.removeNotification),
-		"PUT /api/v1/notifications/large-events":    s.notified(s.putLargeEventNotifications),
-		"PUT /api/v1/notifications/device":          s.notified(s.putNotificationDevice),
-		"DELETE /api/v1/notifications/device":       s.notified(s.deleteNotificationDevice),
-		"DELETE /api/v1/notifications/removed":      s.notified(s.clearNotificationRemovals),
-		"GET /api/v1/admin/notifications":           s.notifySettings(s.getNotificationSettings),
-		"PUT /api/v1/admin/notifications":           s.notifySettings(s.putNotificationSettings),
+		"GET /api/v1/notifications":                 s.feature(features.Notifications, s.getNotifications),
+		"GET /api/v1/notifications/search":          s.feature(features.Notifications, s.searchNotifications),
+		"POST /api/v1/notifications/entries":        s.feature(features.Notifications, s.addNotification),
+		"PATCH /api/v1/notifications/entries/{id}":  s.feature(features.Notifications, s.pauseNotification),
+		"DELETE /api/v1/notifications/entries/{id}": s.feature(features.Notifications, s.removeNotification),
+		"PUT /api/v1/notifications/large-events":    s.feature(features.Notifications, s.putLargeEventNotifications),
+		"PUT /api/v1/notifications/device":          s.feature(features.Notifications, s.putNotificationDevice),
+		"DELETE /api/v1/notifications/device":       s.feature(features.Notifications, s.deleteNotificationDevice),
+		"DELETE /api/v1/notifications/removed":      s.feature(features.Notifications, s.clearNotificationRemovals),
+		"GET /api/v1/admin/notifications":           s.featureAdmin(features.Notifications, s.getNotificationSettings),
+		"PUT /api/v1/admin/notifications":           s.featureAdmin(features.Notifications, s.putNotificationSettings),
+		// Features being tried out (R94, ADR 0070).
+		"GET /api/v1/admin/features":                       s.adminOnly(s.getFeatures),
+		"PUT /api/v1/admin/features/{key}":                 s.adminOnly(s.putFeature),
+		"PUT /api/v1/admin/features/{key}/testers/{id}":    s.adminOnly(s.putFeatureTester),
+		"DELETE /api/v1/admin/features/{key}/testers/{id}": s.adminOnly(s.deleteFeatureTester),
 		// Aliases in the browser (R53-R58, ADR 0007).
 		"GET /api/v1/templates":                          s.listTemplates,
 		"GET /api/v1/alias-requests":                     s.myRequests,

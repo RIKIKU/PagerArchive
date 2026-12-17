@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/RIKIKU/PagerArchive/internal/accounts"
+	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/notify/pushtest"
 	"github.com/RIKIKU/PagerArchive/internal/store"
@@ -37,17 +38,18 @@ func sameAnswer(a string) string {
 }
 
 // A213. Who notifications are for: admins only, until one opens them to
-// everyone.
+// everyone on the Features page (R93h, R94).
 func TestA213NotificationAudience(t *testing.T) {
 	e := setup(t)
 	s := e.pushes()
-	// As a new install has it: nobody has set anything.
-	if _, err := e.st.Pool.Exec(e.ctx, `DELETE FROM settings WHERE key LIKE 'notification%'`); err != nil {
+	// As a new install has it: nobody has set anything, so the feature is at
+	// its declaration's Admins (R94).
+	if _, err := e.st.Pool.Exec(e.ctx, `DELETE FROM settings WHERE key LIKE 'notification%'; DELETE FROM feature_access`); err != nil {
 		t.Fatal(err)
 	}
 	const settings = "/api/v1/admin/notifications"
 	var set notify.Settings
-	if code, _ := e.admin.call(http.MethodGet, settings, nil, &set); code != http.StatusOK || set != (notify.Settings{DelayMinutes: 1, Audience: notify.AudienceAdmins}) {
+	if code, _ := e.admin.call(http.MethodGet, settings, nil, &set); code != http.StatusOK || set != (notify.Settings{DelayMinutes: 1}) {
 		t.Fatalf("a new install's settings: %d %+v", code, set)
 	}
 
@@ -73,7 +75,7 @@ func TestA213NotificationAudience(t *testing.T) {
 			{http.MethodDelete, "/api/v1/notifications/device", nil},
 			{http.MethodDelete, "/api/v1/notifications/removed", nil},
 			{http.MethodGet, settings, nil},
-			{http.MethodPut, settings, notify.Settings{DelayMinutes: 5, Audience: notify.AudienceEveryone}},
+			{http.MethodPut, settings, notify.Settings{DelayMinutes: 5}},
 		} {
 			got, want := sameAnswer(m.answer(r.method, r.path, r.body)), sameAnswer(m.answer(r.method, "/api/v1/there-is-no-such-thing", r.body))
 			if got != want || !strings.HasPrefix(got, "404 ") {
@@ -101,7 +103,7 @@ func TestA213NotificationAudience(t *testing.T) {
 	bot(settings, http.StatusOK)
 
 	// Admins have them.
-	if me := e.admin.answer(http.MethodGet, "/api/v1/me", nil); !strings.Contains(me, `"notifications":true`) {
+	if me := e.admin.answer(http.MethodGet, "/api/v1/me", nil); !strings.Contains(me, `"features":["notifications"]`) {
 		t.Errorf("an admin's account says %s", me)
 	}
 	second := e.newMember("second-admin@example.com", accounts.RoleAdmin, e.admin)
@@ -121,13 +123,8 @@ func TestA213NotificationAudience(t *testing.T) {
 	want("an admin, admins only", adminPhone, 1)
 
 	// Opened to everyone, at once.
-	for _, bad := range []any{map[string]any{"delay_minutes": 1}, notify.Settings{DelayMinutes: 1, Audience: "nobody"}} {
-		if code, _ := e.admin.call(http.MethodPut, settings, bad, nil); code != http.StatusUnprocessableEntity {
-			t.Errorf("setting %v: %d, want 422", bad, code)
-		}
-	}
-	e.audience(notify.AudienceEveryone)
-	if me := e.user.answer(http.MethodGet, "/api/v1/me", nil); !strings.Contains(me, `"notifications":true`) {
+	e.access(features.Everyone)
+	if me := e.user.answer(http.MethodGet, "/api/v1/me", nil); !strings.Contains(me, `"features":["notifications"]`) {
 		t.Errorf("for everyone, a user's account says %s", me)
 	}
 	if code, _ := e.user.call(http.MethodGet, settings, nil, nil); code != http.StatusForbidden {
@@ -151,17 +148,17 @@ func TestA213NotificationAudience(t *testing.T) {
 	// Back to admins only, while one waits out its delay, and while one
 	// waits to be tried again.
 	fire()
-	e.audience(notify.AudienceAdmins)
+	e.access(features.Admins)
 	e.after(2 * time.Minute)
 	want("a user, closed during the delay", phone, 1)
 	want("an admin, closed during the delay", adminPhone, 3)
 	hidden("closed again", e.user)
 	devices("2")
-	e.audience(notify.AudienceEveryone)
+	e.access(features.Everyone)
 	s.Answer(unavailable)
 	fire()
 	e.after(time.Minute + time.Second)
-	e.audience(notify.AudienceAdmins)
+	e.access(features.Admins)
 	s.Answer(nil)
 	e.after(time.Minute)
 	want("a user, closed before another try", phone, 1)
@@ -172,7 +169,7 @@ func TestA213NotificationAudience(t *testing.T) {
 	if len(e.largeEvents(e.user)) != 1 {
 		t.Fatal("no large event")
 	}
-	e.audience(notify.AudienceEveryone)
+	e.access(features.Everyone)
 	e.after(2 * time.Minute)
 	want("a user, opened after the page", phone, 1)
 
@@ -185,7 +182,7 @@ func TestA213NotificationAudience(t *testing.T) {
 	want("a user, opened again", phone, 2)
 
 	// An admin who stops being one is like anybody else.
-	e.audience(notify.AudienceAdmins)
+	e.access(features.Admins)
 	before := len(secondPhone.Got())
 	fire()
 	e.done(e.admin, http.MethodPut, fmt.Sprintf("/api/v1/admin/users/%d/role", second.id), map[string]string{"role": accounts.RoleUser})
@@ -194,11 +191,12 @@ func TestA213NotificationAudience(t *testing.T) {
 	e.after(2 * time.Minute)
 	want("no longer an admin", secondPhone, before)
 	hidden("no longer an admin", second)
-	// Anything else in the database is admins only.
-	if _, err := e.st.Pool.Exec(e.ctx, `UPDATE settings SET value = 'EVERYONE' WHERE key = 'notification_audience'`); err != nil {
+	// The setting notifications had of their own before the Features page
+	// (never released) does nothing.
+	if _, err := e.st.Pool.Exec(e.ctx, `INSERT INTO settings (key, value) VALUES ('notification_audience', 'everyone') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`); err != nil {
 		t.Fatal(err)
 	}
-	hidden("a setting it doesn't know", e.user)
+	hidden("the old setting", e.user)
 }
 
 // A214. One reminder to a device whose session is about to end, in the
@@ -212,7 +210,7 @@ func TestA214NotificationReminder(t *testing.T) {
 	}
 	e.notif.Location = melbourne
 	// The delay is for pages: a reminder doesn't wait for it.
-	e.done(e.admin, http.MethodPut, "/api/v1/admin/notifications", notify.Settings{DelayMinutes: 60, Audience: notify.AudienceEveryone})
+	e.done(e.admin, http.MethodPut, "/api/v1/admin/notifications", notify.Settings{DelayMinutes: 60})
 
 	// to moves the clock to the next time it's h:m there, and sends what's due.
 	to := func(h, m int) time.Time {
@@ -251,12 +249,56 @@ func TestA214NotificationReminder(t *testing.T) {
 		e.notifyOfAlias(m, "Station 1")
 		return m, b
 	}
+	// receipt is a phone's service worker handing back a reminder's receipt
+	// as it shows it: with no cookie, so it renews nothing (R93i).
+	receipt := func(r string) string {
+		t.Helper()
+		resp, err := http.Post(e.url+"/api/v1/notifications/received", "application/json", strings.NewReader(`{"receipt":"`+r+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Sprint(resp.StatusCode, " ", string(b))
+	}
+	handed := map[string]bool{}
+	// shown is b showing every reminder it has had, as a phone that's on
+	// does.
+	shown := func(b *pushtest.Browser) {
+		t.Helper()
+		for _, m := range b.Got() {
+			if m.Receipt != "" && !handed[m.Receipt] {
+				handed[m.Receipt] = true
+				if got := receipt(m.Receipt); !strings.HasPrefix(got, "204 ") {
+					t.Errorf("a reminder's receipt: %s", got)
+				}
+			}
+		}
+	}
+	// want counts what a phone that's on has shown.
 	want := func(what string, b *pushtest.Browser, n int) {
 		t.Helper()
 		if got := len(b.Got()); got != n {
 			t.Errorf("%s: %d sent, want %d", what, got, n)
 		}
+		shown(b)
 	}
+	// ttl is how long the push service was to keep the last one b had.
+	ttl := func(b *pushtest.Browser) time.Duration {
+		t.Helper()
+		got := b.Got()
+		if len(got) == 0 {
+			t.Fatal("nothing sent")
+		}
+		n, _ := strconv.Atoi(got[len(got)-1].Header.Get("TTL"))
+		return time.Duration(n) * time.Second
+	}
+	// until is how long from now to h:00 today there.
+	until := func(h int) time.Duration {
+		now := e.clock().In(melbourne)
+		return time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, melbourne).Sub(now)
+	}
+	near := func(a, b time.Duration) bool { return (a - b).Abs() < 10*time.Second }
 
 	// Three days before, once, and what it says.
 	noon := to(12, 0)
@@ -275,9 +317,20 @@ func TestA214NotificationReminder(t *testing.T) {
 		m.Body != "Open PagerArchive to keep getting notifications here. They stop on "+end.In(melbourne).Format("Monday 2 January")+"." {
 		t.Errorf("it says %+v", m)
 	}
-	// A phone that's off gets it when it's on again, until the session ends.
-	if ttl, _ := strconv.Atoi(m.Header.Get("TTL")); time.Duration(ttl)*time.Second > 3*days || time.Duration(ttl)*time.Second < 3*days-5*time.Minute {
-		t.Errorf("kept by the push service for %d s", ttl)
+	// The push service keeps it until 20:00 there, so a phone that's off
+	// until the night doesn't show it then.
+	if got := ttl(phone); !near(got, until(20)) {
+		t.Errorf("kept by the push service for %s, want until 20:00 (%s)", got, until(20))
+	}
+	// Its receipt is taken once, and says nothing else to anyone: another,
+	// or the same again, gets what a path that isn't there gets.
+	none := receipt("there-is-no-such-receipt")
+	if got := receipt(m.Receipt + "x"); got != none || !strings.HasPrefix(got, "401 ") {
+		t.Errorf("a made-up receipt: %s, want as for no such route: %s", got, none)
+	}
+	shown(phone)
+	if got := receipt(m.Receipt); got != none {
+		t.Errorf("a receipt handed back twice: %s, want %s", got, none)
 	}
 	// Being sent one renews nothing, and it isn't sent again, restarted or not.
 	if !endsAt(plain).Equal(end) {
@@ -299,10 +352,10 @@ func TestA214NotificationReminder(t *testing.T) {
 	e.after(time.Minute)
 	want("left to run down again", phone, 2)
 	// Like a job's, it's one length, and the log has nothing of it.
-	e.done(e.admin, http.MethodPut, "/api/v1/admin/notifications", notify.Settings{DelayMinutes: 1, Audience: notify.AudienceEveryone})
+	e.done(e.admin, http.MethodPut, "/api/v1/admin/notifications", notify.Settings{DelayMinutes: 1})
 	e.heard("0100001", firePage("EX0000001"))
 	e.after(2 * time.Minute)
-	if got := phone.Got(); len(got) != 3 || got[2].Size != m.Size {
+	if got := phone.Got(); len(got) != 3 || got[2].Size != m.Size || got[2].Receipt != "" {
 		t.Errorf("a job's notification beside a reminder: %+v", got)
 	}
 	if logs := e.logs.String(); strings.Contains(logs, "about to stop") || !strings.Contains(logs, `"kind":"reminder","result":"sent"`) {
@@ -345,13 +398,13 @@ func TestA214NotificationReminder(t *testing.T) {
 	userPhone, adminPhone := e.turnOn(e.user, s), e.turnOn(e.admin, s)
 	e.notifyOfAlias(e.user, "Station 1")
 	e.notifyOfAlias(e.admin, "Station 1")
-	e.audience(notify.AudienceAdmins)
+	e.access(features.Admins)
 	ends(e.user, e.clock().Add(2*days))
 	ends(e.admin, e.clock().Add(2*days))
 	e.after(time.Minute)
 	want("a user, admins only", userPhone, 0)
 	want("an admin, admins only", adminPhone, 1)
-	e.audience(notify.AudienceEveryone)
+	e.access(features.Everyone)
 	e.after(time.Minute)
 	want("opened to everyone", userPhone, 1)
 
@@ -364,6 +417,51 @@ func TestA214NotificationReminder(t *testing.T) {
 	want("at night", nightPhone, 0)
 	to(9, 0)
 	want("in the morning", nightPhone, 1)
+
+	// A phone that's off all evening never shows it: once the push service
+	// stops keeping it, at 20:00, it's sent again at 9:00, for that day.
+	// Once it's shown, no more.
+	to(12, 0)
+	dark, darkPhone := reader("phone-off")
+	ends(dark, e.clock().Add(2*days+time.Hour))
+	e.after(time.Minute)
+	if n := len(darkPhone.Got()); n != 1 {
+		t.Errorf("a phone that's off: %d sent, want 1", n)
+	}
+	// It never showed it: its receipt is never handed back.
+	for _, m := range darkPhone.Got() {
+		handed[m.Receipt] = true
+	}
+	to(19, 59)
+	to(20, 1)
+	to(8, 59)
+	if n := len(darkPhone.Got()); n != 1 {
+		t.Errorf("a phone that was off, at night: %d sent, want 1", n)
+	}
+	to(9, 0)
+	want("a phone that was off, the next morning", darkPhone, 2)
+	if got := ttl(darkPhone); !near(got, 11*time.Hour) {
+		t.Errorf("sent again, kept by the push service for %s, want 11 h", got)
+	}
+	to(20, 1)
+	to(12, 0)
+	want("shown the second time", darkPhone, 2)
+	// A session that ends before 20:00: kept only until then, and not sent
+	// again after it.
+	early, earlyPhone := reader("ends-early")
+	ends(early, e.clock().Add(3*time.Hour))
+	e.after(time.Minute)
+	if n := len(earlyPhone.Got()); n != 1 {
+		t.Errorf("a session ending today: %d sent, want 1", n)
+	}
+	if got := ttl(earlyPhone); !near(got, 3*time.Hour-time.Minute) {
+		t.Errorf("a session ending today: kept for %s, want until it ends", got)
+	}
+	to(9, 0)
+	to(12, 0)
+	if n := len(earlyPhone.Got()); n != 1 {
+		t.Errorf("a session that has ended: %d sent, want 1", n)
+	}
 
 	// A push service that's down in the evening: tried again, but not at
 	// night, and sent once. One whose person has opened the app meanwhile, or
@@ -399,7 +497,7 @@ func TestA214NotificationReminder(t *testing.T) {
 	s.Answer(unavailable)
 	ends(cut, e.clock().Add(2*days))
 	e.after(time.Second)
-	if tag, err := e.st.Pool.Exec(e.ctx, `UPDATE notification_sends SET status = 'sending'`); err != nil || tag.RowsAffected() != 1 {
+	if tag, err := e.st.Pool.Exec(e.ctx, `UPDATE notification_sends SET status = 'sending' WHERE user_id = $1`, cut.id); err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("%d deliveries waiting (%v), want 1", tag.RowsAffected(), err)
 	}
 	s.Answer(nil)

@@ -110,10 +110,17 @@ function sql(input: string) {
 	else execFileSync('docker', ['exec', '-i', process.env.PA_E2E_DB ?? '', 'psql', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'], { input });
 }
 
-/** R93h: opens notifications to everyone, or closes them to all but admins, as they are to begin with. */
-async function notificationsFor(request: APIRequestContext, audience: 'admins' | 'everyone') {
-	const res = await request.put(`${URL}/api/v1/admin/notifications`, { headers: asRole('admin'), data: { delay_minutes: 1, audience } });
-	expect(res.status(), `notifications for ${audience}`).toBe(200);
+type Access = 'off' | 'admins' | 'testers' | 'everyone';
+
+/** R94: who can see a feature being tried out, chosen through the API as an admin. */
+async function featureFor(request: APIRequestContext, key: string, access: Access) {
+	const res = await request.put(`${URL}/api/v1/admin/features/${key}`, { headers: asRole('admin'), data: { access } });
+	expect(res.status(), `${key} for ${access}`).toBe(200);
+}
+
+/** R93h, R94: opens notifications to everyone, or closes them to all but admins, as they are to begin with. */
+async function notificationsFor(request: APIRequestContext, access: Access) {
+	await featureFor(request, 'notifications', access);
 }
 
 async function waitLive(page: Page) {
@@ -1586,7 +1593,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		await nav.getByRole('link', { name: 'Admin' }).click();
 		await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
 		const screens = admin.getByTestId('admin-screens');
-		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings', 'Notification settings']);
+		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings', 'Notification settings', 'Features']);
 		for (const [link, heading] of [
 			['Users', 'Users'],
 			['Aliases', 'Aliases'],
@@ -1601,7 +1608,8 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 			['Discarded noise', 'Discarded noise'],
 			['Integration addresses', 'Integration addresses'],
 			['Large event settings', 'Large event settings'],
-			['Notification settings', 'Notification settings']
+			['Notification settings', 'Notification settings'],
+			['Features', 'Features']
 		]) {
 			await screens.getByRole('link', { name: link }).click();
 			await expect(admin.getByRole('heading', { level: 1 })).toHaveText(heading);
@@ -9292,6 +9300,20 @@ test('A212 the service worker shows what it is sent, and tapping it opens its jo
 	});
 	await expect(page).toHaveURL(new RegExp(`/jobs/${job}\$`));
 	expect(await worker.evaluate(() => (self as unknown as { tapped: number }).tapped), 'it goes once tapped').toBe(1);
+	// R93i: a reminder's receipt is handed back once it's shown, with no
+	// cookie, so it keeps no session going; nothing else is.
+	const receipts: { body: string | null; cookie?: string }[] = [];
+	await ctx.route('**/api/v1/notifications/received', async (r) => {
+		receipts.push({ body: r.request().postData(), cookie: (await r.request().allHeaders()).cookie });
+		await r.fulfill({ status: 204 });
+	});
+	await push(JSON.stringify({ title: 'Notifications are about to stop', body: 'Open PagerArchive to keep getting notifications here.', url: '/notifications', tag: 'reminder', receipt: 'made-up-receipt' }));
+	await expect.poll(async () => (await shown()).length).toBe(4);
+	await expect.poll(() => receipts.length).toBe(1);
+	expect(receipts[0]).toEqual({ body: '{"receipt":"made-up-receipt"}', cookie: undefined });
+	await push(JSON.stringify(one));
+	await expect.poll(async () => (await shown()).length).toBe(5);
+	expect(receipts.length, 'only a reminder has a receipt').toBe(1);
 	await ctx.close();
 });
 
@@ -9323,8 +9345,69 @@ test('A212 notification settings in Administration', async ({ browser, request }
 	}
 });
 
-// A215. Who notifications are for (R93h): an admin chooses on the settings
-// page, and while it's admins only, nobody else sees a trace of them.
+// Features being tried out (R94, ADR 0070), and notifications behind one.
+
+/** axe passes, and nothing scrolls sideways. */
+async function clean(page: Page, what: string) {
+	expect(await axeOf(page), `axe: ${what}`).toEqual([]);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll: ${what}`).toBeLessThanOrEqual(0);
+}
+
+/** Notifications as the menu (More, on a phone) and the Account page list it. */
+async function notificationsListed(page: Page, phone: boolean) {
+	const me = page.waitForResponse((r) => r.url().endsWith('/api/v1/me'));
+	await page.goto('/account');
+	await (await me).finished();
+	const cards = page.locator('#main').getByRole('link');
+	await expect(cards.filter({ hasText: 'Integrations' })).toBeVisible();
+	if (phone) await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click();
+	const menu = phone ? page.getByRole('dialog', { name: 'More' }) : page.getByRole('navigation', { name: 'Main' });
+	await expect(menu.getByRole('link', { name: 'Integrations', exact: true })).toBeVisible();
+	return { menu: menu.getByRole('link', { name: 'Notifications', exact: true }), card: page.locator('.cards').getByRole('link', { name: 'Notifications' }) };
+}
+
+/** Everything on a page that answers 404, once it has settled. */
+async function wholePage(page: Page, path: string) {
+	await page.goto(path);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('404');
+	await expect(page.getByRole('searchbox').or(page.getByRole('combobox')).first()).toBeVisible();
+	return { title: await page.title(), text: await page.locator('body').innerText() };
+}
+
+/** Nothing tells page's person there are notifications: no menu entry or
+ * card, and their pages look the same as an address with no page. */
+async function noNotifications(page: Page, phone: boolean, what: string) {
+	const l = await notificationsListed(page, phone);
+	await expect(l.menu, what).toHaveCount(0);
+	await expect(l.card, what).toHaveCount(0);
+	expect(await page.locator('body').innerText(), what).not.toMatch(/notification/i);
+	const none = await wholePage(page, '/there-is-no-such-page');
+	for (const path of ['/notifications', '/admin/notifications']) expect(await wholePage(page, path), `${what}: ${path}`).toEqual(none);
+}
+
+/** page's person has notifications: listed, and their page opens. */
+async function hasNotifications(page: Page, phone: boolean, what: string) {
+	const l = await notificationsListed(page, phone);
+	await expect(l.menu, what).toBeVisible();
+	await expect(l.card, what).toBeVisible();
+	await l.menu.click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Notifications' }), what).toBeVisible();
+	await expect(page.getByText('Sent a minute late on purpose.'), what).toBeVisible();
+}
+
+/** An admin chooses who can see a feature on the Features page. */
+async function chooseAccess(admin: Page, key: string, name: string, label: 'Off' | 'Admins' | 'Chosen testers' | 'Everyone') {
+	if (!admin.url().endsWith('/admin/features')) await admin.goto('/admin/features');
+	const f = admin.getByTestId(`feature-${key}`);
+	await f.getByRole('radio', { name: label, exact: true }).check();
+	await expect(f.getByRole('status')).toHaveText(`Saved: ${name}, ${label}.`);
+	await expect(f.getByRole('radio', { name: label, exact: true })).toBeChecked();
+	return f;
+}
+
+// A215. Who notifications are for (R93h, R94): an admin chooses on the
+// Features page, and while they're for admins only, nobody else sees a trace
+// of them.
 for (const width of [1280, 375]) {
 	for (const colorScheme of ['light', 'dark'] as const) {
 		test(`A215 who notifications are for, ${width} px, ${colorScheme}`, async ({ browser, request }, info) => {
@@ -9334,82 +9417,146 @@ for (const width of [1280, 375]) {
 			await notificationsFor(request, 'admins');
 			const admin = await (await signedIn(browser, 'admin', opts)).newPage();
 			const user = await (await signedIn(browser, 'user', opts)).newPage();
-			const clean = async (page: Page, what: string) => {
-				expect(await axeOf(page), `axe: ${what}`).toEqual([]);
-				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll: ${what}`).toBeLessThanOrEqual(0);
-			};
-			/** What the menu (More, on a phone) and the Account page list. */
-			const listed = async (page: Page) => {
-				const me = page.waitForResponse((r) => r.url().endsWith('/api/v1/me'));
-				await page.goto('/account');
-				await (await me).finished();
-				const cards = page.locator('#main').getByRole('link');
-				await expect(cards.filter({ hasText: 'Integrations' })).toBeVisible();
-				if (phone) await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click();
-				const menu = phone ? page.getByRole('dialog', { name: 'More' }) : page.getByRole('navigation', { name: 'Main' });
-				await expect(menu.getByRole('link', { name: 'Integrations', exact: true })).toBeVisible();
-				return { menu: menu.getByRole('link', { name: 'Notifications', exact: true }), card: page.locator('.cards').getByRole('link', { name: 'Notifications' }) };
-			};
-			/** Everything on the page, once it has settled. */
-			const whole = async (page: Page, path: string) => {
-				await page.goto(path);
-				await expect(page.getByRole('heading', { level: 1 })).toHaveText('404');
-				await expect(page.getByRole('searchbox').or(page.getByRole('combobox')).first()).toBeVisible();
-				return { title: await page.title(), text: await page.locator('body').innerText() };
-			};
-			const closed = async () => {
-				const l = await listed(user);
-				await expect(l.menu).toHaveCount(0);
-				await expect(l.card).toHaveCount(0);
-				expect(await user.locator('body').innerText()).not.toMatch(/notification/i);
-				const none = await whole(user, '/there-is-no-such-page');
-				for (const path of ['/notifications', '/admin/notifications']) expect(await whole(user, path), path).toEqual(none);
-			};
-			const adminHasThem = async (what: string) => {
-				const l = await listed(admin);
-				await expect(l.menu, what).toBeVisible();
-				await expect(l.card, what).toBeVisible();
-				await admin.goto('/notifications');
-				await expect(admin.getByText('Sent a minute late on purpose.'), what).toBeVisible();
-			};
-			const choose = async (who: 'Admins only' | 'Everyone', said: string) => {
-				await admin.goto('/admin/notifications');
-				const save = admin.getByRole('button', { name: 'Save' });
-				await expect(save).toBeDisabled();
-				await admin.getByRole('group', { name: 'Who can use them' }).getByLabel(who).check();
-				await save.click();
-				await expect(admin.getByRole('status').filter({ hasText: `notifications are for ${said}, sent 1 minute after the page.` })).toBeVisible();
-				await expect(save).toBeDisabled();
-				await clean(admin, who);
-				await shot(admin, info, `a215-${width}-${colorScheme}-${said.replace(' ', '-')}`);
-			};
 			try {
 				// As it is to begin with.
-				await admin.goto('/admin/notifications');
-				await expect(admin.getByLabel('Admins only')).toBeChecked();
-				await clean(admin, 'the settings');
-				await shot(admin, info, `a215-${width}-${colorScheme}-settings`);
-				await adminHasThem('admins only');
-				await closed();
+				await admin.goto('/admin/features');
+				await expect(admin.getByTestId('feature-notifications').getByRole('radio', { name: 'Admins', exact: true })).toBeChecked();
+				await hasNotifications(admin, phone, 'an admin, admins only');
+				await noNotifications(user, phone, 'a user, admins only');
 
-				await choose('Everyone', 'everyone');
-				await adminHasThem('everyone');
-				const l = await listed(user);
-				await expect(l.menu).toBeVisible();
-				await expect(l.card).toBeVisible();
-				await l.menu.click();
-				await expect(user.getByRole('heading', { level: 1, name: 'Notifications' })).toBeVisible();
+				await chooseAccess(admin, 'notifications', 'Notifications', 'Everyone');
+				await clean(admin, 'everyone');
+				await hasNotifications(admin, phone, 'an admin, everyone');
+				await hasNotifications(user, phone, 'a user, everyone');
 				await expect(onOff(user, 'Large events')).not.toBeChecked();
 				await user.goto('/admin/notifications');
 				await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
 
-				await choose('Admins only', 'admins only');
-				await closed();
+				await chooseAccess(admin, 'notifications', 'Notifications', 'Admins');
+				await noNotifications(user, phone, 'a user, closed again');
 			} finally {
 				await notificationsFor(request, 'admins');
 			}
 			await admin.context().close();
 			await user.context().close();
+		});
+	}
+}
+
+// A220. Who sees a feature, in the browser, in each of its four states: an
+// admin, a chosen tester (user C) and an ordinary user, with notifications as
+// the feature. The admin chooses on the Features page, reached from
+// Administration, and picks the tester by name.
+test('A220 who sees a feature, in each of its four states', async ({ browser, request }) => {
+	test.setTimeout(240_000);
+	const opts = { viewport: { width: 1280, height: 800 } };
+	await notificationsFor(request, 'admins');
+	const admin = await (await signedIn(browser, 'admin', opts)).newPage();
+	const tester = await (await signedIn(browser, 'userC', opts)).newPage();
+	const user = await (await signedIn(browser, 'user', opts)).newPage();
+	try {
+		await admin.goto('/admin');
+		await admin.getByTestId('admin-screens').getByRole('link', { name: 'Features' }).click();
+		await expect(admin.getByRole('heading', { level: 1, name: 'Features' })).toBeVisible();
+		const f = await chooseAccess(admin, 'notifications', 'Notifications', 'Chosen testers');
+		await expect(f.getByText('Nobody chosen yet, so only admins see it.')).toBeVisible();
+		await f.getByLabel('Add a tester by name').fill('Test User C');
+		// Admins always count, so they're never offered.
+		await expect(f.getByRole('list', { name: 'People found' }).getByRole('button')).toHaveCount(1);
+		await f.getByRole('button', { name: 'Add Test User C' }).click();
+		await expect(f.getByRole('status')).toHaveText('Test User C can see Notifications now.');
+		const chosen = f.getByRole('list', { name: 'Chosen testers' }).getByRole('listitem');
+		await expect(chosen).toHaveCount(1);
+		await expect(chosen).toContainText('Test User C');
+		await f.getByLabel('Add a tester by name').fill('Test Admin');
+		await expect(f.getByText('Nobody else matches “Test Admin”.')).toBeVisible();
+		await f.getByLabel('Add a tester by name').fill('');
+
+		for (const state of ['Off', 'Admins', 'Chosen testers', 'Everyone'] as const) {
+			await chooseAccess(admin, 'notifications', 'Notifications', state);
+			const sees = { admin: state !== 'Off', tester: state === 'Chosen testers' || state === 'Everyone', user: state === 'Everyone' };
+			for (const [who, page] of [
+				['admin', admin],
+				['tester', tester],
+				['user', user]
+			] as const) {
+				const what = `${state}, the ${who}`;
+				if (sees[who]) await hasNotifications(page, false, what);
+				else await noNotifications(page, false, what);
+			}
+			// An admin has the notifications' own settings while they see them.
+			if (state === 'Off') {
+				expect(await wholePage(admin, '/admin/notifications')).toEqual(await wholePage(admin, '/there-is-no-such-page'));
+				await admin.goto('/admin');
+				await expect(admin.getByTestId('admin-screens').getByRole('link', { name: 'Notification settings' })).toHaveCount(0);
+			} else {
+				await admin.goto('/admin/notifications');
+				await expect(admin.getByRole('heading', { level: 1, name: 'Notification settings' })).toBeVisible();
+			}
+			await admin.goto('/admin/features');
+		}
+
+		// Taken off: not a tester any more.
+		const g = await chooseAccess(admin, 'notifications', 'Notifications', 'Chosen testers');
+		await g.getByRole('button', { name: 'Remove Test User C' }).click();
+		await expect(g.getByRole('status')).toHaveText("Test User C (user-c@example.test) can't see Notifications now, unless it's for everyone.");
+		await expect(g.getByText('Nobody chosen yet, so only admins see it.')).toBeVisible();
+		await noNotifications(tester, false, 'taken off');
+	} finally {
+		await notificationsFor(request, 'admins');
+		const c = (await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json()).find((u: { email: string }) => u.email === 'user-c@example.test');
+		await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${c.id}`, { headers: asRole('admin') });
+	}
+	for (const p of [admin, tester, user]) await p.context().close();
+});
+
+// A220. The Features page's look, at 1,280 and 375 px, light and dark: one
+// choice of four, each a whole target and told by a tick, not colour alone;
+// testers listed and found by name; and the page with nothing being tried
+// out. axe passes and nothing scrolls sideways.
+for (const width of [1280, 375]) {
+	for (const colorScheme of ['light', 'dark'] as const) {
+		test(`A220 the Features page, ${width} px, ${colorScheme}`, async ({ browser, request }, info) => {
+			test.setTimeout(120_000);
+			const phone = width === 375;
+			const admin = await (await signedIn(browser, 'admin', { viewport: { width, height: 900 }, colorScheme })).newPage();
+			const c = (await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json()).find((u: { email: string }) => u.email === 'user-c@example.test');
+			try {
+				await admin.goto('/admin/features');
+				const f = admin.getByTestId('feature-notifications');
+				await expect(f.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible();
+				await expect(f.getByRole('group', { name: 'Who can see it' }).getByRole('radio')).toHaveCount(4);
+				await clean(admin, 'admins');
+				await shot(admin, info, `a220-${width}-${colorScheme}-admins`);
+				for (const label of ['Off', 'Admins', 'Chosen testers', 'Everyone']) {
+					const box = await f.locator('label.choice', { hasText: label }).boundingBox();
+					expect(box!.height, `${label}: tall enough to tap`).toBeGreaterThanOrEqual(44);
+					expect(box!.width, `${label}: wide enough to tap`).toBeGreaterThanOrEqual(44);
+				}
+				// The choice is told by a tick, not by colour alone.
+				await expect(f.locator('label.choice', { hasText: 'Admins' }).locator('svg')).toHaveCount(1);
+				await expect(f.locator('label.choice', { hasText: 'Everyone' }).locator('svg')).toHaveCount(0);
+				await chooseAccess(admin, 'notifications', 'Notifications', 'Chosen testers');
+				await f.getByLabel('Add a tester by name').fill('Test User C');
+				await f.getByRole('button', { name: 'Add Test User C' }).click();
+				await f.getByLabel('Add a tester by name').fill('Test');
+				await expect(f.getByRole('list', { name: 'People found' })).toBeVisible();
+				await clean(admin, 'testers');
+				await shot(admin, info, `a220-${width}-${colorScheme}-testers`);
+				for (const b of await f.getByRole('button').all()) expect((await b.boundingBox())!.height, 'a button tall enough to tap').toBeGreaterThanOrEqual(44);
+				if (phone) await expect(admin.locator('#main select')).toHaveCount(0);
+
+				// Nothing being tried out.
+				await admin.route('**/api/v1/admin/features', (r) => r.fulfill({ json: { features: [] } }));
+				await admin.goto('/admin/features');
+				await expect(admin.getByText('Nothing is being tried out')).toBeVisible();
+				await clean(admin, 'nothing being tried out');
+				await shot(admin, info, `a220-${width}-${colorScheme}-empty`);
+			} finally {
+				await notificationsFor(request, 'admins');
+				await request.delete(`${URL}/api/v1/admin/features/notifications/testers/${c.id}`, { headers: asRole('admin') });
+			}
+			await admin.context().close();
 		});
 	}
 }

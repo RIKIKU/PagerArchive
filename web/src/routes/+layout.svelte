@@ -201,7 +201,7 @@
 	const mapHref = $derived(list.query ? `/map?${list.query}` : '/map');
 
 	// R77d: the menu's tree and marks, for ArchiveUx's Menu and BottomBar.
-	const marks: Marks = $derived({ admin, notifications: me?.notifications === true, waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
+	const marks: Marks = $derived({ admin, features: me?.features ?? [], waiting: waiting.count, sheetCount: sheet.ids.length, newEvent: largeEventDot.on, albums: albums.list });
 	const home = $derived(listHref());
 	const version = $derived(meta?.version ?? '');
 	// R77b: More's dot while a release the user was told of goes unopened.

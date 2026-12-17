@@ -69,9 +69,10 @@ type Me struct {
 	// worked out by the server: RADIOARCHIVE_URL is set, and they're a
 	// person, not a service account.
 	ShowSwitcher bool `json:"show_switcher"`
-	// Notifications: the app has notifications for them (R93h). Left out,
-	// not false, for anybody else, whom nothing tells there are any.
-	Notifications bool `json:"notifications,omitempty"`
+	// Features: the keys of the features being tried out that are open to
+	// them (R94), for the web app to follow. Left out when there are none,
+	// and never naming one that isn't open to them.
+	Features []string `json:"features,omitempty"`
 }
 
 // Looks are the looks a user can choose (R82d, ADR 0028), the default
@@ -91,13 +92,7 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeMe(w http.ResponseWriter, r *http.Request, u db.User) {
 	me := Me{ID: u.ID, Email: deref(u.Email), Name: u.Name, Role: u.Role, Look: u.Look, ServiceAccount: accounts.IsServiceAccount(u)}
 	me.ShowSwitcher = s.showSwitcher(u)
-	var err error
-	if me.Notifications, err = s.Notifications.IsFor(r.Context(), u); err != nil {
-		if s.abandoned(w, r, err) {
-			return
-		}
-		s.Log.Error("who notifications are for", "error", store.SafeError(err))
-	}
+	me.Features = s.Features.OpenTo(r.Context(), u)
 	if me.ServiceAccount && u.CredentialExpiresAt != nil {
 		at := u.CredentialExpiresAt.UTC()
 		me.CredentialExpiresAt = &at

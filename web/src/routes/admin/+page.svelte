@@ -3,7 +3,7 @@
 	import { api, type AdminAreaLayer, type AutoUpgradeStatus, type BackupStatus, type ClientStatus, type Meta, type NoiseDiscard, type RedactionStatus, type ReparseStatus } from '#lib/api.ts';
 	import BackupAlert from '#lib/BackupAlert.svelte';
 	import GroupPage from '#lib/GroupPage.svelte';
-	import { groups } from '#lib/nav.ts';
+	import { visible } from '#lib/nav.ts';
 	import UpgradeAlert from '#lib/UpgradeAlert.svelte';
 	import { refreshWaiting, waiting } from '#lib/waiting.svelte.ts';
 
@@ -57,6 +57,13 @@
 		.sharedNames()
 		.then((s) => (sharedNames = s.reduce((n, g) => n + g.aliases.length, 0)))
 		.catch(() => {});
+	// R94: a feature's own settings are listed while it's open to them.
+	let features: string[] = $state([]);
+	api
+		.me()
+		.then((m) => (features = m.features ?? []))
+		.catch(() => {});
+	const group = $derived(visible(true, features).find((g) => g.id === 'admin')!);
 	// R88e: the network profile's layers of areas, if it names some.
 	let areas: AdminAreaLayer[] = $state([]);
 	api
@@ -68,7 +75,7 @@
 {#if backup}<BackupAlert status={backup} tz={meta?.time_zone} />{/if}
 {#if upgrade}<UpgradeAlert status={upgrade} tz={meta?.time_zone} />{/if}
 
-<GroupPage group={groups.find((g) => g.id === 'admin')!} testid="admin-screens">
+<GroupPage {group} testid="admin-screens">
 	{#snippet extra(e)}
 		{#if e.href === '/admin/aliases' && sharedNames > 0}<span class="tag" data-testid="shared-names-tag">{sharedNames} share names</span>{/if}
 		{#if e.href === '/admin/templates' && sameName > 0}<span class="tag" data-testid="case-tag">{sameName} named alike, ignoring case</span>{/if}
