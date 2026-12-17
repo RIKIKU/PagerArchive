@@ -1,7 +1,9 @@
 package acceptance
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,7 +12,11 @@ import (
 
 	"github.com/RIKIKU/PagerArchive/internal/accounts"
 	"github.com/RIKIKU/PagerArchive/internal/features"
+	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/server"
+	"github.com/RIKIKU/PagerArchive/internal/store"
+	"github.com/RIKIKU/PagerArchive/internal/store/db"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Features being tried out (R94, A216-A219, ADR 0070): one "Who can see
@@ -288,6 +294,13 @@ func TestA217FeatureAccess(t *testing.T) {
 	if f, _ := e.feature(e.admin, key); len(f.Testers) != 0 {
 		t.Errorf("a deactivated tester is still listed: %+v", f.Testers)
 	}
+	// An account that isn't active has no feature, whatever it was, even
+	// to background work that holds it from before.
+	for _, a := range features.Accesses {
+		if e.features.OpenAt(e.ctx, key, a, db.User{ID: tester.id, Role: accounts.RoleAdmin, Kind: "person", Status: "deactivated"}) {
+			t.Errorf("%s: open to a deactivated admin", a)
+		}
+	}
 	e.done(e.admin, http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%d/reactivate", tester.id), nil)
 	if f, _ := e.feature(e.admin, key); len(f.Testers) != 0 {
 		t.Errorf("a reactivated tester is listed again: %+v", f.Testers)
@@ -389,6 +402,9 @@ func TestA219FeatureLeftovers(t *testing.T) {
 	if slices.Contains(e.meFeatures(e.user), "old-trial") {
 		t.Error("a feature no longer declared is open to its old tester")
 	}
+	if a := e.features.Access(e.ctx, "old-trial"); a != features.Off {
+		t.Errorf("background work finds a feature no longer declared %s, want off", a)
+	}
 	if got, want := sameAnswer(e.admin.answer(http.MethodPut, featuresPage+"/old-trial", server.FeatureChange{Access: features.Off})), e.admin.noRoute(http.MethodPut, server.FeatureChange{Access: features.Off}); got != want {
 		t.Errorf("changing a feature no longer declared: %s, want %s", got, want)
 	}
@@ -460,5 +476,38 @@ func TestA219FeatureLeftovers(t *testing.T) {
 	restore()
 	if !slices.Contains(e.meFeatures(e.user), features.Notifications) {
 		t.Error("readable again, still off")
+	}
+}
+
+// A219 too (R94d): who can see a feature is read on connections of its own,
+// so work holding the API's last connection in a transaction (storing a page,
+// settling what's due) still has its answer, and never waits for ever.
+func TestA219ReadsOfTheirOwn(t *testing.T) {
+	e := setup(t)
+	e.access(features.Everyone)
+	id := e.heard("0100001", "@@J1 HSF1 SMOKE FROM ROOF #STN1")
+	cfg := e.st.Pool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(e.ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	one := &store.Store{Pool: pool, Queries: db.New(pool)}
+	reads := e.st.Queries // the API has a pool of its own for these
+	svc := &notify.Service{Store: one, Box: e.notif.Box, Network: e.notif.Network, Agencies: e.notif.Agencies, AppURL: e.notif.AppURL, Guard: e.notif.Guard, AnyPort: true,
+		Location: time.UTC, Log: slog.Default(), Now: e.clock,
+		Features: &features.Gate{Store: one, Reads: reads}}
+	if err := svc.Start(e.ctx); err != nil || !svc.Enabled() {
+		t.Fatalf("notifications off: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	if err := one.InTx(ctx, func(q *db.Queries) error { return svc.Enqueue(ctx, q, id) }); err != nil || ctx.Err() != nil {
+		t.Fatalf("a page stored with the last connection: %v, %v", err, ctx.Err())
+	}
+	svc.Process(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("settling what's due with the last connection waited for ever")
 	}
 }

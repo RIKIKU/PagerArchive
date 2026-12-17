@@ -467,7 +467,15 @@ func serve(stderr io.Writer) error {
 
 	// Features being tried out (R94, ADR 0070): what's left of one no longer
 	// declared goes. A failure only leaves it there for the next start.
-	gate := &features.Gate{Store: st, Log: log}
+	// Who can see one is read on two connections of its own (features.Gate).
+	readsCfg := st.Pool.Config()
+	readsCfg.MaxConns, readsCfg.MinConns = 2, 0
+	reads, err := pgxpool.NewWithConfig(ctx, readsCfg)
+	if err != nil {
+		return fmt.Errorf("database: %s", store.SafeError(err))
+	}
+	defer reads.Close()
+	gate := &features.Gate{Store: st, Reads: db.New(reads), Log: log}
 	if err := gate.Prune(ctx); err != nil {
 		log.Warn("features no longer being tried out", "error", store.SafeError(err))
 	}

@@ -59,7 +59,7 @@ WHERE u.status = 'active' AND feature_open(sqlc.arg(access)::text, 'rosters', u.
 
 For one person in Go, `s.Features.Open(ctx, features.Rosters, user)`.
 
-`Access` reads from the pool, never from your transaction, so it can't make your work fail. Don't cache it: read it as each run starts, so a change works at once.
+`Access` reads on connections of its own, never in your transaction, so it can't make your work fail and is safe to call while you hold one. Don't cache it: read it as each run starts, so a change works at once.
 
 ## 4. Hide it in the web app
 

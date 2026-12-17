@@ -788,8 +788,6 @@ mutate "features: a feature no longer declared is still read" internal/features/
 	if !ok {
 		return Off
 	}' 'f, _ := g.Find(key)'
-mutate "features: a service account counts as an admin" internal/features/features.go go:TestA217 \
-	'admin := person && u.Role' 'admin := u.Role'
 mutate "features: a deactivated account still has them" internal/features/features.go go:TestA217 \
 	'if u.Status != "active" {
 		return false
@@ -819,9 +817,13 @@ mutate "features: a service account can be chosen" internal/store/db/queries.sql
 	"WHERE u.id = \$3::bigint AND u.status = 'active' AND u.kind = 'person'" "WHERE u.id = \$3::bigint"
 mutate "features: a deactivated tester stays a tester" internal/store/migrations/00045_features.sql go:TestA217 \
 	"DELETE FROM feature_testers WHERE user_id = NEW.id;" "SELECT 1;"
+mutate "features: a feature's setting is read on the caller's connections" internal/features/features.go go:TestA219ReadsOfTheirOwn \
+	'return g.Reads
+	}' 'return g.Store.Queries
+	}'
 mutate "features: an undeclared feature's leftovers are kept" internal/features/features.go go:TestA219 \
 	'if settings, err = q.PruneFeatureAccess(ctx, keys); err != nil {' 'if settings, err = 0, error(nil); err != nil {'
-mutate "features: the account says what's hidden" internal/server/accounts.go go:TestA213 \
+mutate "features: the account says what's hidden" internal/server/accounts.go go:TestA219 \
 	'json:"features,omitempty"' 'json:"features"'
 mutate "features: background work is for admins whatever the choice" internal/store/migrations/00045_features.sql go:TestA218 \
 	'OR EXISTS (SELECT 1 FROM feature_testers t' 'OR false AND EXISTS (SELECT 1 FROM feature_testers t'

@@ -71,9 +71,21 @@ var Declared = []Feature{
 // every feature Off.
 type Gate struct {
 	Store *store.Store
+	// Reads, if set, is where who can see a feature is read: a few
+	// connections of its own. Background work asks while it holds one of the
+	// store's in a transaction, so reading from the store's too could leave
+	// every connection waiting on another under load.
+	Reads *db.Queries
 	Log   *slog.Logger
 	// Declared, for tests: the features in place of the package's.
 	Declared []Feature
+}
+
+func (g *Gate) reads() *db.Queries {
+	if g.Reads != nil {
+		return g.Reads
+	}
+	return g.Store.Queries
 }
 
 func (g *Gate) declared() []Feature {
@@ -116,7 +128,7 @@ func (g *Gate) Access(ctx context.Context, key string) Access {
 	if !ok {
 		return Off
 	}
-	v, err := g.Store.FeatureAccess(ctx, key)
+	v, err := g.reads().FeatureAccess(ctx, key)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return f.Start
@@ -158,7 +170,7 @@ func (g *Gate) OpenAt(ctx context.Context, key string, a Access, u db.User) bool
 		if !person {
 			return false
 		}
-		ok, err := g.Store.IsFeatureTester(ctx, db.IsFeatureTesterParams{Feature: key, UserID: u.ID})
+		ok, err := g.reads().IsFeatureTester(ctx, db.IsFeatureTesterParams{Feature: key, UserID: u.ID})
 		if err != nil {
 			if ctx.Err() == nil {
 				g.log().Error("a feature's testers can't be read, so it's off for them", "feature", key, "error", store.SafeError(err))

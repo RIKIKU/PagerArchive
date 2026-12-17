@@ -48,7 +48,7 @@ To anybody a feature isn't open to there's no trace of it: no menu entry or card
 Three helpers, so a feature behind it takes a few lines (`docs/features.md`):
 
 - **Routes:** `s.feature(key, handler)`, and `s.featureAdmin(key, handler)` for the feature's own admin settings.
-- **Background work:** `Gate.Access(ctx, key)`, read once per run and passed to SQL's `feature_open(access, key, user, role, kind)`, which decides for every person a query touches. It's read from the pool, never inside the caller's transaction, so a failure there can't undo the caller's work.
+- **Background work:** `Gate.Access(ctx, key)`, read once per run and passed to SQL's `feature_open(access, key, user, role, kind)`, which decides for every person a query touches. It's read on two connections of its own, never inside the caller's transaction: a failure there can't undo the caller's work, and a caller holding a connection in a transaction never waits on the others for it (with the API's own few connections all in such transactions, it would wait for ever).
 - **The web app:** a menu entry's `feature` field, `featureOpen(me, key)`, and `orNoPage` in a page's load. The account (`/api/v1/me`) has `features`, the keys open to that person, and only those.
 
 **What can't be hidden:** the app's own files are the same for everyone, and the repository is public. Someone who reads them can learn a feature exists, but not use it. A menu already drawn keeps an entry until the app next loads; the page behind it is gone at once.

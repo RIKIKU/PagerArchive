@@ -30,8 +30,8 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
 	"github.com/RIKIKU/PagerArchive/internal/events"
-	"github.com/RIKIKU/PagerArchive/internal/geocode"
 	"github.com/RIKIKU/PagerArchive/internal/features"
+	"github.com/RIKIKU/PagerArchive/internal/geocode"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/live"
@@ -72,12 +72,12 @@ type env struct {
 
 	// Integrations (M5). Their clock is e.clock(), which tests can move
 	// (e.advance); every other part keeps the real clock.
-	integ   *integrations.Service
-	notif   *notify.Service // the same clock
+	integ *integrations.Service
+	notif *notify.Service // the same clock
 	// features says who can see what is being tried out (R94).
 	features *features.Gate
-	clockMu sync.Mutex
-	offset  time.Duration
+	clockMu  sync.Mutex
+	offset   time.Duration
 
 	// Accounts (M3): a fake Authentik, the first admin and a user. Requests
 	// are made as e.as (the user unless a test changes it).
@@ -237,8 +237,8 @@ func setup(t *testing.T, with ...traced) *env {
 	}
 	srv := &server.Server{
 		Features: e.features,
-		Store:  st,
-		Tracer: tr,
+		Store:    st,
+		Tracer:   tr,
 		Ingest: &ingest.Service{Store: st, Network: n, Agencies: set.Agencies, Streets: ix, Geo: geocoder, OnStored: func(ctx context.Context, q *db.Queries, id int64) error {
 			return errors.Join(e.integ.Enqueue(ctx, q, id), e.notif.Enqueue(ctx, q, id))
 		},

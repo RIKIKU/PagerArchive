@@ -213,6 +213,7 @@ func (s *Service) daytime(t time.Time) time.Time {
 func (s *Service) settle(ctx context.Context) (int, error) {
 	n := 0
 	var results []string
+	access := s.access(ctx) // before the transaction: it reads on its own
 	err := s.Store.InTx(ctx, func(q *db.Queries) error {
 		if ok, err := q.TryLockNotifications(ctx); err != nil || !ok {
 			return err
@@ -227,7 +228,6 @@ func (s *Service) settle(ctx context.Context) (int, error) {
 		if err := s.requeueReminders(ctx, q, now); err != nil {
 			return err
 		}
-		access := s.access(ctx)
 		if s.daytime(now).Equal(now) {
 			if _, err := q.QueueNotificationReminders(ctx, db.QueueNotificationRemindersParams{Now: now, EndingBy: now.Add(remindBefore), Access: access}); err != nil {
 				return err

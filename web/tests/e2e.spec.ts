@@ -9473,7 +9473,9 @@ test('A220 who sees a feature, in each of its four states', async ({ browser, re
 		await f.getByLabel('Add a tester by name').fill('');
 
 		for (const state of ['Off', 'Admins', 'Chosen testers', 'Everyone'] as const) {
-			await chooseAccess(admin, 'notifications', 'Notifications', state);
+			const s = await chooseAccess(admin, 'notifications', 'Notifications', state);
+			// The testers, and the box to find them, only while they count.
+			await expect(s.getByLabel('Add a tester by name')).toHaveCount(state === 'Chosen testers' ? 1 : 0);
 			const sees = { admin: state !== 'Off', tester: state === 'Chosen testers' || state === 'Everyone', user: state === 'Everyone' };
 			for (const [who, page] of [
 				['admin', admin],
@@ -9488,7 +9490,10 @@ test('A220 who sees a feature, in each of its four states', async ({ browser, re
 			if (state === 'Off') {
 				expect(await wholePage(admin, '/admin/notifications')).toEqual(await wholePage(admin, '/there-is-no-such-page'));
 				await admin.goto('/admin');
-				await expect(admin.getByTestId('admin-screens').getByRole('link', { name: 'Notification settings' })).toHaveCount(0);
+				const screens = admin.getByTestId('admin-screens');
+				await expect(screens.getByRole('link', { name: 'Features' })).toBeVisible();
+				await expect(admin.getByRole('main').getByRole('link', { name: 'Notification settings' })).toHaveCount(0);
+				await expect(admin.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Notification settings' })).toHaveCount(0);
 			} else {
 				await admin.goto('/admin/notifications');
 				await expect(admin.getByRole('heading', { level: 1, name: 'Notification settings' })).toBeVisible();
