@@ -3382,8 +3382,11 @@ test('A68 side menu and breadcrumbs', async ({ browser, request }, info) => {
 				await expect(nav.getByRole('link', { name: new RegExp(`^${g}`) })).toBeVisible();
 				let clicks = 0;
 				const link = nav.getByRole('link', { name: label, exact: true }).or(nav.getByRole('link', { name: new RegExp(`^${label},`) }));
+				const show = nav.getByRole('button', { name: `${g}: show its pages` });
+				// Notifications is drawn once the page knows they're for this person (R93h).
+				await expect(link.filter({ visible: true }).or(show).first()).toBeVisible();
 				if (!(await link.isVisible())) {
-					await nav.getByRole('button', { name: `${g}: show its pages` }).click();
+					await show.click();
 					clicks++;
 				}
 				await link.click();
