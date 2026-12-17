@@ -492,7 +492,7 @@ Anything above 0 means its worker isn't picking up work. Restart Authentik as ab
 
 ## The API's database role
 
-The API connects to PostgreSQL as its own role, `pagerarchive`, not as the superuser (SPEC.md R84i, ADR 0033). The role owns PagerArchive's tables and may create new ones for its migrations, and nothing more: it isn't a superuser, can't make roles or databases, can't read or write the server's files or run programs, and can't connect to Authentik's database. So a flaw in the API can't reach Authentik's accounts or the database server itself. The backup service still connects as the superuser, as it dumps and restores both databases.
+The API connects to PostgreSQL as its own role, `pagerarchive`, not as the superuser (SPEC.md R84i, ADR 0033). The role owns PagerArchive's tables and may create new ones beside them for its migrations, in [PagerArchive's own schema](#pagerarchives-own-schema), and nothing more: it isn't a superuser, can't make roles or databases, can't read or write the server's files or run programs, and can't connect to Authentik's database. So a flaw in the API can't reach Authentik's accounts or the database server itself. The backup service still connects as the superuser, as it dumps and restores both databases.
 
 **A new install** gets the role from `.env`: set `PAGERARCHIVE_DB_PASSWORD` like the other secrets, letters and digits only, and leave `PAGERARCHIVE_DB_USER=pagerarchive` as it is. The database makes the role on its first start.
 
@@ -508,9 +508,29 @@ To go back to the superuser: `deploy/postgres/api-role.sh undo`. That takes the 
 
 Once switched, the API can't update PostGIS's extensions after a newer `postgis/postgis` image (R84c): it logs a WARN naming each one and the fix, as in [Upgrading](#upgrading), and keeps working on the older version until you run it. That stays a hand step, run as the superuser: nothing runs it for you. So you aren't relying on spotting the WARN, `/metrics` has `pagerarchive_db_extension_update_pending{extension}`, 1 while an update is waiting, checked at start and every hour, and the [example monitoring stack](monitoring.md#alerts-and-where-they-go) alerts on it with **Database extension update pending**.
 
+### PagerArchive's own schema
+
+PagerArchive's tables are in a schema of their own, `pagerarchive`, and the API's role can create nothing in `public`, where PostgreSQL's extensions are (SPEC.md R84r, ADR 0068). **A new install** is like that from its first start.
+
+**An install from before it** has its tables in `public`. It works as before, and upgrades (by hand or automatic), their rollbacks, backups and restores need nothing new: no upgrade moves the tables. The API logs a warning on every start, "PagerArchive's tables are in the database's public schema", until you move them. The API needs its own role first (`deploy/postgres/api-role.sh`, above). Then, with the stack running, from the folder with `compose.yaml`:
+
+```sh
+deploy/postgres/api-role.sh own-schema
+```
+
+It counts every table's rows; then, in one transaction, moves every table, function and type and takes away the role's right to create in `public`; and checks, with the API's own program, that the API finds its tables there and that none is missing. If that check fails it moves them back. Only the database's catalogue changes, so it takes no longer on a large archive. The API stays up: requests wait while the tables move. If something is using a table (a long report or search), it lets go within 2 seconds and tries again, for about two minutes at most, then stops with nothing changed: run it again at a quieter time. It won't start while a backup or an automatic upgrade is running, or while there are [unexpected objects](#unexpected-objects) in the database. Run again, it changes nothing.
+
+To move them back: `deploy/postgres/api-role.sh own-schema undo`.
+
+**Going back to an older release by hand.** An automatic upgrade's rollback needs nothing from you. But before you put back, by hand, the files of a release from before `own-schema` (1.40 or earlier), run `own-schema undo` while the newer release is still running. Those releases' backups and automatic upgrades look for the tables in `public`, and one whose API connects as the superuser would start a new, empty archive there, beside yours in `pagerarchive`.
+
+**Restoring.** A night is restored with its tables where they were that night, so after restoring one from before the move, run `own-schema` again. A night from after it can't be restored into a release from before `own-schema`.
+
+If the API won't start and says the tables are in `public` "but there's a schema pagerarchive too", something other than PagerArchive made that schema. Look at what's in it; if it's empty, remove it as the superuser with `DROP SCHEMA pagerarchive` (which refuses if it holds anything), and start the API.
+
 ### Running SQL as the superuser
 
-The API's role may create tables, functions and operators in PagerArchive's database, in the `public` schema, as its migrations need; Authentik's own role can do the same in Authentik's database. A superuser session there looks in `public` by default, so an operator or function a compromised API made there could run as the superuser, inside a query that only seemed to read something. The backup service, the automatic upgrades and `api-role.sh` never let that happen (SPEC.md R84q, ADR 0063): each of their superuser sessions finds what it calls only in PostgreSQL's own catalog, never in `public`, and expands no view; a query that reads one of PagerArchive's tables runs as that table's owner; and a restore runs what a dump holds (a table's checks, its indexes' functions) as the role that owns it, never as the superuser.
+While PagerArchive's tables are in `public` ([above](#pagerarchives-own-schema)), the API's role may create tables, functions and operators there, as its migrations need; Authentik's own role can do the same in Authentik's database. A superuser session there looks in `public` by default, so an operator or function a compromised API made there could run as the superuser, inside a query that only seemed to read something. The backup service, the automatic upgrades and `api-role.sh` never let that happen (SPEC.md R84q, ADR 0063): each of their superuser sessions finds what it calls only in PostgreSQL's own catalog, never in `public`, and expands no view; a query that reads one of PagerArchive's tables runs as that table's owner; and a restore runs what a dump holds (a table's checks, its indexes' functions) as the role that owns it, never as the superuser.
 
 Do the same when you run SQL as the superuser by hand: give `docker compose exec` this `PGOPTIONS`, as every command in these docs does:
 
@@ -518,7 +538,7 @@ Do the same when you run SQL as the superuser by hand: give `docker compose exec
 docker compose exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table' db psql -U postgres
 ```
 
-Then name PagerArchive's tables with their schema (`public.messages`), as nothing in `public` is found without it.
+Then name PagerArchive's tables with their schema (`pagerarchive.messages`, or `public.messages` until they're [moved](#pagerarchives-own-schema)), as neither is found without it.
 
 ### Unexpected objects
 
@@ -591,7 +611,7 @@ Without a date, it lists the nights. It starts the database, restores both dumps
 docker compose up -d
 ```
 
-Everything is as it was that night, and people sign in with the passwords they had then. The restore gives the API's role and the locked-accounts metric's role their rights again, as the dumps hold none. What a dump holds of a role's (PagerArchive's tables, functions and indexes, or Authentik's) is restored as that role, not as the superuser, so nothing in it runs with more rights than the role had ([Running SQL as the superuser](#running-sql-as-the-superuser)). If a restore stops part way, `docker compose down -v` and run it again. Restoring an install whose API had [its own role](#the-apis-database-role) needs the old `.env`, with its `PAGERARCHIVE_DB_PASSWORD`; without it, run `deploy/postgres/api-role.sh` once the stack is up. It won't overwrite anything: if the install has tables in it, it stops and says so. It also refuses a night that failed its check, unless you add `--unchecked` after the date. Database migrations for a newer version run when the API starts, as for any upgrade, so a dump can go into a newer install, but not an older one.
+Everything is as it was that night, and people sign in with the passwords they had then. The restore gives the API's role and the locked-accounts metric's role their rights again, as the dumps hold none. What a dump holds of a role's (PagerArchive's tables, functions and indexes, or Authentik's) is restored as that role, not as the superuser, so nothing in it runs with more rights than the role had ([Running SQL as the superuser](#running-sql-as-the-superuser)). If a restore stops part way, `docker compose down -v` and run it again. Restoring an install whose API had [its own role](#the-apis-database-role) needs the old `.env`, with its `PAGERARCHIVE_DB_PASSWORD`; without it, run `deploy/postgres/api-role.sh` once the stack is up. It won't overwrite anything: if the install has tables in it, it stops and says so. It also refuses a night that failed its check, unless you add `--unchecked` after the date. Database migrations for a newer version run when the API starts, as for any upgrade, so a dump can go into a newer install, but not an older one. PagerArchive's tables go back to the schema they were in that night ([PagerArchive's own schema](#pagerarchives-own-schema)).
 
 ### Copying the folder off the host
 

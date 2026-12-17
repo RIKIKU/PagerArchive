@@ -40,6 +40,17 @@ type Store struct {
 	SearchLimit time.Duration
 }
 
+// Schema is PagerArchive's own schema (R84r, ADR 0068). A new install's tables
+// are made in it; an install from before it has them in public until
+// deploy/postgres/api-role.sh own-schema moves them.
+const Schema = "pagerarchive"
+
+// searchPath finds PagerArchive's tables and functions in either layout, and
+// the extensions', which stay in public. Migrations make new ones in the first
+// of these that exists. It's set by name, not left to the server's default
+// ("$user", public), so it holds whoever the API connects as.
+const searchPath = Schema + ", public"
+
 // Open connects and applies pending migrations. A tracer, if given, traces
 // database calls (Tracer).
 func Open(ctx context.Context, url string, tracer ...pgx.QueryTracer) (*Store, error) {
@@ -55,6 +66,9 @@ func Open(ctx context.Context, url string, tracer ...pgx.QueryTracer) (*Store, e
 	// which can't use the search index for a rare term or skip a filter
 	// that isn't set.
 	cfg.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
+	if cfg.ConnConfig.RuntimeParams["search_path"] == "" {
+		cfg.ConnConfig.RuntimeParams["search_path"] = searchPath
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("database: %s", SafeError(err))
@@ -63,11 +77,34 @@ func Open(ctx context.Context, url string, tracer ...pgx.QueryTracer) (*Store, e
 		pool.Close()
 		return nil, fmt.Errorf("database: %s", SafeError(err))
 	}
+	if err := oneLayout(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
 	if err := migrate(ctx, pool); err != nil {
 		pool.Close()
 		return nil, err
 	}
 	return &Store{Pool: pool, Queries: db.New(pool)}, nil
+}
+
+// errTwoLayouts: see oneLayout.
+var errTwoLayouts = errors.New("database: PagerArchive's tables are in the public schema, but there's a schema pagerarchive too, so nothing was started: see docs/deploy.md, \"PagerArchive's own schema\"")
+
+// oneLayout refuses a database with PagerArchive's tables in public and a
+// schema pagerarchive as well. The migrations look for what they've done in
+// the first schema of the search path, so they'd find nothing there and make a
+// new, empty archive beside the real one. Nothing PagerArchive runs leaves a
+// database like that: the schema and the tables move in one transaction.
+func oneLayout(ctx context.Context, pool *pgxpool.Pool) error {
+	var both bool
+	if err := pool.QueryRow(ctx, `SELECT to_regnamespace('pagerarchive') IS NOT NULL AND to_regclass('public.goose_db_version') IS NOT NULL`).Scan(&both); err != nil {
+		return fmt.Errorf("database: %s", SafeError(err))
+	}
+	if both {
+		return errTwoLayouts
+	}
+	return nil
 }
 
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
@@ -185,6 +222,14 @@ func (s *Store) AddClient(ctx context.Context, id, name string) (string, error) 
 func (s *Store) PageSpan(ctx context.Context) (first, last *time.Time, err error) {
 	err = s.Pool.QueryRow(ctx, `SELECT min(sent_at), max(sent_at) FROM messages`).Scan(&first, &last)
 	return first, last, err
+}
+
+// OwnSchema reports whether PagerArchive's tables are in its own schema
+// (R84r), not in public, where an install from before it has them.
+func (s *Store) OwnSchema(ctx context.Context) (bool, error) {
+	var own bool
+	err := s.Pool.QueryRow(ctx, `SELECT to_regclass('pagerarchive.goose_db_version') IS NOT NULL`).Scan(&own)
+	return own, err
 }
 
 // Superuser reports whether the API's database login is a superuser. From

@@ -29,6 +29,9 @@ import (
 func TestA186SuperuserRunsNothingTheRoleMade(t *testing.T) {
 	e := a186Database(t, "pa_a186_attack")
 	ctx := context.Background()
+	// An install whose tables are still in public, where the role can plant
+	// things; in PagerArchive's own schema it can't (A196).
+	e.move(t, "public")
 	e.plant(t)
 
 	options := scriptOptions(t, "../../deploy/backup/backup.sh", `export PGOPTIONS='`)
@@ -94,16 +97,16 @@ func TestA186SuperuserRunsNothingTheRoleMade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reads := regexp.MustCompile(`dbq postgres "([^"]*)"( public\.[a-z_]+)?\)`).FindAllSubmatch(upgrade, -1)
+	reads := regexp.MustCompile(`dbq postgres "([^"]*)"(?: "(\$s\.[a-z_]+)")?`).FindAllSubmatch(upgrade, -1)
 	if len(reads) < 4 {
 		t.Fatalf("found %d of the automatic upgrades' reads", len(reads))
 	}
-	sub := strings.NewReplacer("$RESTARTED", "0", "$((WINDOW * 4))", "120")
+	sub := strings.NewReplacer("$s.", "public.", "$1", "now() - interval '120 minutes'")
 	tables := 0
 	for _, r := range reads {
 		c = e.superuser(t, options)
 		q := sub.Replace(string(r[1]))
-		if table := strings.TrimSpace(string(r[2])); table != "" {
+		if table := sub.Replace(string(r[2])); table != "" {
 			tables++
 			var owner string
 			if err := c.QueryRow(ctx, `SELECT r.rolname FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
@@ -120,7 +123,7 @@ WHERE c.oid = to_regclass($1) AND c.relkind = 'r' AND NOT r.rolsuper`, table).Sc
 		}
 		e.check(t, c, "the automatic upgrades' "+q)
 	}
-	if tables < 3 {
+	if tables < 2 {
 		t.Errorf("%d of the automatic upgrades' reads of PagerArchive's tables name the table", tables)
 	}
 	// Its control: the goose_db_version read without SET ROLE runs the cast.
@@ -149,18 +152,26 @@ WHERE c.oid = to_regclass($1) AND c.relkind = 'r' AND NOT r.rolsuper`, table).Sc
 
 // A186 (R84q): a database fresh from the migrations, run as the role, has no
 // unexpected objects; a function of theirs whose body the role replaced is a
-// "changed function". The list of the migrations' functions is
+// "changed function". The same with the tables in PagerArchive's own schema,
+// as a new install has them, and in public (R84r). The list of the migrations' functions is
 // deploy/postgres/unexpected-objects.sql's: when a migration changes one,
 // this says what to write there.
 func TestA186UnexpectedObjects(t *testing.T) {
 	e := a186Database(t, "pa_a186_objects")
+	for _, schema := range []string{store.Schema, "public"} {
+		e.move(t, schema)
+		t.Run(schema, func(t *testing.T) { a186Objects(t, e, schema) })
+	}
+}
+
+func a186Objects(t *testing.T, e *a186DB, schema string) {
 	ctx := context.Background()
 	c := e.superuser(t, scriptOptions(t, "../../deploy/backup/backup.sh", `export PGOPTIONS='`))
 	if got := unexpected(t, c); len(got) > 0 {
-		rows, err := c.Query(ctx, `SELECT format(E'\t(%L, %L),', p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid)))
-FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prokind <> 'a'
+		rows, err := c.Query(ctx, `SELECT format(E'\t(%L, %L),', substr(p.oid::regprocedure::text, length($1) + 2), md5(replace(pg_get_functiondef(p.oid), 'pagerarchive.', 'public.')))
+FROM pg_proc p WHERE p.pronamespace = to_regnamespace($1) AND p.prokind <> 'a'
 AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
-ORDER BY 1`)
+ORDER BY 1`, schema)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,12 +180,22 @@ ORDER BY 1`)
 			got, strings.Join(list, "\n"))
 	}
 	app := e.role(t)
-	if _, err := app.Exec(ctx, `CREATE OR REPLACE FUNCTION public.message_search_text(text text, extra jsonb) RETURNS text
+	var def string
+	if err := app.QueryRow(ctx, `SELECT pg_get_functiondef(to_regprocedure($1 || '.message_search_text(text,jsonb)'))`, schema).Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Exec(ctx, `CREATE OR REPLACE FUNCTION `+schema+`.message_search_text(text text, extra jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$ SELECT 'made up' $$`); err != nil {
 		t.Fatal(err)
 	}
-	if got := unexpected(t, c); !slices.Equal(got, []string{"changed function public.message_search_text(text,jsonb)"}) {
+	if got := unexpected(t, c); !slices.Equal(got, []string{"changed function " + schema + ".message_search_text(text,jsonb)"}) {
 		t.Errorf("with a migration's function replaced: %q", got)
+	}
+	if _, err := app.Exec(ctx, def); err != nil {
+		t.Fatal(err)
+	}
+	if got := unexpected(t, c); len(got) > 0 {
+		t.Errorf("with the migration's function back: %q", got)
 	}
 }
 
@@ -267,6 +288,16 @@ func (e *a186DB) superuser(t *testing.T, options string) *pgx.Conn {
 	}
 	t.Cleanup(func() { c.Close(context.Background()) })
 	return c
+}
+
+// move moves PagerArchive's tables to a schema, as api-role.sh own-schema does.
+func (e *a186DB) move(t *testing.T, to string) {
+	t.Helper()
+	c := e.superuser(t, "")
+	if err := moveTables(context.Background(), c, to); err != nil {
+		t.Fatalf("moving the tables to %s: %v", to, err)
+	}
+	c.Close(context.Background())
 }
 
 func (e *a186DB) role(t *testing.T) *pgx.Conn {

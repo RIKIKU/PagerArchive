@@ -334,7 +334,8 @@ async function refused(browser: Browser, link: string, what: string) {
 
 /** Runs SQL in the stack's database: the app's (postgres) or Authentik's. */
 function sql(database: string, statement: string) {
-	execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T', 'db',
+	execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T',
+		'-e', 'PGOPTIONS=-c search_path=pagerarchive,public', 'db',
 		'psql', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', database, '-c', statement]);
 }
 
@@ -606,7 +607,8 @@ test('A116 an installed app signs in and out through Authentik, its service work
 
 /** Runs SQL in the stack's database and returns what it prints (unaligned, tuples only). */
 function sqlOut(database: string, statement: string): string {
-	return execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T', 'db',
+	return execFileSync('docker', ['compose', '-f', '../compose.yaml', '-f', '../deploy/test/compose.yaml', 'exec', '-T',
+		'-e', 'PGOPTIONS=-c search_path=pagerarchive,public', 'db',
 		'psql', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', database, '-c', statement]).toString().trim();
 }
 

@@ -273,6 +273,12 @@ func serve(stderr io.Writer) error {
 		log.Warn("couldn't check the API's database role", "error", store.SafeError(err))
 	} else if superuser {
 		log.Warn("the API connects to PostgreSQL as a superuser, which can reach Authentik's database and the database server itself: switch it to its own role with deploy/postgres/api-role.sh (docs/deploy.md, \"The API's database role\")")
+	} else if own, err := st.OwnSchema(ctx); err != nil {
+		log.Warn("couldn't check the schema PagerArchive's tables are in", "error", store.SafeError(err))
+	} else if !own {
+		// R84r: an install from before the schema works as it is, with this
+		// warning on every start until they're moved.
+		log.Warn("PagerArchive's tables are in the database's public schema, where the API's role can still create objects: move them to their own with deploy/postgres/api-role.sh own-schema (docs/deploy.md, \"PagerArchive's own schema\")")
 	}
 
 	loc, err := time.LoadLocation(getenv("TZ", "UTC"))

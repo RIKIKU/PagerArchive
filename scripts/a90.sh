@@ -150,7 +150,7 @@ poster_stop() {
 	[ -z "$POSTER" ] || kill "$POSTER" 2>/dev/null || true
 	POSTER=""
 }
-q() { stack_compose exec -T db psql -X -q -At -U postgres -d postgres -c "$1"; }
+q() { stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -X -q -At -U postgres -d postgres -c "$1"; }
 version_now() { stack_compose exec -T api /usr/local/bin/pagerarchive version | sed 's/^pagerarchive //'; }
 
 # ── The stand-in GitHub ────────────────────────────────────────────────────
@@ -432,6 +432,18 @@ for not in 'pagerarchive_client_behind_since_timestamp_seconds{client="a155-rece
 	if printf '%s\n' "$metrics" | grep -qF "$not"; then fail "the server's metrics after the client's upgrade still have $not"; fi
 done
 
+# A199 (R84r): with the tables in their own schema, moved by hand since N, so
+# N's script reads them there before and after, and its restore puts them back there.
+echo "=== A199: N's tables moved to their own schema before B"
+[ "$(q "SELECT to_regnamespace('pagerarchive') IS NULL")" = t ] || fail "the upgrade to N moved the tables itself"
+api_role() {
+	(cd "$DIR" && env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} \
+		COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" sh deploy/postgres/api-role.sh "$@")
+}
+{ api_role && api_role own-schema; } || fail "the role or the move failed"
+homes() { q "SELECT string_agg(DISTINCT relnamespace::regnamespace::text, ',') FROM pg_class WHERE relname IN ('messages', 'goose_db_version') AND relkind = 'r'"; }
+[ "$(homes)" = pagerarchive ] || fail "after the move the tables are in $(homes)"
+
 echo "=== A90: B fails its health check: rolled back, the database restored"
 attest "$B" compose.yaml pagerarchive-config.tar.gz monitoring-compose.yaml
 echo "$B_DIGEST" >>"$REL/attested"
@@ -447,8 +459,10 @@ for step in "health failed" "rollback started" "restore ok" "rollback ok"; do
 	log_has $step || fail "no '$step' in the log"
 done
 grep -E '"step":"(health|restore|rollback)"' "$DIR/auto-upgrade/status/auto-upgrade.log" | tail -n 4
-[ "$(q "SELECT to_regclass('public.a90_bad') IS NULL")" = t ] || fail "B's migration's table is still there: the database wasn't restored"
+[ "$(q "SELECT to_regclass('a90_bad') IS NULL")" = t ] || fail "B's migration's table is still there: the database wasn't restored"
 [ "$(q "SELECT max(version_id) FROM goose_db_version WHERE is_applied")" = "$goose_before" ] || fail "the migrations aren't N's after the restore"
+[ "$(homes)" = pagerarchive ] || fail "after the restore the tables are in $(homes)"
+[ "$(q "SELECT has_schema_privilege('pagerarchive', 'public', 'CREATE')")" = f ] || fail "after the restore the role can create in public"
 [ "$(q "SELECT count(*) FROM messages")" = "$count_before" ] || fail "pages from before the upgrade are missing after the restore"
 [ "$(st .last_failure.to)" = "$B" ] && [ "$(st .last_failure.rolled_back)" = true ] && [ "$(st .last_failure.restored)" = true ] ||
 	fail "the status's last failure: $(st .last_failure)"

@@ -8,6 +8,10 @@
 #   deploy/postgres/api-role.sh          switch over, or check and repair a
 #                                        switched install: safe to run again
 #   deploy/postgres/api-role.sh undo     back to the superuser
+#   deploy/postgres/api-role.sh own-schema        moves PagerArchive's tables
+#                                        out of the public schema into their
+#                                        own, pagerarchive (R84r, ADR 0068)
+#   deploy/postgres/api-role.sh own-schema undo   moves them back
 #
 # What it does, stopping at the first thing that fails:
 #   1. counts every table's rows in PagerArchive's database, and names
@@ -32,6 +36,20 @@
 # connects as the superuser again, with a warning on every start. The role and
 # its ownership stay: a superuser needs neither. An older release's
 # compose.yaml ignores the two lines, so a rollback needs no undo.
+#
+# own-schema: for an install from before PagerArchive had a schema of its own,
+# once the API has its role. A new install's tables are there from the start.
+# In one transaction it moves every table, function and type
+# (own-schema.sql), which changes only the catalogue, so it takes as long on a
+# big archive as a small one, and takes away the role's right to create in
+# public (api-role.sql). The API stays up: its queries wait for that moment,
+# then find the tables where they are. It needs every table to itself for that
+# moment, so when one is busy for 2 s it lets go and tries again, for up to
+# two minutes, then gives up with nothing changed. Then it checks the result
+# as the role, with the API's own program, and moves everything back if that
+# fails. No upgrade does it, so an upgrade's rollback never meets it.
+# own-schema undo first, before going back by hand to a release from before
+# the schema (docs/deploy.md, "PagerArchive's own schema").
 set -eu
 
 DIR=$(cd "$(dirname "$0")/../.." && pwd)
@@ -87,6 +105,123 @@ SQL
 	printf '%s\n' "$_c" | tr -d '\r' | LC_ALL=C sort
 }
 
+# The same, without the schema a table of PagerArchive's is in.
+bare() { sed -E 's/^(public|pagerarchive)\.//' | LC_ALL=C sort; }
+
+# gone_table and changed_tables <counts before> <counts after>: the first table
+# that isn't there after, and those whose rows changed, "name before -> after; ".
+gone_table() {
+	printf '%s\n' "$1" | awk -v after="$2" 'BEGIN { n = split(after, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], f, " "); got[f[1]] = 1 } }
+	NF && !($1 in got) { print $1; exit }'
+}
+changed_tables() {
+	printf '%s\n' "$1" | awk -v after="$2" 'BEGIN { n = split(after, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], f, " "); got[f[1]] = f[2] } }
+	NF && got[$1] != $2 { printf "%s %s -> %s; ", $1, $2, got[$1] }'
+}
+
+# table_schema: where PagerArchive's tables are, pagerarchive or public; nothing
+# when they're in neither.
+table_schema() {
+	psql_su postgres -At -c "SELECT CASE WHEN to_regclass('pagerarchive.goose_db_version') IS NOT NULL THEN 'pagerarchive' WHEN to_regclass('public.goose_db_version') IS NOT NULL THEN 'public' END" | tr -d '\r'
+}
+
+# unexpected: what's in PagerArchive's database that its migrations didn't make.
+unexpected() { psql_su postgres -At <deploy/postgres/unexpected-objects.sql | tr -d '\r'; }
+
+# move_tables <pagerarchive|public>: own-schema.sql, then the rights that go
+# with it, in one transaction. A lock it waits 2 s for, or a deadlock, which it
+# notices before the API's queries do, makes it let go and try again. Sets
+# MOVE_TRIES. Its errors name objects at most, never a row.
+MOVE_TRY_LIMIT=30
+move_tables() {
+	MOVE_TRIES=0
+	while :; do
+		MOVE_TRIES=$((MOVE_TRIES + 1))
+		if _m=$({
+			echo "SET LOCAL lock_timeout = '2s'; SET LOCAL deadlock_timeout = '100ms'; SET LOCAL pagerarchive.move_to = '$1';"
+			cat deploy/postgres/own-schema.sql deploy/postgres/api-role.sql
+		} | docker compose exec -T -e PGOPTIONS="$PG_SAFE" db \
+			psql -X -q -1 -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -v SHOW_CONTEXT=never -U postgres -d postgres 2>&1 >/dev/null); then
+			return 0
+		fi
+		# 55P03: a lock wasn't free in time. 40P01: a deadlock.
+		case $_m in *" 55P03: "* | *" 40P01: "*) ;; *)
+			printf '%s\n' "$_m" | sed -n 's/^.*ERROR:  [0-9A-Z]*: /api-role: /p' | head -n 1 >&2
+			return 1
+			;;
+		esac
+		[ "$MOVE_TRIES" -lt "$MOVE_TRY_LIMIT" ] || return 1
+		sleep 2
+	done
+}
+
+# own_schema [undo]: see the top.
+own_schema() {
+	_to=pagerarchive _done="in their own schema, pagerarchive"
+	[ "${1:-}" != undo ] || _to=public _done="in the public schema"
+	[ "$(setting PAGERARCHIVE_DB_USER)" = pagerarchive ] && [ -n "$(setting PAGERARCHIVE_DB_PASSWORD)" ] ||
+		fail "the API connects as the superuser: switch it to its own role first, with deploy/postgres/api-role.sh. Nothing was changed"
+	PW=$(setting PAGERARCHIVE_DB_PASSWORD)
+	_at=$(table_schema) || fail "couldn't look for PagerArchive's tables: nothing was changed"
+	case $_at in
+	"$_to")
+		say "PagerArchive's tables are $_done already: nothing to do"
+		return 0
+		;;
+	"") fail "PagerArchive's tables aren't there: start the API once first. Nothing was changed" ;;
+	esac
+	# Not during an upgrade (its lock, R84m), whose rollback would go back to
+	# tables that have moved, or a backup, whose dump would lose its tables.
+	if [ -r /run/lock/archive-upgrade.lock ] && command -v flock >/dev/null; then
+		exec 8</run/lock/archive-upgrade.lock
+		flock -n 8 || fail "an automatic upgrade is running on this host: try again when it's done. Nothing was changed"
+	fi
+	_busy=$(docker compose exec -T backup sh -c 'sed -n "s/^ *\"running_since\": \([0-9]*\),*$/\1/p" /status/status.json 2>/dev/null' 2>/dev/null | tr -d '\r' || true)
+	[ "${_busy:-0}" = 0 ] || fail "a backup is running: try again when it's done. Nothing was changed"
+	_odd=$(unexpected) || fail "couldn't look for objects that PagerArchive's migrations didn't make: nothing was changed"
+	if [ -n "$_odd" ]; then
+		printf '%s\n' "$_odd" | sed 's/^/api-role:   /' >&2
+		fail "those are in PagerArchive's database, and its migrations didn't make them: look into them first (docs/deploy.md, \"Unexpected objects\"). Nothing was changed"
+	fi
+	_before=$(counts) || fail "couldn't count the tables' rows: nothing was changed"
+	say "counted the rows of $(printf '%s\n' "$_before" | grep -c .) tables"
+	move_tables "$_to" || fail "couldn't move the tables (after $MOVE_TRIES tries; a table stayed busy? try again at a quieter time): nothing was changed"
+	say "moved in one transaction$([ "$MOVE_TRIES" = 1 ] || echo ", at try $MOVE_TRIES")"
+	if ! _why=$(own_schema_check "$_to"); then
+		if move_tables "$_at"; then
+			fail "$_why: everything is back where it was"
+		fi
+		fail "$_why, and the tables couldn't be moved back: run deploy/postgres/api-role.sh own-schema$([ "$_to" = public ] || echo " undo")"
+	fi
+	say "PagerArchive's tables are $_done, with their rows, and the API reads them there"
+	if [ "$_to" = public ]; then
+		say "the role may create objects in public again, and the API warns of it on every start (back: deploy/postgres/api-role.sh own-schema)"
+	else
+		say "the role can't create anything in public (undo: deploy/postgres/api-role.sh own-schema undo)"
+	fi
+}
+
+# own_schema_check <schema>: what's wrong after a move, and a failure, or nothing.
+# The API's own program is run beside the API: it opens the database as a start
+# would, its migrations included, and reads a table.
+own_schema_check() {
+	[ "$(table_schema)" = "$1" ] || { echo "the tables aren't in $1" && return 1; }
+	_after=$(counts) || { echo "couldn't count the tables' rows again" && return 1; }
+	_b=$(printf '%s\n' "$_before" | bare) _a=$(printf '%s\n' "$_after" | bare)
+	_g=$(gone_table "$_b" "$_a")
+	[ -z "$_g" ] || { echo "the table $_g is gone" && return 1; }
+	docker compose exec -T api /usr/local/bin/pagerarchive client list >/dev/null 2>&1 </dev/null ||
+		{ echo "the API can't read its tables there" && return 1; }
+	[ "$(table_schema)" = "$1" ] || { echo "the API doesn't find its tables there" && return 1; }
+	psql_app postgres -c "BEGIN; CREATE TABLE $1.api_role_check (n int); ROLLBACK;" >/dev/null 2>&1 ||
+		{ echo "the role can't create tables in $1" && return 1; }
+	if [ "$1" != public ] && role_creates_in_public; then echo "the role can still create in public" && return 1; fi
+	_c=$(changed_tables "$_b" "$_a")
+	[ -z "$_c" ] || say "rows that changed while it ran (new pages, expired sessions): ${_c%; }" >&2
+}
+
+role_creates_in_public() { psql_app postgres -c "BEGIN; CREATE TABLE public.api_role_check (n int); ROLLBACK;" >/dev/null 2>&1; }
+
 # drop_env_lines: .env without either setting, its permissions kept.
 drop_env_lines() {
 	sed -i -E '/^#? ?PAGERARCHIVE_DB_(USER|PASSWORD)=/d' .env
@@ -119,8 +254,12 @@ if [ "${1:-}" = undo ]; then
 	say "PAGERARCHIVE_DB_USER and PAGERARCHIVE_DB_PASSWORD are out of .env, and the API connects as the superuser again, with a warning on every start"
 	exit 0
 fi
+if [ "${1:-}" = own-schema ] && { [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = undo ]; }; }; then
+	own_schema "${2:-}"
+	exit 0
+fi
 [ $# -eq 0 ] || {
-	echo "usage: deploy/postgres/api-role.sh [undo]" >&2
+	echo "usage: deploy/postgres/api-role.sh [undo | own-schema [undo]]" >&2
 	exit 2
 }
 
@@ -130,7 +269,7 @@ say "counted the rows of $(printf '%s\n' "$before" | grep -c .) tables"
 # R84q, ADR 0063: anything in the database that PagerArchive's migrations
 # didn't make (an operator, a function, a view), named, for you to look into.
 # It changes nothing here: the role is set up either way.
-odd=$(psql_su postgres -At <deploy/postgres/unexpected-objects.sql | tr -d '\r') ||
+odd=$(unexpected) ||
 	say "warning: couldn't look for objects that PagerArchive's migrations didn't make"
 if [ -n "$odd" ]; then
 	say "warning: $(printf '%s\n' "$odd" | grep -c .) objects in PagerArchive's database that its migrations didn't make (docs/deploy.md, \"Unexpected objects\"):"
@@ -184,6 +323,10 @@ if psql_app postgres -At -c "COPY (SELECT 1) TO PROGRAM 'true'" >/dev/null 2>&1;
 fi
 [ "$(q "SELECT count(*) >= 0 FROM messages")" = t ] && psql_app postgres -c "BEGIN; CREATE TABLE api_role_check (n int); ROLLBACK;" >/dev/null 2>&1 ||
 	fail "the role can't read or create PagerArchive's tables: the API still connects as the superuser, and .env is unchanged"
+at=$(table_schema)
+if [ "$at" = pagerarchive ] && role_creates_in_public; then
+	fail "the role can still create objects in the public schema: the API still connects as it did, and .env is unchanged"
+fi
 say "checked: not a superuser, no connection to Authentik's database, no programs, reads and creates PagerArchive's tables"
 
 # 4. .env, then the API alone.
@@ -209,12 +352,12 @@ after=$(counts) || fail "couldn't count the tables' rows again"
 # Every table is still there. Rows can change meanwhile, as the API runs: new
 # pages arrive, sessions expire. Each table whose count changed is named, with
 # both counts (table names and numbers only, never a row).
-gone=$(printf '%s\n' "$before" | awk -v after="$after" 'BEGIN { n = split(after, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], f, " "); got[f[1]] = 1 } }
-	NF && !($1 in got) { print $1; exit }')
+gone=$(gone_table "$before" "$after")
 [ -z "$gone" ] || fail "after the switch, the table $gone is gone: undo with deploy/postgres/api-role.sh undo, and look into it before trying again"
-changed=$(printf '%s\n' "$before" | awk -v after="$after" 'BEGIN { n = split(after, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], f, " "); got[f[1]] = f[2] } }
-	NF && got[$1] != $2 { printf "%s %s -> %s; ", $1, $2, got[$1] }')
+changed=$(changed_tables "$before" "$after")
 if [ -n "$changed" ]; then
 	say "rows that changed while it ran (new pages, expired sessions): ${changed%; }"
 fi
 say "the API connects as pagerarchive, and every table is there with its rows (undo: deploy/postgres/api-role.sh undo)"
+[ "$at" != public ] ||
+	say "its tables are in the public schema, where the role can still create: move them to their own with deploy/postgres/api-role.sh own-schema (docs/deploy.md, \"PagerArchive's own schema\")"

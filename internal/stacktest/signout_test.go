@@ -72,7 +72,7 @@ func TestA117SignOut(t *testing.T) {
 		t.Fatal("no session cookie")
 	}
 	cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "-f", "deploy/test/compose.yaml",
-		"exec", "-T", "db", "psql", "-qtA", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-c",
+		"exec", "-T", "-e", "PGOPTIONS=-c search_path=pagerarchive,public", "db", "psql", "-qtA", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-c",
 		"UPDATE sessions SET id_token = NULL WHERE id_token IS NOT NULL AND token_hash = decode('"+hash+"', 'hex') RETURNING 1")
 	cmd.Dir = "../.."
 	out, err := cmd.CombinedOutput()

@@ -45,8 +45,9 @@
 set -u
 
 # R84q, ADR 0063: every session here is the superuser's, in databases whose
-# public schema another role can create in (the API's role in PagerArchive's,
-# Authentik's in its own, a companion app's in its). So each one finds what it
+# public schema another role can create in (Authentik's in its own, a companion
+# app's in its, and the API's role in PagerArchive's while its tables are still
+# there: R84r). So each one finds what it
 # calls (an operator, a function, a type) only in pg_catalog, never in public,
 # and expands no view and reads no foreign table: nothing another role made
 # can run as the superuser. pg_dump takes the same care itself. pg_restore
@@ -647,13 +648,19 @@ restore_dump() {
 		return $_rc
 	fi
 	_rc=1
+	# PagerArchive's own schema (R84r): the role owns it but can't make one in
+	# its database, so it's made for it below, before its entries.
+	_own=""
+	if [ "$_role" = pagerarchive ] && grep -Eq '^[0-9]+; [0-9]+ [0-9]+ SCHEMA - pagerarchive pagerarchive$' "$_rl/all"; then _own=1; fi
 	if pgr -l --section=pre-data <"$_rf" 2>/dev/null | toc_not "$_role" >"$_rl/1" &&
-		toc_of "$_role" <"$_rl/all" >"$_rl/2" &&
+		toc_of "$_role" <"$_rl/all" | awk -v own="$_own" '!(own && $4 == "SCHEMA" && $6 == "pagerarchive")' >"$_rl/2" &&
 		{ pgr -l --section=data <"$_rf" && pgr -l --section=post-data <"$_rf"; } 2>/dev/null | toc_not "$_role" >"$_rl/3" &&
 		{ [ ! -s "$_rl/1" ] || pgr -d "$_rdb" --exit-on-error --no-privileges "$@" -L "$_rl/1" <"$_rf" >/dev/null 2>&1; } &&
-		pgc psql -X -q -v ON_ERROR_STOP=1 -v r="$_role" -v throwaway="$INTO" -d "$_rdb" >/dev/null 2>&1 <<'SQL' &&
+		pgc psql -X -q -v ON_ERROR_STOP=1 -v r="$_role" -v throwaway="$INTO" -v own="$_own" -d "$_rdb" >/dev/null 2>&1 <<'SQL' &&
 SELECT format('CREATE ROLE %I NOLOGIN', :'r') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'r') \gexec
-SELECT format('GRANT USAGE, CREATE ON SCHEMA public TO %I', :'r') WHERE NOT has_schema_privilege(:'r', 'public', 'CREATE') \gexec
+SELECT format('CREATE SCHEMA pagerarchive AUTHORIZATION %I', :'r') WHERE :'own' = '1' \gexec
+-- With its own schema it needs nothing in public.
+SELECT format('GRANT USAGE, CREATE ON SCHEMA public TO %I', :'r') WHERE :'own' <> '1' AND NOT has_schema_privilege(:'r', 'public', 'CREATE') \gexec
 -- In the throwaway server, the rights the role has on its own database in the
 -- install's (Authentik's owns its database, and makes schemas in it). The
 -- install's own are left as they are: a role gets no more there than it had.
@@ -784,7 +791,7 @@ restore() {
 		sleep 2
 	done
 	_tables="SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind = 'r' AND n.nspname = 'public' AND c.relname <> 'spatial_ref_sys'"
+		WHERE c.relkind = 'r' AND n.nspname IN ('public', 'pagerarchive') AND c.relname <> 'spatial_ref_sys'"
 	for _pair in $DATABASES; do
 		if [ "$(psql -X -At -d "${_pair%%:*}" -c "$_tables" 2>/dev/null)" != 0 ]; then
 			echo "this install isn't empty: ${_pair##*:} has tables, so nothing was changed." >&2

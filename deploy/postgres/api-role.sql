@@ -6,7 +6,10 @@
 -- it is.
 --
 -- The role owns PagerArchive's tables, functions and types, and may create
--- new ones in the public schema, which its migrations need. It isn't a
+-- new ones beside them, which its migrations need: in PagerArchive's own
+-- schema, pagerarchive, and nowhere else (R84r, ADR 0068). An install from
+-- before that schema has its tables in public, and the role may create there,
+-- until `api-role.sh own-schema` moves them: this file never does. It isn't a
 -- superuser, can't create roles or databases, is in no other role (so not in
 -- the ones that read or write the server's files or run programs), and can't
 -- connect to any other database, Authentik's included. The password is set
@@ -16,7 +19,7 @@
 -- the superuser: PostGIS can only be created by one, and pg_trgm by a role
 -- with CREATE on the database, which the API's isn't given.
 --
--- R84q, ADR 0063: the role may create objects in public, so nothing here
+-- R84q, ADR 0063: the role may have made objects in public, so nothing here
 -- looks there for what it calls: an operator or function the role made there
 -- would run as the superuser. pg_catalog only, and the extensions are named
 -- with their schema, as the search path has none to put them in.
@@ -37,7 +40,7 @@ BEGIN
 		EXECUTE format('REVOKE %I FROM pagerarchive', r.rolname);
 	END LOOP;
 
-	-- PagerArchive's database: connect, and (below) create in its public schema.
+	-- PagerArchive's database: connect, and (below) create beside its tables.
 	EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO pagerarchive', current_database());
 
 	-- No other database. CONNECT is PUBLIC's by default, so it's taken from
@@ -59,20 +62,45 @@ $role$;
 
 CREATE EXTENSION IF NOT EXISTS postgis SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
-GRANT USAGE, CREATE ON SCHEMA public TO pagerarchive;
+
+-- The schema is made here only for a new database, with no table in public
+-- but an extension's, before the API's first start. An install with tables in
+-- public must never be given it empty: an API would find no migrations in it
+-- and make a new, empty archive there.
+DO $schema$
+BEGIN
+	IF to_regnamespace('pagerarchive') IS NULL AND NOT EXISTS (
+		SELECT 1 FROM pg_class c
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+		  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+	) THEN
+		CREATE SCHEMA pagerarchive AUTHORIZATION pagerarchive;
+	END IF;
+	GRANT USAGE ON SCHEMA public TO pagerarchive;
+	IF to_regnamespace('pagerarchive') IS NOT NULL AND to_regclass('public.goose_db_version') IS NULL THEN
+		ALTER SCHEMA pagerarchive OWNER TO pagerarchive;
+		REVOKE CREATE ON SCHEMA public FROM pagerarchive, PUBLIC;
+	ELSE
+		GRANT CREATE ON SCHEMA public TO pagerarchive;
+	END IF;
+END
+$schema$;
 
 -- What earlier releases made as the superuser becomes the role's: every table,
--- view, sequence, function and type in the public schema, except an
--- extension's (PostGIS's spatial_ref_sys and functions stay the superuser's).
+-- view, sequence, function and type in PagerArchive's schema (or public, where
+-- an install from before it has them), except an extension's (PostGIS's
+-- spatial_ref_sys and functions stay the superuser's).
 -- A table's indexes, and the sequences its identity and serial columns own,
 -- follow the table.
 DO $own$
 DECLARE
+	home regnamespace := CASE WHEN to_regnamespace('pagerarchive') IS NOT NULL AND to_regclass('public.goose_db_version') IS NULL
+		THEN to_regnamespace('pagerarchive') ELSE to_regnamespace('public') END;
 	o record;
 BEGIN
 	FOR o IN
 		SELECT c.oid, c.relkind FROM pg_class c
-		WHERE c.relnamespace = 'public'::regnamespace
+		WHERE c.relnamespace = home
 		  AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
 		  AND c.relowner <> 'pagerarchive'::regrole
 		  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
@@ -84,7 +112,7 @@ BEGIN
 	END LOOP;
 	FOR o IN
 		SELECT p.oid, p.prokind FROM pg_proc p
-		WHERE p.pronamespace = 'public'::regnamespace
+		WHERE p.pronamespace = home
 		  AND p.proowner <> 'pagerarchive'::regrole
 		  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
 	LOOP
@@ -97,7 +125,7 @@ BEGIN
 	-- belong to.
 	FOR o IN
 		SELECT t.oid FROM pg_type t
-		WHERE t.typnamespace = 'public'::regnamespace
+		WHERE t.typnamespace = home
 		  AND t.typowner <> 'pagerarchive'::regrole
 		  AND (t.typtype IN ('e', 'd', 'r') OR (t.typtype = 'c' AND (SELECT relkind FROM pg_class WHERE oid = t.typrelid) = 'c'))
 		  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')
