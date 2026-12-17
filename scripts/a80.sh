@@ -77,17 +77,19 @@ PG_SAFE='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=v
 
 # limited <when>: R84i, A102: the API connects only as its own role, which owns
 # every table and may create more (its migrations), isn't a superuser, and
-# can't connect to Authentik's database.
+# can't connect to Authentik's database. R84r: its tables are in its own schema,
+# where alone it may create, or in public when the second argument says so.
 limited() {
+	_s=${2:-pagerarchive}
 	_q() { stack_compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -d postgres -c "$1" | tr -d '\r'; }
 	_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(stack_compose ps -q api)")
 	_users=$(_q "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE client_addr = '$_ip' AND datname = 'postgres'")
 	[ "$_users" = pagerarchive ] || fail "$1: the API connects as $_users, not only as pagerarchive"
 	[ "$(_q "SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = 'pagerarchive'")" = f ] || fail "$1: the role has rights it mustn't"
-	[ "$(_q "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relowner <> 'pagerarchive'::regrole AND relname <> 'spatial_ref_sys'")" = 0 ] ||
-		fail "$1: some of PagerArchive's tables aren't the role's"
-	[ "$(_q "SELECT has_schema_privilege('pagerarchive', 'public', 'CREATE') AND NOT has_database_privilege('pagerarchive', 'authentik', 'CONNECT')")" = t ] ||
-		fail "$1: the role can't create tables, or can connect to Authentik's database"
+	[ "$(_q "SELECT count(*) FROM pg_class WHERE relnamespace IN (to_regnamespace('public'), to_regnamespace('pagerarchive')) AND relkind = 'r' AND (relowner <> 'pagerarchive'::regrole OR relnamespace <> to_regnamespace('$_s')) AND relname <> 'spatial_ref_sys'")" = 0 ] ||
+		fail "$1: some of PagerArchive's tables aren't the role's, or aren't in $_s"
+	[ "$(_q "SELECT has_schema_privilege('pagerarchive', '$_s', 'CREATE') AND has_schema_privilege('pagerarchive', 'public', 'CREATE') = ('$_s' = 'public') AND NOT has_database_privilege('pagerarchive', 'authentik', 'CONNECT')")" = t ] ||
+		fail "$1: the role can't create tables in $_s, can in public when it mustn't, or can connect to Authentik's database"
 	echo "--- $1: the API connects as pagerarchive, which owns its tables and has no more rights than it needs"
 }
 
@@ -228,7 +230,7 @@ done
 [ -z "$(find "$BACKUPS" -name '*.partial')" ] || fail "a .partial file was left behind"
 mode=$(stat -c '%a %u %g' "$BACKUPS/$today.authentik.dump")
 [ "$mode" = "640 $(id -u) $(id -g)" ] || fail "the dump's mode and owner are $mode"
-for table in public.messages public.aliases public.templates public.integrations; do
+for table in pagerarchive.messages pagerarchive.aliases pagerarchive.templates pagerarchive.integrations; do
 	grep -q "^pagerarchive	$table	" "$BACKUPS/$today.counts.tsv" || fail "$table isn't in the counts"
 done
 grep -q '^authentik	public.authentik_core_user	' "$BACKUPS/$today.counts.tsv" || fail "Authentik's users aren't in the counts"
@@ -271,7 +273,7 @@ touch "$CTL/no-data"
 if backup_now --night 2030-01-03 >"$WORK/out.txt" 2>&1; then fail "a dump with rows missing passed: $(cat "$WORK/out.txt")"; fi
 rm -f "$CTL/no-data"
 echo "--- $(cat "$BACKUPS/2030-01-03.check")"
-grep -q 'public.goose_db_version' "$BACKUPS/2030-01-03.check" || fail "the check doesn't name the table that differs"
+grep -q 'pagerarchive.goose_db_version' "$BACKUPS/2030-01-03.check" || fail "the check doesn't name the table that differs"
 want_metric pagerarchive_backup_failing 1
 if stack_compose run --rm -T backup restore 2030-01-03 >"$WORK/out.txt" 2>&1; then fail "a restore of a night that failed its check went ahead"; fi
 grep -q "didn't pass its check" "$WORK/out.txt" || fail "restore of a failed night: $(cat "$WORK/out.txt")"
@@ -405,6 +407,11 @@ echo "=== A186: the superuser runs nothing the API's role made (R84q)"
 # by a superuser, leaves a mark (/tmp/a186-ran in that container) and makes
 # the role one.
 role_pw=$(sed -n 's/^PAGERARCHIVE_DB_PASSWORD=//p' "$DIR/.env" | tail -n 1)
+# That needs its tables in public, as an install from before PagerArchive's own
+# schema has them (R84r): in its own the role can make nothing there.
+own_schema() { (cd "$DIR" && sh deploy/postgres/api-role.sh own-schema "$@") >"$WORK/out.txt" 2>&1 || fail "api-role.sh own-schema $*: $(cat "$WORK/out.txt")"; cat "$WORK/out.txt"; }
+own_schema undo
+limited "with the tables back in public" public
 stack_compose exec -T -e PGPASSWORD="$role_pw" db psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U pagerarchive -d postgres >/dev/null <<'SQL'
 CREATE FUNCTION public.a186_mark() RETURNS void LANGUAGE plpgsql AS $f$
 BEGIN
@@ -454,7 +461,7 @@ untouched "a backup and its check"
 # The automatic upgrades' reads: its own script, from the release's files.
 fp=$(cd "$DIR" && COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME bash -c '. deploy/auto-upgrade/auto-upgrade.sh
 	dc() { docker compose "$@"; }
-	echo "$(fingerprint) pages $(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > now() - interval '\''120 minutes'\''" public.messages)"')
+	echo "$(fingerprint) pages $(pages_since "now() - interval '\''120 minutes'\''")"')
 echo "--- the automatic upgrades' fingerprint and page count: $fp"
 case $fp in [1-9]*"|"*"postgis="*" pages "[0-9]*) ;; *) fail "the fingerprint and page count: $fp" ;; esac
 untouched "the automatic upgrades' reads"
@@ -483,7 +490,7 @@ start_mailpit
 stack_wait_ready
 echo "--- running: $(stack_compose exec -T api /usr/local/bin/pagerarchive version)"
 PA_STACK_PHASE=a77-check go test -count=1 -v -run 'TestA77Check' ./internal/stacktest/ || fail "after the restore, the data isn't all there"
-limited "after the restore"
+limited "after the restore" public
 untouched "the restore, with the role's objects in the dump"
 stack_compose exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -U postgres -c "SELECT count(*) FROM public.a186_things" | grep -qx 2 || fail "the role's table didn't restore with its rows"
 
@@ -491,6 +498,35 @@ echo "=== A80: the restored install backs up too"
 backup_now --night 2031-01-19
 untouched "the restored install's backup"
 want_metric pagerarchive_backup_failing 0
+
+echo "=== A198: the tables in their own schema: a move is refused while the role's objects are there, then a backup and a restore (R84r)"
+if (cd "$DIR" && sh deploy/postgres/api-role.sh own-schema) >"$WORK/out.txt" 2>&1; then fail "the move went ahead with objects the migrations didn't make: $(cat "$WORK/out.txt")"; fi
+grep -q "operator public.||(name,name)" "$WORK/out.txt" && grep -q "Nothing was changed" "$WORK/out.txt" || fail "the refused move: $(cat "$WORK/out.txt")"
+limited "after the refused move" public
+stack_compose exec -T -e PGPASSWORD="$role_pw" db psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U pagerarchive -d postgres >/dev/null <<'SQL'
+DROP TABLE public.a186_things;
+DROP OPERATOR public.|| (name, name);
+DROP OPERATOR public.<> (oid, regrole);
+DROP FUNCTION public.a186_cat(name, name), public.a186_ne(oid, regrole), public.a186_check(int), public.a186_mark();
+SQL
+own_schema
+limited "with the tables moved"
+night=2031-01-21
+backup_now --night $night >"$WORK/out.txt" 2>&1 || fail "the backup after the move failed: $(cat "$WORK/out.txt")"
+[ "$(cat "$BACKUPS/$night.check")" = ok ] || fail "its check says $(cat "$BACKUPS/$night.check")"
+grep -q '^pagerarchive	pagerarchive.messages	' "$BACKUPS/$night.counts.tsv" && ! grep -q '^pagerarchive	public.messages	' "$BACKUPS/$night.counts.tsv" || fail "the counts' tables aren't in pagerarchive"
+if stack_compose exec -T backup pagerarchive-backup restore $night >"$WORK/out.txt" 2>&1; then fail "a restore went ahead over an install with tables"; fi
+grep -q "isn't empty: pagerarchive has tables" "$WORK/out.txt" || fail "the restore over an install with tables: $(cat "$WORK/out.txt")"
+docker rm -fv "$MAILPIT" >/dev/null
+stack_compose down -v --remove-orphans
+stack_compose run --rm -T backup restore $night || fail "the restore of a night from after the move failed"
+stack_compose up -d
+start_mailpit
+stack_wait_ready
+# As after the switch to the role: everything from before, and the page TestA77Check stored since.
+PA_STACK_PHASE=a77-role go test -count=1 -v -run 'TestA77Role' ./internal/stacktest/ || fail "after the second restore, the data isn't all there"
+limited "after a restore of the moved tables"
+[ -z "$(stack_compose exec -T backup pagerarchive-backup objects)" ] || fail "the restored install has unexpected objects"
 
 stack_check_logs || status=1
 if [ "$status" -eq 0 ]; then echo "=== A80 passed"; else echo "=== A80 FAILED"; fi

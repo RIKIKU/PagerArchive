@@ -23,7 +23,7 @@ stack_up
 echo "--- building the client image and adding the test fixture"
 docker build -q -f Dockerfile.client -t pagerarchive-client:stacktest . >/dev/null
 cli() { stack_compose exec -T api /usr/local/bin/pagerarchive "$@"; }
-stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
 PA_CLIENT_KEY=$(cli client add section11 "Section 11 client" | tail -n 1)
 export PA_CLIENT_KEY PA_CLIENT_IMAGE=pagerarchive-client:stacktest PA_NETWORK="${COMPOSE_PROJECT_NAME}_default"
 

@@ -73,7 +73,7 @@ stack_compose build -q api
 stack_compose up -d db api
 stack_wait_api
 echo "--- API up $(($(date +%s) - started)) s after start"
-stack_compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
+stack_compose exec -T -e PGOPTIONS='-c search_path=pagerarchive,public' db psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <scripts/fixture.sql
 KEY=$(stack_compose exec -T api /usr/local/bin/pagerarchive client add a76 "A76 client" | tail -n 1)
 
 # Samples: seconds since start, phase, container, memory MiB, CPU %, and the
@@ -108,7 +108,7 @@ SAMPLER=$!
 
 status=0
 # shellcheck disable=SC2086
-go run scripts/a76/speed.go -db "postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:${PA_A76_DB_PORT:-55439}/postgres?sslmode=disable" \
+go run scripts/a76/speed.go -db "postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:${PA_A76_DB_PORT:-55439}/postgres?sslmode=disable&search_path=pagerarchive,public" \
 	-api "http://$API" -hook "0.0.0.0:$HOOK_PORT" -hook-url "http://host.docker.internal:$HOOK_PORT/hook" 	-key "$KEY" -seed "$SEED" -pages "$PAGES" -o "$OUT" -phase "$PHASE_FILE" $SHUFFLE $SAMPLE -- \
 	docker compose -f compose.yaml -f deploy/test/compose.yaml $STACK_OVERLAYS exec -T api pagerarchive import-messages - 2>&1 | tee "$OUT/a76-speed.txt" || status=1
 grep -q '^A76 speed: PASS$' "$OUT/a76-speed.txt" || status=1

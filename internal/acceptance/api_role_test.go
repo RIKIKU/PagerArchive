@@ -119,7 +119,7 @@ func TestA102APIRole(t *testing.T) {
 		}
 		return out
 	}
-	// What's in public that isn't the role's, other than an extension's.
+	// What's in public or PagerArchive's schema that isn't the role's, other than an extension's.
 	notOwned := func(c *pgx.Conn) []string {
 		t.Helper()
 		rows, err := c.Query(ctx, `
@@ -127,15 +127,15 @@ WITH ext AS (SELECT objid FROM pg_depend WHERE deptype = 'e'),
 o AS (
   SELECT 'relation' AS kind, c.oid::regclass::text AS name, c.relowner AS owner,
          c.oid IN (SELECT objid FROM ext) OR (c.relkind = 'i' AND (SELECT indrelid FROM pg_index WHERE indexrelid = c.oid) IN (SELECT objid FROM ext)) AS theirs
-  FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i')
+  FROM pg_class c WHERE c.relnamespace IN ('public'::regnamespace, to_regnamespace('pagerarchive')) AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'i')
   UNION ALL
   SELECT 'function', p.oid::regprocedure::text, p.proowner, p.oid IN (SELECT objid FROM ext)
-  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+  FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, to_regnamespace('pagerarchive'))
   UNION ALL
   SELECT 'type', t.oid::regtype::text, t.typowner,
          t.oid IN (SELECT objid FROM ext) OR t.typrelid IN (SELECT objid FROM ext) OR t.typelem IN (SELECT objid FROM ext)
          OR (SELECT e.typrelid FROM pg_type e WHERE e.oid = t.typelem) IN (SELECT objid FROM ext)
-  FROM pg_type t WHERE t.typnamespace = 'public'::regnamespace
+  FROM pg_type t WHERE t.typnamespace IN ('public'::regnamespace, to_regnamespace('pagerarchive'))
 )
 SELECT kind || ' ' || name FROM o WHERE owner IS DISTINCT FROM to_regrole('pagerarchive') AND NOT theirs ORDER BY 1`)
 		if err != nil {

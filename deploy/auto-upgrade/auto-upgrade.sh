@@ -374,18 +374,37 @@ SQL
 	dc exec -T -e PGOPTIONS="$PG_SAFE" db psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$pre$2" 2>/dev/null | tr -d '\r'
 }
 
+# app_schema: where PagerArchive's tables are: its own schema, pagerarchive, or
+# public on an install that hasn't moved them (R84r, ADR 0068). Asked each
+# time, as a restore can change it; nothing, and a failure, if it can't be read.
+app_schema() {
+	local s
+	s=$(dbq postgres "SELECT CASE WHEN to_regclass('pagerarchive.goose_db_version') IS NOT NULL THEN 'pagerarchive' ELSE 'public' END")
+	case $s in pagerarchive | public) printf '%s' "$s" ;; *) return 1 ;; esac
+}
+
+# pages_since <SQL time>: how many pages were stored after it.
+pages_since() {
+	local s
+	s=$(app_schema) || return 1
+	dbq postgres "SELECT count(*) FROM $s.messages WHERE created_at > $1" "$s.messages"
+}
+
 # fingerprint: what an upgrade can change in the databases: PagerArchive's
-# migrations, Authentik's, and the PostGIS extensions' versions (R84c).
+# migrations, Authentik's, the PostGIS extensions' versions (R84c), and the
+# schema PagerArchive's tables are in (R84r).
 fingerprint() {
-	local a b c e
-	a=$(dbq postgres "SELECT coalesce(max(version_id), 0) FROM public.goose_db_version WHERE is_applied" public.goose_db_version) || a=""
+	local a b c e s
+	s=$(app_schema) || s=""
+	a=""
+	[ -z "$s" ] || a=$(dbq postgres "SELECT coalesce(max(version_id), 0) FROM $s.goose_db_version WHERE is_applied" "$s.goose_db_version") || a=""
 	b=$(dbq authentik "SELECT CASE WHEN to_regclass('public.django_migrations') IS NULL THEN 0 ELSE (SELECT count(*) FROM public.django_migrations) END") || b=""
 	c=$(dbq postgres "SELECT coalesce(string_agg(format('%s=%s', extname, extversion), ',' ORDER BY extname), '') FROM pg_extension")
 	e=$(dbq authentik "SELECT coalesce(string_agg(format('%s=%s', extname, extversion), ',' ORDER BY extname), '') FROM pg_extension")
 	if [ -z "$a" ] || [ -z "$b" ]; then
 		echo unreadable
 	else
-		echo "$a|$b|$c|$e"
+		echo "$a|$b|$c|$e|$s"
 	fi
 }
 
@@ -472,7 +491,7 @@ health() {
 	if [ "$PAGES_BEFORE" -ge 20 ]; then
 		end=$((RESTARTED + WINDOW * 60))
 		while :; do
-			n=$(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > to_timestamp($RESTARTED)" public.messages)
+			n=$(pages_since "to_timestamp($RESTARTED)")
 			[ "${n:-0}" -gt 0 ] && break
 			if [ "$(now)" -ge "$end" ]; then
 				REASON="no page stored within $WINDOW minutes of the restart, with $PAGES_BEFORE in the $((WINDOW * 4)) minutes before"
@@ -856,7 +875,7 @@ run() {
 	MON_IMAGES_BEFORE=""
 	[ -z "$MON_DIR" ] || MON_IMAGES_BEFORE=$(images_of mc)
 	DB_VOLUME=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$(dc ps -q db)")
-	PAGES_BEFORE=$(dbq postgres "SELECT count(*) FROM public.messages WHERE created_at > now() - interval '$((WINDOW * 4)) minutes'" public.messages)
+	PAGES_BEFORE=$(pages_since "now() - interval '$((WINDOW * 4)) minutes'")
 	PAGES_BEFORE=${PAGES_BEFORE:-0}
 
 	status '.state = "upgrading"'

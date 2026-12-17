@@ -61,6 +61,8 @@ Only PagerArchive's database is checked. Authentik's makes its own objects, whic
 
 ### 5. The role keeps `CREATE` on `public`, for now
 
+(Since then: PagerArchive has its own schema, and the role loses `CREATE` on `public` with the move to it. ADR 0068.)
+
 The alternative is to give the API a schema of its own (`pagerarchive`, owned by the role), move its tables there, and revoke `CREATE` on `public`, so a superuser's default search path never reaches anything the role can write. That is the fuller fix, and it is the follow-up. It isn't in this change because it touches every migration and query that names a table without a schema, the API's connection settings, `goose_db_version`'s place, the backup's per-table counts (`public.messages` in each night's `counts.tsv`, which a rollback compares with an older release's), the restore, and every install's upgrade path, A77 from the previous release and production included. A security release goes out 30 minutes after this merges, so it carries only what can be shipped safely now: decisions 1 to 4, which need no migration and change nothing the API does.
 
 What the schema move would still add:
