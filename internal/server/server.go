@@ -29,6 +29,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/livechannels"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
 	"github.com/RIKIKU/PagerArchive/internal/noise"
+	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
 	"github.com/RIKIKU/PagerArchive/internal/reports"
@@ -117,6 +118,8 @@ type Server struct {
 	// Integrations forwards new pages to users' systems (R47-R51c); nil
 	// leaves them out.
 	Integrations *integrations.Service
+	// Notifications sends to people's phones and browsers (R93-R93g).
+	Notifications *notify.Service
 	// MetricsToken guards /metrics ("" turns it off); Locks counts locked
 	// accounts for it (nil leaves that metric out) (R52).
 	MetricsToken string
@@ -350,6 +353,8 @@ func (s *Server) postPage(w http.ResponseWriter, r *http.Request) {
 	if outcome == ingest.Stored || res.Swapped {
 		// Its deliveries were queued with it; send them now (R51a: within 5 s).
 		s.Integrations.Wake()
+		// And have the notifications queued with it wait out their delay.
+		s.Notifications.Wake()
 	}
 	writeJSON(w, http.StatusOK, PageResponse{Outcome: outcome, MessageID: id})
 }
@@ -530,6 +535,18 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"POST /api/v1/admin/integrations/{id}/resume":       s.adminOnly(s.resumeIntegration(true)),
 		"GET /api/v1/admin/integration-hosts":               s.adminOnly(s.getAllowList),
 		"PUT /api/v1/admin/integration-hosts":               s.adminOnly(s.putAllowList),
+		// Notifications (R93-R93g, ADR 0069).
+		"GET /api/v1/notifications":                 s.getNotifications,
+		"GET /api/v1/notifications/search":          s.searchNotifications,
+		"POST /api/v1/notifications/entries":        s.addNotification,
+		"PATCH /api/v1/notifications/entries/{id}":  s.pauseNotification,
+		"DELETE /api/v1/notifications/entries/{id}": s.removeNotification,
+		"PUT /api/v1/notifications/large-events":    s.putLargeEventNotifications,
+		"PUT /api/v1/notifications/device":          s.putNotificationDevice,
+		"DELETE /api/v1/notifications/device":       s.deleteNotificationDevice,
+		"DELETE /api/v1/notifications/removed":      s.clearNotificationRemovals,
+		"GET /api/v1/admin/notifications":           s.adminOnly(s.getNotificationSettings),
+		"PUT /api/v1/admin/notifications":           s.adminOnly(s.putNotificationSettings),
 		// Aliases in the browser (R53-R58, ADR 0007).
 		"GET /api/v1/templates":                          s.listTemplates,
 		"GET /api/v1/alias-requests":                     s.myRequests,

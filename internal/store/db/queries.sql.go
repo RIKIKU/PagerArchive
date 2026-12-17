@@ -92,6 +92,45 @@ func (q *Queries) AddLargeEventPage(ctx context.Context, arg AddLargeEventPagePa
 	return err
 }
 
+const addNotificationAlias = `-- name: AddNotificationAlias :one
+INSERT INTO notification_entries (user_id, alias_id, paused) VALUES ($1::bigint, $2::bigint, $3)
+ON CONFLICT (user_id, alias_id) DO UPDATE SET alias_id = EXCLUDED.alias_id
+RETURNING id
+`
+
+type AddNotificationAliasParams struct {
+	UserID  int64
+	AliasID int64
+	Paused  bool
+}
+
+// Adding what's there already changes nothing (its pause included).
+func (q *Queries) AddNotificationAlias(ctx context.Context, arg AddNotificationAliasParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addNotificationAlias, arg.UserID, arg.AliasID, arg.Paused)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const addNotificationCapcode = `-- name: AddNotificationCapcode :one
+INSERT INTO notification_entries (user_id, capcode, paused) VALUES ($1::bigint, $2::text, $3)
+ON CONFLICT (user_id, capcode) DO UPDATE SET capcode = EXCLUDED.capcode
+RETURNING id
+`
+
+type AddNotificationCapcodeParams struct {
+	UserID  int64
+	Capcode string
+	Paused  bool
+}
+
+func (q *Queries) AddNotificationCapcode(ctx context.Context, arg AddNotificationCapcodeParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addNotificationCapcode, arg.UserID, arg.Capcode, arg.Paused)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const addRedactionRunDay = `-- name: AddRedactionRunDay :exec
 INSERT INTO redaction_run_days (run_id, day, from_at, to_at) VALUES ($1, $2, $3, $4)
 ON CONFLICT (run_id, day) DO UPDATE SET from_at = LEAST(redaction_run_days.from_at, EXCLUDED.from_at),
@@ -1210,6 +1249,27 @@ func (q *Queries) CapcodeAliasCandidates(ctx context.Context, capcodes []string)
 	return items, nil
 }
 
+const capcodeEntriesOfAlias = `-- name: CapcodeEntriesOfAlias :exec
+WITH gone AS (
+    DELETE FROM notification_entries WHERE alias_id = $2::bigint RETURNING user_id, paused
+)
+INSERT INTO notification_entries (user_id, capcode, paused)
+SELECT user_id, $1::text, paused FROM gone
+ON CONFLICT (user_id, capcode) DO NOTHING
+`
+
+type CapcodeEntriesOfAliasParams struct {
+	Capcode string
+	AliasID int64
+}
+
+// An alias's capcode became a range (R27): nobody is moved to a whole range,
+// so its entries become the one capcode it was for.
+func (q *Queries) CapcodeEntriesOfAlias(ctx context.Context, arg CapcodeEntriesOfAliasParams) error {
+	_, err := q.db.Exec(ctx, capcodeEntriesOfAlias, arg.Capcode, arg.AliasID)
+	return err
+}
+
 const capcodeReport = `-- name: CapcodeReport :many
 SELECT event_type, count(*) AS messages
 FROM messages
@@ -1289,6 +1349,70 @@ func (q *Queries) CaseDuplicateTemplates(ctx context.Context) ([]CaseDuplicateTe
 	return items, nil
 }
 
+const claimNotificationSends = `-- name: ClaimNotificationSends :many
+UPDATE notification_sends n SET status = 'sending', attempts = n.attempts + 1, next_attempt_at = $1::timestamptz
+FROM notifications o, notification_devices d, sessions s, users u
+WHERE (n.message_id, n.user_id, n.kind, n.device_id) IN (
+        SELECT c.message_id, c.user_id, c.kind, c.device_id FROM notification_sends c
+        WHERE c.status = 'pending' AND c.next_attempt_at <= $1::timestamptz
+        ORDER BY c.next_attempt_at LIMIT $2::int FOR UPDATE SKIP LOCKED)
+  AND o.message_id = n.message_id AND o.user_id = n.user_id AND o.kind = n.kind
+  AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
+RETURNING n.message_id, n.user_id, n.kind, n.device_id, n.attempts, o.due_at, d.uid, d.subscription, d.push_key_id,
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active')::bool AS allowed
+`
+
+type ClaimNotificationSendsParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+type ClaimNotificationSendsRow struct {
+	MessageID    int64
+	UserID       int64
+	Kind         string
+	DeviceID     int64
+	Attempts     int32
+	DueAt        time.Time
+	Uid          string
+	Subscription []byte
+	PushKeyID    int64
+	Allowed      bool
+}
+
+// The deliveries due, marked as being sent. Checked again: the person's
+// session may have ended since they were queued.
+func (q *Queries) ClaimNotificationSends(ctx context.Context, arg ClaimNotificationSendsParams) ([]ClaimNotificationSendsRow, error) {
+	rows, err := q.db.Query(ctx, claimNotificationSends, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimNotificationSendsRow
+	for rows.Next() {
+		var i ClaimNotificationSendsRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.UserID,
+			&i.Kind,
+			&i.DeviceID,
+			&i.Attempts,
+			&i.DueAt,
+			&i.Uid,
+			&i.Subscription,
+			&i.PushKeyID,
+			&i.Allowed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimReparseRequests = `-- name: ClaimReparseRequests :many
 DELETE FROM reparse_requests RETURNING capcode_pattern, reason
 `
@@ -1347,6 +1471,15 @@ DELETE FROM integration_capcodes WHERE integration_id = $1
 
 func (q *Queries) ClearIntegrationCapcodes(ctx context.Context, integrationID int64) error {
 	_, err := q.db.Exec(ctx, clearIntegrationCapcodes, integrationID)
+	return err
+}
+
+const clearNotificationRemovals = `-- name: ClearNotificationRemovals :exec
+DELETE FROM notification_removals WHERE user_id = $1
+`
+
+func (q *Queries) ClearNotificationRemovals(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, clearNotificationRemovals, userID)
 	return err
 }
 
@@ -1543,6 +1676,31 @@ func (q *Queries) CountMessagesToReparse(ctx context.Context, pattern string) (i
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countNotificationDevices = `-- name: CountNotificationDevices :one
+SELECT count(*)::bigint FROM notification_devices d
+JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
+JOIN users u ON u.id = s.user_id AND u.status = 'active'
+`
+
+// Devices turned on by people who can still sign in, for the metrics.
+func (q *Queries) CountNotificationDevices(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countNotificationDevices)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countNotificationEntries = `-- name: CountNotificationEntries :one
+SELECT count(*)::bigint FROM notification_entries WHERE user_id = $1
+`
+
+func (q *Queries) CountNotificationEntries(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, countNotificationEntries, userID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countReparseRequests = `-- name: CountReparseRequests :one
@@ -2437,6 +2595,43 @@ func (q *Queries) DeleteMessagesBefore(ctx context.Context, arg DeleteMessagesBe
 	return column_1, err
 }
 
+const deleteNotificationDevice = `-- name: DeleteNotificationDevice :exec
+DELETE FROM notification_devices WHERE id = $1
+`
+
+// The push service said the address is gone, but only that address: not one
+// turned on again meanwhile, which is a new row.
+func (q *Queries) DeleteNotificationDevice(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteNotificationDevice, id)
+	return err
+}
+
+const deleteNotificationDeviceOf = `-- name: DeleteNotificationDeviceOf :execrows
+DELETE FROM notification_devices WHERE session_hash = $1
+`
+
+func (q *Queries) DeleteNotificationDeviceOf(ctx context.Context, sessionHash []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteNotificationDeviceOf, sessionHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteNotificationsOf = `-- name: DeleteNotificationsOf :exec
+WITH s AS (DELETE FROM notification_settings WHERE user_id = $1::bigint),
+     e AS (DELETE FROM notification_entries WHERE user_id = $1::bigint),
+     r AS (DELETE FROM notification_removals WHERE user_id = $1::bigint)
+DELETE FROM notifications WHERE user_id = $1::bigint
+`
+
+// R43c: deleting an account deletes its list and everything waiting for it.
+// Its devices went with its sessions.
+func (q *Queries) DeleteNotificationsOf(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deleteNotificationsOf, userID)
+	return err
+}
+
 const deleteRedactionRunDays = `-- name: DeleteRedactionRunDays :exec
 DELETE FROM redaction_run_days WHERE run_id = $1
 `
@@ -2815,6 +3010,51 @@ func (q *Queries) DueDeliveries(ctx context.Context, now time.Time) ([]DueDelive
 	return items, nil
 }
 
+const dueNotifications = `-- name: DueNotifications :many
+SELECT message_id, user_id, kind, due_at FROM notifications
+WHERE status = 'pending' AND due_at <= $1::timestamptz
+ORDER BY due_at, message_id, user_id LIMIT $2::int
+FOR UPDATE
+`
+
+type DueNotificationsParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+type DueNotificationsRow struct {
+	MessageID int64
+	UserID    int64
+	Kind      string
+	DueAt     time.Time
+}
+
+// Oldest first, so a job is named after the first alias paged.
+func (q *Queries) DueNotifications(ctx context.Context, arg DueNotificationsParams) ([]DueNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, dueNotifications, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueNotificationsRow
+	for rows.Next() {
+		var i DueNotificationsRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.UserID,
+			&i.Kind,
+			&i.DueAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const editAliasRequest = `-- name: EditAliasRequest :execrows
 UPDATE alias_requests
 SET name = $2, set_template = $3, template_id = $4, template_name = $5, ignored = $6, note = $7, base_change = $8, updated_at = now()
@@ -2975,6 +3215,58 @@ func (q *Queries) FindDuplicate(ctx context.Context, arg FindDuplicateParams) (F
 	return i, err
 }
 
+const findNotificationAliases = `-- name: FindNotificationAliases :many
+SELECT a.id, a.pattern, a.name, t.agency, count(*) OVER ()::bigint AS total
+FROM aliases a LEFT JOIN templates t ON t.id = a.template_id
+WHERE a.pattern !~ '[%_]'
+  AND (strpos(lower(a.name), lower($1::text)) > 0 OR strpos(a.pattern, $1::text) > 0
+       OR strpos(lower(COALESCE(t.agency, '')), lower($1::text)) > 0)
+ORDER BY (a.pattern = $2::text) DESC, lower(a.name), a.pattern
+LIMIT $3::int
+`
+
+type FindNotificationAliasesParams struct {
+	Q       string
+	Capcode string
+	MaxRows int32
+}
+
+type FindNotificationAliasesRow struct {
+	ID      int64
+	Pattern string
+	Name    string
+	Agency  *string
+	Total   int64
+}
+
+// Aliases of one capcode whose name, capcode or agency contains what was
+// typed; never a range. The exact capcode first, then by name.
+func (q *Queries) FindNotificationAliases(ctx context.Context, arg FindNotificationAliasesParams) ([]FindNotificationAliasesRow, error) {
+	rows, err := q.db.Query(ctx, findNotificationAliases, arg.Q, arg.Capcode, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindNotificationAliasesRow
+	for rows.Next() {
+		var i FindNotificationAliasesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Pattern,
+			&i.Name,
+			&i.Agency,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishDelivery = `-- name: FinishDelivery :exec
 UPDATE deliveries SET status = $1::text, attempts = $2::int,
     next_attempt_at = NULL, last_result = $3, last_error = $4,
@@ -3003,6 +3295,28 @@ func (q *Queries) FinishDelivery(ctx context.Context, arg FinishDeliveryParams) 
 		arg.At,
 		arg.IntegrationID,
 		arg.MessageID,
+	)
+	return err
+}
+
+const finishNotificationSend = `-- name: FinishNotificationSend :exec
+DELETE FROM notification_sends
+WHERE message_id = $1 AND user_id = $2 AND kind = $3 AND device_id = $4
+`
+
+type FinishNotificationSendParams struct {
+	MessageID int64
+	UserID    int64
+	Kind      string
+	DeviceID  int64
+}
+
+func (q *Queries) FinishNotificationSend(ctx context.Context, arg FinishNotificationSendParams) error {
+	_, err := q.db.Exec(ctx, finishNotificationSend,
+		arg.MessageID,
+		arg.UserID,
+		arg.Kind,
+		arg.DeviceID,
 	)
 	return err
 }
@@ -3092,6 +3406,32 @@ ON CONFLICT DO NOTHING
 func (q *Queries) ForgetImportSourceID(ctx context.Context, sourceID string) error {
 	_, err := q.db.Exec(ctx, forgetImportSourceID, sourceID)
 	return err
+}
+
+const forgetInterruptedSends = `-- name: ForgetInterruptedSends :execrows
+DELETE FROM notification_sends WHERE status = 'sending' AND next_attempt_at < $1::timestamptz
+`
+
+// A delivery still being sent long after its time-out: the server stopped
+// meanwhile. It may have been sent, so it isn't sent again.
+func (q *Queries) ForgetInterruptedSends(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetInterruptedSends, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forgetOldNotifications = `-- name: ForgetOldNotifications :execrows
+DELETE FROM notifications WHERE due_at < $1::timestamptz
+`
+
+func (q *Queries) ForgetOldNotifications(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetOldNotifications, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getRedactionRun = `-- name: GetRedactionRun :one
@@ -3458,6 +3798,61 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertNotificationDevice = `-- name: InsertNotificationDevice :execrows
+INSERT INTO notification_devices (uid, session_hash, push_key_id, endpoint_hash, subscription)
+SELECT $1::text, s.token_hash, $2::bigint, $3::bytea, $4::bytea
+FROM sessions s WHERE s.token_hash = $5::bytea AND s.user_id = $6::bigint
+FOR UPDATE
+`
+
+type InsertNotificationDeviceParams struct {
+	Uid          string
+	PushKeyID    int64
+	EndpointHash []byte
+	Subscription []byte
+	SessionHash  []byte
+	UserID       int64
+}
+
+// Nothing when the session ended meanwhile.
+func (q *Queries) InsertNotificationDevice(ctx context.Context, arg InsertNotificationDeviceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNotificationDevice,
+		arg.Uid,
+		arg.PushKeyID,
+		arg.EndpointHash,
+		arg.Subscription,
+		arg.SessionHash,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertPushKey = `-- name: InsertPushKey :one
+INSERT INTO push_keys (uid, public_key, private_key) VALUES ($1, $2, $3) RETURNING id, uid, public_key, private_key, created_at
+`
+
+type InsertPushKeyParams struct {
+	Uid        string
+	PublicKey  []byte
+	PrivateKey []byte
+}
+
+func (q *Queries) InsertPushKey(ctx context.Context, arg InsertPushKeyParams) (PushKey, error) {
+	row := q.db.QueryRow(ctx, insertPushKey, arg.Uid, arg.PublicKey, arg.PrivateKey)
+	var i PushKey
+	err := row.Scan(
+		&i.ID,
+		&i.Uid,
+		&i.PublicKey,
+		&i.PrivateKey,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertReception = `-- name: InsertReception :exec
@@ -3967,6 +4362,120 @@ func (q *Queries) JobEventPages(ctx context.Context, jobNumber string) ([]JobEve
 	return items, nil
 }
 
+const jobsOfAliases = `-- name: JobsOfAliases :many
+SELECT w.alias_id::bigint AS alias_id, n.jobs
+FROM unnest($1::bigint[]) AS w(alias_id)
+CROSS JOIN LATERAL (
+    SELECT count(DISTINCT COALESCE(m.job_number, 'page ' || m.id))::bigint AS jobs FROM messages m
+    WHERE m.alias_id = w.alias_id AND m.sent_at >= $2::timestamptz AND m.priority = 'Emergency' AND NOT m.heartbeat
+) n
+`
+
+type JobsOfAliasesParams struct {
+	AliasIds []int64
+	Since    time.Time
+}
+
+type JobsOfAliasesRow struct {
+	AliasID int64
+	Jobs    int64
+}
+
+// About how many notifications each alias would have sent since a time: its
+// jobs with an Emergency page, and its Emergency pages with no job number.
+func (q *Queries) JobsOfAliases(ctx context.Context, arg JobsOfAliasesParams) ([]JobsOfAliasesRow, error) {
+	rows, err := q.db.Query(ctx, jobsOfAliases, arg.AliasIds, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JobsOfAliasesRow
+	for rows.Next() {
+		var i JobsOfAliasesRow
+		if err := rows.Scan(&i.AliasID, &i.Jobs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const jobsOfCapcodes = `-- name: JobsOfCapcodes :many
+SELECT w.capcode::text AS capcode, n.jobs
+FROM unnest($1::text[]) AS w(capcode)
+CROSS JOIN LATERAL (
+    SELECT count(DISTINCT COALESCE(m.job_number, 'page ' || m.id))::bigint AS jobs FROM messages m
+    WHERE m.capcode = w.capcode AND m.sent_at >= $2::timestamptz AND m.priority = 'Emergency' AND NOT m.heartbeat
+) n
+`
+
+type JobsOfCapcodesParams struct {
+	Capcodes []string
+	Since    time.Time
+}
+
+type JobsOfCapcodesRow struct {
+	Capcode string
+	Jobs    int64
+}
+
+func (q *Queries) JobsOfCapcodes(ctx context.Context, arg JobsOfCapcodesParams) ([]JobsOfCapcodesRow, error) {
+	rows, err := q.db.Query(ctx, jobsOfCapcodes, arg.Capcodes, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JobsOfCapcodesRow
+	for rows.Next() {
+		var i JobsOfCapcodesRow
+		if err := rows.Scan(&i.Capcode, &i.Jobs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const jobsOfNotificationList = `-- name: JobsOfNotificationList :one
+SELECT count(DISTINCT p.job)::bigint FROM (
+    SELECT COALESCE(m.job_number, 'page ' || m.id) AS job
+    FROM notification_entries e
+    CROSS JOIN LATERAL (
+        SELECT m1.id, m1.job_number FROM messages m1
+        WHERE m1.alias_id = e.alias_id AND m1.sent_at >= $1::timestamptz AND m1.priority = 'Emergency' AND NOT m1.heartbeat
+    ) m
+    WHERE e.user_id = $2::bigint AND NOT e.paused AND e.alias_id IS NOT NULL
+    UNION ALL
+    SELECT COALESCE(m.job_number, 'page ' || m.id) AS job
+    FROM notification_entries e
+    CROSS JOIN LATERAL (
+        SELECT m2.id, m2.job_number FROM messages m2
+        WHERE m2.capcode = e.capcode AND m2.sent_at >= $1::timestamptz AND m2.priority = 'Emergency' AND NOT m2.heartbeat
+    ) m
+    WHERE e.user_id = $2::bigint AND NOT e.paused AND e.capcode IS NOT NULL
+) p
+`
+
+type JobsOfNotificationListParams struct {
+	Since  time.Time
+	UserID int64
+}
+
+// The same for a person's whole list, each job once, leaving out what's
+// paused.
+func (q *Queries) JobsOfNotificationList(ctx context.Context, arg JobsOfNotificationListParams) (int64, error) {
+	row := q.db.QueryRow(ctx, jobsOfNotificationList, arg.Since, arg.UserID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const keepEarliestSentAt = `-- name: KeepEarliestSentAt :exec
 UPDATE messages SET sent_at = LEAST(sent_at, $1::timestamptz) WHERE id = $2
 `
@@ -4107,6 +4616,17 @@ func (q *Queries) LargeEventMessageIDs(ctx context.Context, eventID int64) ([]in
 	return items, nil
 }
 
+const largeEventNotifications = `-- name: LargeEventNotifications :one
+SELECT COALESCE((SELECT large_events FROM notification_settings WHERE user_id = $1::bigint), false)::bool
+`
+
+func (q *Queries) LargeEventNotifications(ctx context.Context, userID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, largeEventNotifications, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const largeEventPages = `-- name: LargeEventPages :one
 SELECT count(*)::bigint FROM large_event_messages WHERE event_id = $1
 `
@@ -4188,6 +4708,18 @@ func (q *Queries) LargeEventsNear(ctx context.Context, t time.Time) ([]LargeEven
 		return nil, err
 	}
 	return items, nil
+}
+
+const largeEventsSince = `-- name: LargeEventsSince :one
+SELECT count(*)::bigint FROM large_events WHERE first_at >= $1::timestamptz
+`
+
+// Events opened in the last week, for the page's "3 last week".
+func (q *Queries) LargeEventsSince(ctx context.Context, since time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, largeEventsSince, since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const lastMessageID = `-- name: LastMessageID :one
@@ -4896,6 +5428,26 @@ func (q *Queries) LockNoise(ctx context.Context) error {
 	return err
 }
 
+const lockNotificationUser = `-- name: LockNotificationUser :exec
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// One change to a person's list or devices at a time, so its limits hold.
+func (q *Queries) LockNotificationUser(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, lockNotificationUser, id)
+	return err
+}
+
+const lockPushKeys = `-- name: LockPushKeys :exec
+SELECT pg_advisory_xact_lock(4242006900)
+`
+
+// One server makes the key pair, however many start at once.
+func (q *Queries) LockPushKeys(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPushKeys)
+	return err
+}
+
 const lockRedactionRun = `-- name: LockRedactionRun :one
 SELECT id, state, reason, rules_hash, total, done, redacted, after_id, pages_done, source_after, sources_done, epoch,
        started_at, changed_at, finished_at FROM redaction_runs FOR UPDATE
@@ -5383,6 +5935,25 @@ func (q *Queries) MessagesToReparse(ctx context.Context, arg MessagesToReparsePa
 	return items, nil
 }
 
+const moveNotificationDevice = `-- name: MoveNotificationDevice :exec
+UPDATE notification_devices d SET session_hash = n.token_hash
+FROM sessions o, sessions n
+WHERE d.session_hash = o.token_hash AND o.token_hash = $1::bytea
+  AND n.token_hash = $2::bytea AND n.user_id = o.user_id
+`
+
+type MoveNotificationDeviceParams struct {
+	OldHash []byte
+	NewHash []byte
+}
+
+// Signing in again as the same person on a device already turned on: the
+// device goes with the new session.
+func (q *Queries) MoveNotificationDevice(ctx context.Context, arg MoveNotificationDeviceParams) error {
+	_, err := q.db.Exec(ctx, moveNotificationDevice, arg.OldHash, arg.NewHash)
+	return err
+}
+
 const myAlbum = `-- name: MyAlbum :one
 SELECT a.id, a.name, a.description, a.created_at, a.updated_at, a.emptied_at,
        (SELECT count(*) FROM album_messages am WHERE am.album_id = a.id)::bigint AS messages
@@ -5505,6 +6076,26 @@ func (q *Queries) NameDuplicateAliases(ctx context.Context) ([]NameDuplicateAlia
 		return nil, err
 	}
 	return items, nil
+}
+
+const nameNotificationCapcode = `-- name: NameNotificationCapcode :exec
+WITH gone AS (
+    DELETE FROM notification_entries WHERE capcode = $2::text RETURNING user_id, paused
+)
+INSERT INTO notification_entries (user_id, alias_id, paused)
+SELECT user_id, $1::bigint, paused FROM gone
+ON CONFLICT (user_id, alias_id) DO NOTHING
+`
+
+type NameNotificationCapcodeParams struct {
+	AliasID int64
+	Capcode string
+}
+
+// A capcode on lists got an alias of its own: its entries follow it.
+func (q *Queries) NameNotificationCapcode(ctx context.Context, arg NameNotificationCapcodeParams) error {
+	_, err := q.db.Exec(ctx, nameNotificationCapcode, arg.AliasID, arg.Capcode)
+	return err
 }
 
 const nearCandidates = `-- name: NearCandidates :many
@@ -5702,6 +6293,271 @@ func (q *Queries) NoiseCandidates(ctx context.Context, arg NoiseCandidatesParams
 	return items, nil
 }
 
+const notificationAlias = `-- name: NotificationAlias :one
+SELECT a.id, a.pattern, a.name, t.agency FROM aliases a LEFT JOIN templates t ON t.id = a.template_id WHERE a.id = $1
+`
+
+type NotificationAliasRow struct {
+	ID      int64
+	Pattern string
+	Name    string
+	Agency  *string
+}
+
+func (q *Queries) NotificationAlias(ctx context.Context, id int64) (NotificationAliasRow, error) {
+	row := q.db.QueryRow(ctx, notificationAlias, id)
+	var i NotificationAliasRow
+	err := row.Scan(
+		&i.ID,
+		&i.Pattern,
+		&i.Name,
+		&i.Agency,
+	)
+	return i, err
+}
+
+const notificationCapcodeAliases = `-- name: NotificationCapcodeAliases :many
+SELECT c.capcode::text AS capcode, a.id, a.pattern, a.name, t.agency
+FROM unnest($1::text[]) AS c(capcode)
+JOIN aliases a ON c.capcode LIKE a.pattern
+LEFT JOIN templates t ON t.id = a.template_id
+`
+
+type NotificationCapcodeAliasesRow struct {
+	Capcode string
+	ID      int64
+	Pattern string
+	Name    string
+	Agency  *string
+}
+
+// The aliases covering each capcode on a list, for the one that names it.
+func (q *Queries) NotificationCapcodeAliases(ctx context.Context, capcodes []string) ([]NotificationCapcodeAliasesRow, error) {
+	rows, err := q.db.Query(ctx, notificationCapcodeAliases, capcodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationCapcodeAliasesRow
+	for rows.Next() {
+		var i NotificationCapcodeAliasesRow
+		if err := rows.Scan(
+			&i.Capcode,
+			&i.ID,
+			&i.Pattern,
+			&i.Name,
+			&i.Agency,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const notificationDeviceOf = `-- name: NotificationDeviceOf :one
+SELECT id, uid, session_hash, push_key_id, endpoint_hash, subscription, created_at FROM notification_devices WHERE session_hash = $1
+`
+
+func (q *Queries) NotificationDeviceOf(ctx context.Context, sessionHash []byte) (NotificationDevice, error) {
+	row := q.db.QueryRow(ctx, notificationDeviceOf, sessionHash)
+	var i NotificationDevice
+	err := row.Scan(
+		&i.ID,
+		&i.Uid,
+		&i.SessionHash,
+		&i.PushKeyID,
+		&i.EndpointHash,
+		&i.Subscription,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const notificationDue = `-- name: NotificationDue :one
+SELECT min(t)::timestamptz FROM (
+    (SELECT due_at AS t FROM notifications WHERE status = 'pending' ORDER BY due_at LIMIT 1)
+    UNION ALL
+    (SELECT next_attempt_at FROM notification_sends WHERE status = 'pending' ORDER BY next_attempt_at LIMIT 1)
+) d
+`
+
+// When there's next something to do; an error (NULL) when there's nothing.
+func (q *Queries) NotificationDue(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, notificationDue)
+	var column_1 time.Time
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const notificationEntries = `-- name: NotificationEntries :many
+SELECT e.id, e.alias_id, e.capcode, e.paused, a.name, a.pattern, t.agency
+FROM notification_entries e
+LEFT JOIN aliases a ON a.id = e.alias_id
+LEFT JOIN templates t ON t.id = a.template_id
+WHERE e.user_id = $1
+ORDER BY e.id
+`
+
+type NotificationEntriesRow struct {
+	ID      int64
+	AliasID *int64
+	Capcode *string
+	Paused  bool
+	Name    *string
+	Pattern *string
+	Agency  *string
+}
+
+// A person's list, with each entry's alias and its template's agency. A
+// capcode's alias is the range that covers it, found by the caller.
+func (q *Queries) NotificationEntries(ctx context.Context, userID int64) ([]NotificationEntriesRow, error) {
+	rows, err := q.db.Query(ctx, notificationEntries, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationEntriesRow
+	for rows.Next() {
+		var i NotificationEntriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AliasID,
+			&i.Capcode,
+			&i.Paused,
+			&i.Name,
+			&i.Pattern,
+			&i.Agency,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const notificationEvent = `-- name: NotificationEvent :one
+SELECT e.id, e.first_at,
+       (SELECT count(DISTINCT m.job_number) FROM large_event_messages x JOIN messages m ON m.id = x.message_id WHERE x.event_id = e.id)::bigint AS jobs
+FROM large_event_messages lem JOIN large_events e ON e.id = lem.event_id
+WHERE lem.message_id = $1
+`
+
+type NotificationEventRow struct {
+	ID      int64
+	FirstAt time.Time
+	Jobs    int64
+}
+
+// The large event a notification is about, as it is now; no row if a
+// rebuild took it away.
+func (q *Queries) NotificationEvent(ctx context.Context, messageID int64) (NotificationEventRow, error) {
+	row := q.db.QueryRow(ctx, notificationEvent, messageID)
+	var i NotificationEventRow
+	err := row.Scan(&i.ID, &i.FirstAt, &i.Jobs)
+	return i, err
+}
+
+const notificationPage = `-- name: NotificationPage :one
+SELECT m.id, m.capcode, m.sent_at, m.job_number, m.event_type, a.name AS alias_name, t.agency_profile,
+       COALESCE(m.locality, l.locality, '')::text AS locality
+FROM messages m
+LEFT JOIN aliases a ON a.id = m.alias_id
+LEFT JOIN templates t ON t.id = a.template_id
+LEFT JOIN message_localities l ON l.message_id = m.id
+WHERE m.id = $1
+`
+
+type NotificationPageRow struct {
+	ID            int64
+	Capcode       string
+	SentAt        time.Time
+	JobNumber     *string
+	EventType     *string
+	AliasName     *string
+	AgencyProfile *string
+	Locality      string
+}
+
+// What a job's notification may say, and nothing else is read: never the
+// page's text, its description or its address.
+func (q *Queries) NotificationPage(ctx context.Context, id int64) (NotificationPageRow, error) {
+	row := q.db.QueryRow(ctx, notificationPage, id)
+	var i NotificationPageRow
+	err := row.Scan(
+		&i.ID,
+		&i.Capcode,
+		&i.SentAt,
+		&i.JobNumber,
+		&i.EventType,
+		&i.AliasName,
+		&i.AgencyProfile,
+		&i.Locality,
+	)
+	return i, err
+}
+
+const notificationRemovals = `-- name: NotificationRemovals :many
+SELECT name FROM notification_removals WHERE user_id = $1 ORDER BY id
+`
+
+func (q *Queries) NotificationRemovals(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, notificationRemovals, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const notificationSubscriptions = `-- name: NotificationSubscriptions :many
+SELECT id, uid, subscription FROM notification_devices ORDER BY id
+`
+
+type NotificationSubscriptionsRow struct {
+	ID           int64
+	Uid          string
+	Subscription []byte
+}
+
+// Every device's sealed subscription, to seal again with a new secrets key.
+func (q *Queries) NotificationSubscriptions(ctx context.Context) ([]NotificationSubscriptionsRow, error) {
+	rows, err := q.db.Query(ctx, notificationSubscriptions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotificationSubscriptionsRow
+	for rows.Next() {
+		var i NotificationSubscriptionsRow
+		if err := rows.Scan(&i.ID, &i.Uid, &i.Subscription); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const notifyRedaction = `-- name: NotifyRedaction :exec
 SELECT pg_notify('pagerarchive_redaction', '')
 `
@@ -5735,6 +6591,24 @@ type PauseIntegrationParams struct {
 
 func (q *Queries) PauseIntegration(ctx context.Context, arg PauseIntegrationParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pauseIntegration, arg.PausedBy, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pauseNotificationEntry = `-- name: PauseNotificationEntry :execrows
+UPDATE notification_entries SET paused = $1 WHERE id = $2 AND user_id = $3
+`
+
+type PauseNotificationEntryParams struct {
+	Paused bool
+	ID     int64
+	UserID int64
+}
+
+func (q *Queries) PauseNotificationEntry(ctx context.Context, arg PauseNotificationEntryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pauseNotificationEntry, arg.Paused, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -5808,6 +6682,39 @@ func (q *Queries) PruneDeliveries(ctx context.Context, before time.Time) (int64,
 	return result.RowsAffected(), nil
 }
 
+const pushKeys = `-- name: PushKeys :many
+
+SELECT id, uid, public_key, private_key, created_at FROM push_keys ORDER BY id DESC
+`
+
+// Notifications (R93-R93g, ADR 0069).
+// The server's key pairs, newest first. Few: one for each secrets key.
+func (q *Queries) PushKeys(ctx context.Context) ([]PushKey, error) {
+	rows, err := q.db.Query(ctx, pushKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PushKey
+	for rows.Next() {
+		var i PushKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.Uid,
+			&i.PublicKey,
+			&i.PrivateKey,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putLargeEventPages = `-- name: PutLargeEventPages :exec
 INSERT INTO large_event_messages (message_id, event_id)
 SELECT unnest($1::bigint[]), unnest($2::bigint[])
@@ -5847,6 +6754,64 @@ func (q *Queries) PutLargeEventSpan(ctx context.Context, arg PutLargeEventSpanPa
 		arg.ID,
 	)
 	return err
+}
+
+const queueJobNotifications = `-- name: QueueJobNotifications :execrows
+INSERT INTO notifications (message_id, user_id, kind, due_at)
+SELECT DISTINCT m.id, e.user_id, 'job', $1::timestamptz
+FROM messages m
+JOIN notification_entries e ON (e.alias_id = m.alias_id OR e.capcode = m.capcode) AND NOT e.paused
+WHERE m.id = $2::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at > $3::timestamptz
+  AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
+              JOIN users u ON u.id = s.user_id
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active')
+  AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
+                  WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
+ON CONFLICT DO NOTHING
+`
+
+type QueueJobNotificationsParams struct {
+	DueAt     time.Time
+	MessageID int64
+	After     time.Time
+}
+
+// A newly stored page's notifications, in its ingest transaction: one for
+// each person with a device turned on whose list has the page's alias or
+// capcode, unpaused, and who hasn't been told of its job. Emergency pages
+// only, to a capcode with an alias.
+func (q *Queries) QueueJobNotifications(ctx context.Context, arg QueueJobNotificationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, queueJobNotifications, arg.DueAt, arg.MessageID, arg.After)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const queueLargeEventNotifications = `-- name: QueueLargeEventNotifications :execrows
+INSERT INTO notifications (message_id, user_id, kind, due_at)
+SELECT DISTINCT $1::bigint, p.user_id, 'large_event', $2::timestamptz
+FROM notification_settings p
+JOIN users u ON u.id = p.user_id AND u.status = 'active'
+JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
+JOIN notification_devices d ON d.session_hash = s.token_hash
+WHERE p.large_events
+ON CONFLICT DO NOTHING
+`
+
+type QueueLargeEventNotificationsParams struct {
+	MessageID int64
+	DueAt     time.Time
+}
+
+// A large event that has just opened, carried by the page that opened it.
+func (q *Queries) QueueLargeEventNotifications(ctx context.Context, arg QueueLargeEventNotificationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, queueLargeEventNotifications, arg.MessageID, arg.DueAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reactivateUser = `-- name: ReactivateUser :execrows
@@ -6404,6 +7369,23 @@ func (q *Queries) RekeyServiceAccount(ctx context.Context, arg RekeyServiceAccou
 	return result.RowsAffected(), nil
 }
 
+const releaseNotificationEndpoint = `-- name: ReleaseNotificationEndpoint :exec
+DELETE FROM notification_devices
+WHERE endpoint_hash = $1::bytea OR session_hash = $2::bytea
+`
+
+type ReleaseNotificationEndpointParams struct {
+	EndpointHash []byte
+	SessionHash  []byte
+}
+
+// A push address belongs to one session: the last to turn it on. Also
+// clears this session's earlier address.
+func (q *Queries) ReleaseNotificationEndpoint(ctx context.Context, arg ReleaseNotificationEndpointParams) error {
+	_, err := q.db.Exec(ctx, releaseNotificationEndpoint, arg.EndpointHash, arg.SessionHash)
+	return err
+}
+
 const relinkUser = `-- name: RelinkUser :exec
 UPDATE users SET subject = $2, name = $3, invited_by = $4, status = 'active', deactivated_at = NULL
 WHERE id = $1
@@ -6477,6 +7459,59 @@ DELETE FROM large_event_messages WHERE message_id = ANY($1::bigint[])
 // The pages a rebuild leaves in no event.
 func (q *Queries) RemoveLargeEventPages(ctx context.Context, messageIds []int64) error {
 	_, err := q.db.Exec(ctx, removeLargeEventPages, messageIds)
+	return err
+}
+
+const removeNotificationAlias = `-- name: RemoveNotificationAlias :exec
+WITH gone AS (
+    DELETE FROM notification_entries WHERE alias_id = $2::bigint RETURNING user_id
+)
+INSERT INTO notification_removals (user_id, name)
+SELECT user_id, $1::text FROM gone
+`
+
+type RemoveNotificationAliasParams struct {
+	Name    string
+	AliasID int64
+}
+
+// A deleted alias's entries go, and each person is told (R93b).
+func (q *Queries) RemoveNotificationAlias(ctx context.Context, arg RemoveNotificationAliasParams) error {
+	_, err := q.db.Exec(ctx, removeNotificationAlias, arg.Name, arg.AliasID)
+	return err
+}
+
+const removeNotificationEntry = `-- name: RemoveNotificationEntry :execrows
+DELETE FROM notification_entries WHERE id = $1 AND user_id = $2
+`
+
+type RemoveNotificationEntryParams struct {
+	ID     int64
+	UserID int64
+}
+
+func (q *Queries) RemoveNotificationEntry(ctx context.Context, arg RemoveNotificationEntryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeNotificationEntry, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removeUncoveredNotificationCapcodes = `-- name: RemoveUncoveredNotificationCapcodes :exec
+WITH gone AS (
+    DELETE FROM notification_entries e
+    WHERE e.capcode IS NOT NULL AND NOT EXISTS (SELECT 1 FROM aliases a WHERE e.capcode LIKE a.pattern)
+    RETURNING e.user_id, e.capcode
+)
+INSERT INTO notification_removals (user_id, name)
+SELECT user_id, capcode FROM gone
+`
+
+// Capcodes on lists that no alias covers any more: a range alias was
+// deleted or changed. They go, and each person is told (R93b).
+func (q *Queries) RemoveUncoveredNotificationCapcodes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, removeUncoveredNotificationCapcodes)
 	return err
 }
 
@@ -6683,6 +7718,30 @@ func (q *Queries) RetryDelivery(ctx context.Context, arg RetryDeliveryParams) er
 	return err
 }
 
+const retryNotificationSend = `-- name: RetryNotificationSend :exec
+UPDATE notification_sends SET status = 'pending', next_attempt_at = $1::timestamptz
+WHERE message_id = $2 AND user_id = $3 AND kind = $4 AND device_id = $5
+`
+
+type RetryNotificationSendParams struct {
+	At        time.Time
+	MessageID int64
+	UserID    int64
+	Kind      string
+	DeviceID  int64
+}
+
+func (q *Queries) RetryNotificationSend(ctx context.Context, arg RetryNotificationSendParams) error {
+	_, err := q.db.Exec(ctx, retryNotificationSend,
+		arg.At,
+		arg.MessageID,
+		arg.UserID,
+		arg.Kind,
+		arg.DeviceID,
+	)
+	return err
+}
+
 const revokeClient = `-- name: RevokeClient :execrows
 UPDATE clients SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL
 `
@@ -6748,6 +7807,34 @@ UPDATE invitations SET email = NULL, email_key = NULL WHERE used_by = $1
 // The invitation that enrolled a deleted user names them: forget the address.
 func (q *Queries) ScrubInvitationsTo(ctx context.Context, usedBy *int64) error {
 	_, err := q.db.Exec(ctx, scrubInvitationsTo, usedBy)
+	return err
+}
+
+const sealNotificationDevice = `-- name: SealNotificationDevice :exec
+UPDATE notification_devices SET subscription = $2 WHERE id = $1
+`
+
+type SealNotificationDeviceParams struct {
+	ID           int64
+	Subscription []byte
+}
+
+func (q *Queries) SealNotificationDevice(ctx context.Context, arg SealNotificationDeviceParams) error {
+	_, err := q.db.Exec(ctx, sealNotificationDevice, arg.ID, arg.Subscription)
+	return err
+}
+
+const sealPushKey = `-- name: SealPushKey :exec
+UPDATE push_keys SET private_key = $2 WHERE id = $1
+`
+
+type SealPushKeyParams struct {
+	ID         int64
+	PrivateKey []byte
+}
+
+func (q *Queries) SealPushKey(ctx context.Context, arg SealPushKeyParams) error {
+	_, err := q.db.Exec(ctx, sealPushKey, arg.ID, arg.PrivateKey)
 	return err
 }
 
@@ -7224,6 +8311,38 @@ func (q *Queries) SelectCapcodeInsteadOfAlias(ctx context.Context, arg SelectCap
 	return err
 }
 
+const sendNotification = `-- name: SendNotification :execrows
+INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at)
+SELECT $1::bigint, u.id, $2::text, d.id, $3::timestamptz
+FROM users u
+JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
+JOIN notification_devices d ON d.session_hash = s.token_hash
+WHERE u.id = $4::bigint AND u.status = 'active' AND u.kind = 'person'
+ON CONFLICT DO NOTHING
+`
+
+type SendNotificationParams struct {
+	MessageID int64
+	Kind      string
+	At        time.Time
+	UserID    int64
+}
+
+// One delivery for each of the person's devices, checked now: an active
+// account, a session that hasn't expired.
+func (q *Queries) SendNotification(ctx context.Context, arg SendNotificationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sendNotification,
+		arg.MessageID,
+		arg.Kind,
+		arg.At,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const serviceAccountByName = `-- name: ServiceAccountByName :one
 SELECT id, subject, email, email_key, name, role, status, invited_by, created_at, deactivated_at, deleted_at, trusted_at, trusted_by, look, seen_release, kind, credential_expires_at, seen_large_events FROM users WHERE kind = 'service' AND name = $1::text AND status <> 'deleted'
 `
@@ -7454,6 +8573,21 @@ type SetInvitationAuthentikIDParams struct {
 
 func (q *Queries) SetInvitationAuthentikID(ctx context.Context, arg SetInvitationAuthentikIDParams) error {
 	_, err := q.db.Exec(ctx, setInvitationAuthentikID, arg.ID, arg.AuthentikID)
+	return err
+}
+
+const setLargeEventNotifications = `-- name: SetLargeEventNotifications :exec
+INSERT INTO notification_settings (user_id, large_events) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET large_events = EXCLUDED.large_events
+`
+
+type SetLargeEventNotificationsParams struct {
+	UserID      int64
+	LargeEvents bool
+}
+
+func (q *Queries) SetLargeEventNotifications(ctx context.Context, arg SetLargeEventNotificationsParams) error {
+	_, err := q.db.Exec(ctx, setLargeEventNotifications, arg.UserID, arg.LargeEvents)
 	return err
 }
 
@@ -7730,6 +8864,53 @@ WHERE a.name_duplicate
 func (q *Queries) SettleNameDuplicates(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, settleNameDuplicates)
 	return err
+}
+
+const settleNotification = `-- name: SettleNotification :exec
+UPDATE notifications SET status = $1::text
+WHERE message_id = $2 AND user_id = $3 AND kind = $4
+`
+
+type SettleNotificationParams struct {
+	Status    string
+	MessageID int64
+	UserID    int64
+	Kind      string
+}
+
+func (q *Queries) SettleNotification(ctx context.Context, arg SettleNotificationParams) error {
+	_, err := q.db.Exec(ctx, settleNotification,
+		arg.Status,
+		arg.MessageID,
+		arg.UserID,
+		arg.Kind,
+	)
+	return err
+}
+
+const stillWanted = `-- name: StillWanted :one
+SELECT (COALESCE(m.priority, '') = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = $1::bigint AND NOT e.paused
+                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode))
+        AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
+                        WHERE o.job_number = m.job_number AND n.user_id = $1::bigint
+                          AND n.kind = 'job' AND n.status = 'told'))::bool
+FROM messages m WHERE m.id = $2::bigint
+`
+
+type StillWantedParams struct {
+	UserID    int64
+	MessageID int64
+}
+
+// Whether a due job notification is still for this person: the page is
+// still an Emergency page to something unpaused on their list, and they
+// haven't been told of its job by another page meanwhile.
+func (q *Queries) StillWanted(ctx context.Context, arg StillWantedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, stillWanted, arg.UserID, arg.MessageID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const streetPoint = `-- name: StreetPoint :one
@@ -8097,6 +9278,36 @@ func (q *Queries) TreeDeactivationsOf(ctx context.Context, userID int64) ([]Tree
 		return nil, err
 	}
 	return items, nil
+}
+
+const trimNotificationDevices = `-- name: TrimNotificationDevices :exec
+DELETE FROM notification_devices WHERE id IN (
+    SELECT d.id FROM notification_devices d JOIN sessions s ON s.token_hash = d.session_hash
+    WHERE s.user_id = $1::bigint
+    ORDER BY d.id DESC OFFSET $2::int)
+`
+
+type TrimNotificationDevicesParams struct {
+	UserID int64
+	Keep   int32
+}
+
+// The newest keep devices of a person's; the oldest go.
+func (q *Queries) TrimNotificationDevices(ctx context.Context, arg TrimNotificationDevicesParams) error {
+	_, err := q.db.Exec(ctx, trimNotificationDevices, arg.UserID, arg.Keep)
+	return err
+}
+
+const tryLockNotifications = `-- name: TryLockNotifications :one
+SELECT pg_try_advisory_xact_lock(4242006901)
+`
+
+// One server settles what's due at a time.
+func (q *Queries) TryLockNotifications(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockNotifications)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
 }
 
 const unaliasedCapcode = `-- name: UnaliasedCapcode :many

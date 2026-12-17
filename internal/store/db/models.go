@@ -269,6 +269,63 @@ type NoiseKept struct {
 	KeptBy    *int64
 }
 
+type Notification struct {
+	MessageID int64
+	UserID    int64
+	Kind      string
+	Status    string
+	DueAt     time.Time
+}
+
+type NotificationDevice struct {
+	ID           int64
+	Uid          string
+	SessionHash  []byte
+	PushKeyID    int64
+	EndpointHash []byte
+	Subscription []byte
+	CreatedAt    time.Time
+}
+
+type NotificationEntry struct {
+	ID        int64
+	UserID    int64
+	AliasID   *int64
+	Capcode   *string
+	Paused    bool
+	CreatedAt time.Time
+}
+
+type NotificationRemoval struct {
+	ID        int64
+	UserID    int64
+	Name      string
+	RemovedAt time.Time
+}
+
+type NotificationSend struct {
+	MessageID     int64
+	UserID        int64
+	Kind          string
+	DeviceID      int64
+	Status        string
+	Attempts      int32
+	NextAttemptAt time.Time
+}
+
+type NotificationSetting struct {
+	UserID      int64
+	LargeEvents bool
+}
+
+type PushKey struct {
+	ID         int64
+	Uid        string
+	PublicKey  []byte
+	PrivateKey []byte
+	CreatedAt  time.Time
+}
+
 type Reception struct {
 	MessageID  int64
 	ClientID   string

@@ -21,6 +21,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
 	"github.com/RIKIKU/PagerArchive/internal/neardup"
+	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/store"
 	"github.com/RIKIKU/PagerArchive/internal/telemetry"
 )
@@ -294,6 +295,25 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	m.family("pagerarchive_integrations", "gauge", "Integrations by status.")
 	m.sample("pagerarchive_integrations", labels{"status", "active"}, float64(n["active"]))
 	m.sample("pagerarchive_integrations", labels{"status", "paused"}, float64(n["paused"]))
+
+	if s.Notifications != nil {
+		// R93g: counts only, and never whose.
+		m.family("pagerarchive_notifications_total", "counter", "Notifications to phones and browsers since the API started, by result.")
+		for _, res := range notify.Results {
+			m.sample("pagerarchive_notifications_total", labels{"result", res}, float64(s.Notifications.Stats.Count(res)))
+		}
+		devices, err := s.Store.CountNotificationDevices(ctx)
+		if err != nil {
+			if s.abandoned(w, r, err) {
+				return
+			}
+			s.Log.Error("metrics: notifications", "error", store.SafeError(err))
+			problem(w, http.StatusInternalServerError, "metrics failed")
+			return
+		}
+		m.family("pagerarchive_notification_devices", "gauge", "Phones and browsers with notifications turned on.")
+		m.sample("pagerarchive_notification_devices", nil, float64(devices))
+	}
 
 	if s.Locks != nil {
 		if locked, err := s.Locks.Locked(ctx); err != nil {

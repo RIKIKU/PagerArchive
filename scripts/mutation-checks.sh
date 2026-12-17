@@ -696,13 +696,63 @@ mutate "the upgrades read PagerArchive's tables as the superuser" deploy/auto-up
 mutate "a restore runs the role's entries as the superuser" deploy/backup/backup.sh a80: \
 	'--role="$_role" "$@"' '"$@"'
 
+# Notifications (R93-R93g, A201-A209; ADR 0069).
+mutate "notify: sent at once" internal/notify/send.go go:TestA203 \
+	'time.Duration(n) * time.Minute), err' 'time.Duration(n) * 0), err'
+mutate "notify: a delay of 0 is allowed" internal/notify/service.go go:TestA203 \
+	'n < MinDelay ||' 'n < 0 ||'
+mutate "notify: the capcode in what's sent" internal/notify/text.go go:TestA202 \
+	'body := "Paged " +' 'body := m.Capcode + " paged " +'
+mutate "notify: one for each page of a job" internal/store/db/queries.sql.go go:TestA202 \
+	'WHERE o.job_number = m.job_number AND n.user_id' 'WHERE false AND o.job_number = m.job_number AND n.user_id'
+mutate "notify: pages that aren't Emergency" internal/store/db/queries.sql.go 'go:TestA20[12]' \
+	"m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at" "NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at" internal/store/db/queries.sql.go "COALESCE(m.priority, '') = 'Emergency' AND" "true AND"
+mutate "notify: bodies of their own length" internal/notify/webpush.go 'unit:internal/notify:.' \
+	'padStep    = 1024' 'padStep    = 1'
+mutate "notify: the push address and keys stored in the clear" internal/notify/service.go go:TestA202 \
+	'sealed, err := s.Box.Seal(deviceAAD(id), plain)' 'sealed, err := plain, error(nil)'
+mutate "notify: old pages" internal/notify/send.go go:TestA205 \
+	's.now().Add(-MaxAge)}' 's.now().Add(-24 * time.Hour)}'
+mutate "notify: overdue ones are still sent" internal/notify/send.go go:TestA205 \
+	'case !now.Before(d.DueAt.Add(Late)):' 'case false:' internal/notify/send.go \
+	'if left <= 0 {' 'if false {'
+mutate "notify: a cut-off send is sent again" internal/store/db/queries.sql.go go:TestA205 \
+	"DELETE FROM notification_sends WHERE status = 'sending' AND" "UPDATE notification_sends SET status = 'pending' WHERE status = 'sending' AND"
+mutate "notify: paused or removed entries" internal/notify/send.go go:TestA207 \
+	'return ok, err
+}
+
+// start' 'return ok || true, err
+}
+
+// start'
+mutate "notify: people whose account isn't active" internal/store/db/queries.sql.go go:TestA206 \
+	"WHERE u.id = \$4::bigint AND u.status = 'active' AND" "WHERE u.id = \$4::bigint AND" internal/store/db/queries.sql.go \
+	"AND u.status = 'active')::bool AS allowed" ")::bool AS allowed"
+mutate "notify: the next person on the device" internal/server/auth.go go:TestA206 \
+	's.replaceSession(r, token)' ''
+mutate "notify: a gone device is kept" internal/notify/send.go go:TestA206 \
+	'return resultGone, code, 0' 'return resultRefused, code, 0'
+mutate "notify: redirects are followed" internal/notify/send.go go:TestA208 \
+	'return http.ErrUseLastResponse }' 'return nil }'
+mutate "notify: addresses that aren't public when turned on" internal/notify/service.go go:TestA208 \
+	'_, err = s.Guard.Resolve(ctx, u.Hostname())' '_ = u'
+mutate "notify: a new key pair at each start" internal/notify/service.go go:TestA205 \
+	'if current == nil {
+			private' 'if true {
+			private'
+mutate "notify: a deleted alias goes unsaid" internal/catalog/catalog.go go:TestA207 \
+	'q.RemoveNotificationAlias(ctx, db.RemoveNotificationAliasParams{AliasID: id, Name: cur.name})' 'error(nil)'
+
 if [ -n "${PA_MUT_ONLY:-}" ]; then
 	exit $survived
 fi
 
 echo "=== unmutated"
 go test -count=1 -run 'TestR84|TestR44c|TestA79|TestVersion' . 2>&1 | tail -3
-go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
+go test -p 1 -count=1 -run 'TestA53PowerShellTokens|TestA83|TestA130|TestA20[1-9]|TestM9|TestA56|TestA57|TestA58|TestIconSize|TestM11|TestA62|TestA63|TestA64|TestM12|TestM16|TestM17|TestR73|TestSearchFieldBoundary|TestSearchSecondTryAliases|TestR44c|TestSearchBoundedTry|TestSearchShortTerms' ./internal/acceptance/ 2>&1 | tail -20
 go test -count=1 -run 'TestR44c|TestEmailHolders|TestErrorsLeaveOutTheQuery|TestServiceAccountGate|TestServiceAccountReadsClassified|TestHidePeople|TestHideRequestPeople' ./internal/accounts/ ./internal/authentik/ ./internal/server/ 2>&1 | tail -4
 ! command -v docker >/dev/null || sh scripts/a76-checks.sh 2>&1 | grep -E '^(ok|FAIL|--- (PASS|FAIL)|API log lines)'
 ! command -v docker >/dev/null || sh scripts/a77.sh -o "$work/a77-results" 2>&1 | grep -E '^(ok|FAIL|=== A77|--- (PASS|FAIL))'

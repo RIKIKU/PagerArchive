@@ -9,6 +9,8 @@ Each user can forward new pages to their own systems from **Integrations** in th
 - a **destination**: a webhook, MQTT, Discord, Telegram, Pushover or ntfy;
 - its **content**: **Full** (the text and every field) or **Summary** (alias, capcode, event type and category, priority, sent time and job number; no text, address, location or extra fields). Webhooks and MQTT default to Full. Discord, Telegram, Pushover and ntfy are third parties, so they default to Summary.
 
+If all you want is to hear about new jobs on your phone, [notifications](phone.md#notifications) are much easier to set up.
+
 Nobody else can see your integrations. Admins can see that they exist, and pause them, but never their secrets or where they send.
 
 ## When pages are sent

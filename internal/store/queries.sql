@@ -2072,3 +2072,352 @@ SET text = sqlc.arg(text)::text,
     areas = CASE WHEN page->>'text' = sqlc.arg(text)::text THEN areas ELSE '[]'::jsonb END,
     receptions = sqlc.arg(receptions)::jsonb
 WHERE message_id = sqlc.arg(id)::bigint;
+
+-- Notifications (R93-R93g, ADR 0069).
+
+-- name: PushKeys :many
+-- The server's key pairs, newest first. Few: one for each secrets key.
+SELECT * FROM push_keys ORDER BY id DESC;
+
+-- name: InsertPushKey :one
+INSERT INTO push_keys (uid, public_key, private_key) VALUES ($1, $2, $3) RETURNING *;
+
+-- name: LockPushKeys :exec
+-- One server makes the key pair, however many start at once.
+SELECT pg_advisory_xact_lock(4242006900);
+
+-- name: SealPushKey :exec
+UPDATE push_keys SET private_key = $2 WHERE id = $1;
+
+-- name: NotificationSubscriptions :many
+-- Every device's sealed subscription, to seal again with a new secrets key.
+SELECT id, uid, subscription FROM notification_devices ORDER BY id;
+
+-- name: SealNotificationDevice :exec
+UPDATE notification_devices SET subscription = $2 WHERE id = $1;
+
+-- name: ReleaseNotificationEndpoint :exec
+-- A push address belongs to one session: the last to turn it on. Also
+-- clears this session's earlier address.
+DELETE FROM notification_devices
+WHERE endpoint_hash = sqlc.arg(endpoint_hash)::bytea OR session_hash = sqlc.arg(session_hash)::bytea;
+
+-- name: InsertNotificationDevice :execrows
+-- Nothing when the session ended meanwhile.
+INSERT INTO notification_devices (uid, session_hash, push_key_id, endpoint_hash, subscription)
+SELECT sqlc.arg(uid)::text, s.token_hash, sqlc.arg(push_key_id)::bigint, sqlc.arg(endpoint_hash)::bytea, sqlc.arg(subscription)::bytea
+FROM sessions s WHERE s.token_hash = sqlc.arg(session_hash)::bytea AND s.user_id = sqlc.arg(user_id)::bigint
+FOR UPDATE;
+
+-- name: TrimNotificationDevices :exec
+-- The newest keep devices of a person's; the oldest go.
+DELETE FROM notification_devices WHERE id IN (
+    SELECT d.id FROM notification_devices d JOIN sessions s ON s.token_hash = d.session_hash
+    WHERE s.user_id = sqlc.arg(user_id)::bigint
+    ORDER BY d.id DESC OFFSET sqlc.arg(keep)::int);
+
+-- name: NotificationDeviceOf :one
+SELECT * FROM notification_devices WHERE session_hash = $1;
+
+-- name: DeleteNotificationDeviceOf :execrows
+DELETE FROM notification_devices WHERE session_hash = $1;
+
+-- name: DeleteNotificationDevice :exec
+-- The push service said the address is gone, but only that address: not one
+-- turned on again meanwhile, which is a new row.
+DELETE FROM notification_devices WHERE id = $1;
+
+-- name: MoveNotificationDevice :exec
+-- Signing in again as the same person on a device already turned on: the
+-- device goes with the new session.
+UPDATE notification_devices d SET session_hash = n.token_hash
+FROM sessions o, sessions n
+WHERE d.session_hash = o.token_hash AND o.token_hash = sqlc.arg(old_hash)::bytea
+  AND n.token_hash = sqlc.arg(new_hash)::bytea AND n.user_id = o.user_id;
+
+-- name: CountNotificationDevices :one
+-- Devices turned on by people who can still sign in, for the metrics.
+SELECT count(*)::bigint FROM notification_devices d
+JOIN sessions s ON s.token_hash = d.session_hash AND s.expires_at > now()
+JOIN users u ON u.id = s.user_id AND u.status = 'active';
+
+-- name: LargeEventNotifications :one
+SELECT COALESCE((SELECT large_events FROM notification_settings WHERE user_id = sqlc.arg(user_id)::bigint), false)::bool;
+
+-- name: SetLargeEventNotifications :exec
+INSERT INTO notification_settings (user_id, large_events) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET large_events = EXCLUDED.large_events;
+
+-- name: NotificationEntries :many
+-- A person's list, with each entry's alias and its template's agency. A
+-- capcode's alias is the range that covers it, found by the caller.
+SELECT e.id, e.alias_id, e.capcode, e.paused, a.name, a.pattern, t.agency
+FROM notification_entries e
+LEFT JOIN aliases a ON a.id = e.alias_id
+LEFT JOIN templates t ON t.id = a.template_id
+WHERE e.user_id = $1
+ORDER BY e.id;
+
+-- name: CountNotificationEntries :one
+SELECT count(*)::bigint FROM notification_entries WHERE user_id = $1;
+
+-- name: AddNotificationAlias :one
+-- Adding what's there already changes nothing (its pause included).
+INSERT INTO notification_entries (user_id, alias_id, paused) VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(alias_id)::bigint, sqlc.arg(paused))
+ON CONFLICT (user_id, alias_id) DO UPDATE SET alias_id = EXCLUDED.alias_id
+RETURNING id;
+
+-- name: AddNotificationCapcode :one
+INSERT INTO notification_entries (user_id, capcode, paused) VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(capcode)::text, sqlc.arg(paused))
+ON CONFLICT (user_id, capcode) DO UPDATE SET capcode = EXCLUDED.capcode
+RETURNING id;
+
+-- name: LockNotificationUser :exec
+-- One change to a person's list or devices at a time, so its limits hold.
+SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: PauseNotificationEntry :execrows
+UPDATE notification_entries SET paused = sqlc.arg(paused) WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: RemoveNotificationEntry :execrows
+DELETE FROM notification_entries WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: NotificationRemovals :many
+SELECT name FROM notification_removals WHERE user_id = $1 ORDER BY id;
+
+-- name: ClearNotificationRemovals :exec
+DELETE FROM notification_removals WHERE user_id = $1;
+
+-- name: DeleteNotificationsOf :exec
+-- R43c: deleting an account deletes its list and everything waiting for it.
+-- Its devices went with its sessions.
+WITH s AS (DELETE FROM notification_settings WHERE user_id = sqlc.arg(user_id)::bigint),
+     e AS (DELETE FROM notification_entries WHERE user_id = sqlc.arg(user_id)::bigint),
+     r AS (DELETE FROM notification_removals WHERE user_id = sqlc.arg(user_id)::bigint)
+DELETE FROM notifications WHERE user_id = sqlc.arg(user_id)::bigint;
+
+-- name: CapcodeEntriesOfAlias :exec
+-- An alias's capcode became a range (R27): nobody is moved to a whole range,
+-- so its entries become the one capcode it was for.
+WITH gone AS (
+    DELETE FROM notification_entries WHERE alias_id = sqlc.arg(alias_id)::bigint RETURNING user_id, paused
+)
+INSERT INTO notification_entries (user_id, capcode, paused)
+SELECT user_id, sqlc.arg(capcode)::text, paused FROM gone
+ON CONFLICT (user_id, capcode) DO NOTHING;
+
+-- name: RemoveNotificationAlias :exec
+-- A deleted alias's entries go, and each person is told (R93b).
+WITH gone AS (
+    DELETE FROM notification_entries WHERE alias_id = sqlc.arg(alias_id)::bigint RETURNING user_id
+)
+INSERT INTO notification_removals (user_id, name)
+SELECT user_id, sqlc.arg(name)::text FROM gone;
+
+-- name: RemoveUncoveredNotificationCapcodes :exec
+-- Capcodes on lists that no alias covers any more: a range alias was
+-- deleted or changed. They go, and each person is told (R93b).
+WITH gone AS (
+    DELETE FROM notification_entries e
+    WHERE e.capcode IS NOT NULL AND NOT EXISTS (SELECT 1 FROM aliases a WHERE e.capcode LIKE a.pattern)
+    RETURNING e.user_id, e.capcode
+)
+INSERT INTO notification_removals (user_id, name)
+SELECT user_id, capcode FROM gone;
+
+-- name: FindNotificationAliases :many
+-- Aliases of one capcode whose name, capcode or agency contains what was
+-- typed; never a range. The exact capcode first, then by name.
+SELECT a.id, a.pattern, a.name, t.agency, count(*) OVER ()::bigint AS total
+FROM aliases a LEFT JOIN templates t ON t.id = a.template_id
+WHERE a.pattern !~ '[%_]'
+  AND (strpos(lower(a.name), lower(sqlc.arg(q)::text)) > 0 OR strpos(a.pattern, sqlc.arg(q)::text) > 0
+       OR strpos(lower(COALESCE(t.agency, '')), lower(sqlc.arg(q)::text)) > 0)
+ORDER BY (a.pattern = sqlc.arg(capcode)::text) DESC, lower(a.name), a.pattern
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: NotificationAlias :one
+SELECT a.id, a.pattern, a.name, t.agency FROM aliases a LEFT JOIN templates t ON t.id = a.template_id WHERE a.id = $1;
+
+-- name: NotificationCapcodeAliases :many
+-- The aliases covering each capcode on a list, for the one that names it.
+SELECT c.capcode::text AS capcode, a.id, a.pattern, a.name, t.agency
+FROM unnest(sqlc.arg(capcodes)::text[]) AS c(capcode)
+JOIN aliases a ON c.capcode LIKE a.pattern
+LEFT JOIN templates t ON t.id = a.template_id;
+
+-- name: JobsOfAliases :many
+-- About how many notifications each alias would have sent since a time: its
+-- jobs with an Emergency page, and its Emergency pages with no job number.
+SELECT w.alias_id::bigint AS alias_id, n.jobs
+FROM unnest(sqlc.arg(alias_ids)::bigint[]) AS w(alias_id)
+CROSS JOIN LATERAL (
+    SELECT count(DISTINCT COALESCE(m.job_number, 'page ' || m.id))::bigint AS jobs FROM messages m
+    WHERE m.alias_id = w.alias_id AND m.sent_at >= sqlc.arg(since)::timestamptz AND m.priority = 'Emergency' AND NOT m.heartbeat
+) n;
+
+-- name: JobsOfCapcodes :many
+SELECT w.capcode::text AS capcode, n.jobs
+FROM unnest(sqlc.arg(capcodes)::text[]) AS w(capcode)
+CROSS JOIN LATERAL (
+    SELECT count(DISTINCT COALESCE(m.job_number, 'page ' || m.id))::bigint AS jobs FROM messages m
+    WHERE m.capcode = w.capcode AND m.sent_at >= sqlc.arg(since)::timestamptz AND m.priority = 'Emergency' AND NOT m.heartbeat
+) n;
+
+-- name: JobsOfNotificationList :one
+-- The same for a person's whole list, each job once, leaving out what's
+-- paused.
+SELECT count(DISTINCT p.job)::bigint FROM (
+    SELECT COALESCE(m.job_number, 'page ' || m.id) AS job
+    FROM notification_entries e
+    CROSS JOIN LATERAL (
+        SELECT m1.id, m1.job_number FROM messages m1
+        WHERE m1.alias_id = e.alias_id AND m1.sent_at >= sqlc.arg(since)::timestamptz AND m1.priority = 'Emergency' AND NOT m1.heartbeat
+    ) m
+    WHERE e.user_id = sqlc.arg(user_id)::bigint AND NOT e.paused AND e.alias_id IS NOT NULL
+    UNION ALL
+    SELECT COALESCE(m.job_number, 'page ' || m.id) AS job
+    FROM notification_entries e
+    CROSS JOIN LATERAL (
+        SELECT m2.id, m2.job_number FROM messages m2
+        WHERE m2.capcode = e.capcode AND m2.sent_at >= sqlc.arg(since)::timestamptz AND m2.priority = 'Emergency' AND NOT m2.heartbeat
+    ) m
+    WHERE e.user_id = sqlc.arg(user_id)::bigint AND NOT e.paused AND e.capcode IS NOT NULL
+) p;
+
+-- name: LargeEventsSince :one
+-- Events opened in the last week, for the page's "3 last week".
+SELECT count(*)::bigint FROM large_events WHERE first_at >= sqlc.arg(since)::timestamptz;
+
+-- name: QueueJobNotifications :execrows
+-- A newly stored page's notifications, in its ingest transaction: one for
+-- each person with a device turned on whose list has the page's alias or
+-- capcode, unpaused, and who hasn't been told of its job. Emergency pages
+-- only, to a capcode with an alias.
+INSERT INTO notifications (message_id, user_id, kind, due_at)
+SELECT DISTINCT m.id, e.user_id, 'job', sqlc.arg(due_at)::timestamptz
+FROM messages m
+JOIN notification_entries e ON (e.alias_id = m.alias_id OR e.capcode = m.capcode) AND NOT e.paused
+WHERE m.id = sqlc.arg(message_id)::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at > sqlc.arg(after)::timestamptz
+  AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
+              JOIN users u ON u.id = s.user_id
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active')
+  AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
+                  WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
+ON CONFLICT DO NOTHING;
+
+-- name: QueueLargeEventNotifications :execrows
+-- A large event that has just opened, carried by the page that opened it.
+INSERT INTO notifications (message_id, user_id, kind, due_at)
+SELECT DISTINCT sqlc.arg(message_id)::bigint, p.user_id, 'large_event', sqlc.arg(due_at)::timestamptz
+FROM notification_settings p
+JOIN users u ON u.id = p.user_id AND u.status = 'active'
+JOIN sessions s ON s.user_id = p.user_id AND s.expires_at > now()
+JOIN notification_devices d ON d.session_hash = s.token_hash
+WHERE p.large_events
+ON CONFLICT DO NOTHING;
+
+-- name: TryLockNotifications :one
+-- One server settles what's due at a time.
+SELECT pg_try_advisory_xact_lock(4242006901);
+
+-- name: DueNotifications :many
+-- Oldest first, so a job is named after the first alias paged.
+SELECT message_id, user_id, kind, due_at FROM notifications
+WHERE status = 'pending' AND due_at <= sqlc.arg(now)::timestamptz
+ORDER BY due_at, message_id, user_id LIMIT sqlc.arg(max_rows)::int
+FOR UPDATE;
+
+-- name: NotificationDue :one
+-- When there's next something to do; an error (NULL) when there's nothing.
+SELECT min(t)::timestamptz FROM (
+    (SELECT due_at AS t FROM notifications WHERE status = 'pending' ORDER BY due_at LIMIT 1)
+    UNION ALL
+    (SELECT next_attempt_at FROM notification_sends WHERE status = 'pending' ORDER BY next_attempt_at LIMIT 1)
+) d;
+
+-- name: StillWanted :one
+-- Whether a due job notification is still for this person: the page is
+-- still an Emergency page to something unpaused on their list, and they
+-- haven't been told of its job by another page meanwhile.
+SELECT (COALESCE(m.priority, '') = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = sqlc.arg(user_id)::bigint AND NOT e.paused
+                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode))
+        AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
+                        WHERE o.job_number = m.job_number AND n.user_id = sqlc.arg(user_id)::bigint
+                          AND n.kind = 'job' AND n.status = 'told'))::bool
+FROM messages m WHERE m.id = sqlc.arg(message_id)::bigint;
+
+-- name: SettleNotification :exec
+UPDATE notifications SET status = sqlc.arg(status)::text
+WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind = sqlc.arg(kind);
+
+-- name: SendNotification :execrows
+-- One delivery for each of the person's devices, checked now: an active
+-- account, a session that hasn't expired.
+INSERT INTO notification_sends (message_id, user_id, kind, device_id, next_attempt_at)
+SELECT sqlc.arg(message_id)::bigint, u.id, sqlc.arg(kind)::text, d.id, sqlc.arg(at)::timestamptz
+FROM users u
+JOIN sessions s ON s.user_id = u.id AND s.expires_at > now()
+JOIN notification_devices d ON d.session_hash = s.token_hash
+WHERE u.id = sqlc.arg(user_id)::bigint AND u.status = 'active' AND u.kind = 'person'
+ON CONFLICT DO NOTHING;
+
+-- name: ClaimNotificationSends :many
+-- The deliveries due, marked as being sent. Checked again: the person's
+-- session may have ended since they were queued.
+UPDATE notification_sends n SET status = 'sending', attempts = n.attempts + 1, next_attempt_at = sqlc.arg(now)::timestamptz
+FROM notifications o, notification_devices d, sessions s, users u
+WHERE (n.message_id, n.user_id, n.kind, n.device_id) IN (
+        SELECT c.message_id, c.user_id, c.kind, c.device_id FROM notification_sends c
+        WHERE c.status = 'pending' AND c.next_attempt_at <= sqlc.arg(now)::timestamptz
+        ORDER BY c.next_attempt_at LIMIT sqlc.arg(max_rows)::int FOR UPDATE SKIP LOCKED)
+  AND o.message_id = n.message_id AND o.user_id = n.user_id AND o.kind = n.kind
+  AND d.id = n.device_id AND s.token_hash = d.session_hash AND u.id = s.user_id
+RETURNING n.message_id, n.user_id, n.kind, n.device_id, n.attempts, o.due_at, d.uid, d.subscription, d.push_key_id,
+          (s.user_id = n.user_id AND s.expires_at > now() AND u.status = 'active')::bool AS allowed;
+
+-- name: RetryNotificationSend :exec
+UPDATE notification_sends SET status = 'pending', next_attempt_at = sqlc.arg(at)::timestamptz
+WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind = sqlc.arg(kind) AND device_id = sqlc.arg(device_id);
+
+-- name: FinishNotificationSend :exec
+DELETE FROM notification_sends
+WHERE message_id = sqlc.arg(message_id) AND user_id = sqlc.arg(user_id) AND kind = sqlc.arg(kind) AND device_id = sqlc.arg(device_id);
+
+-- name: ForgetInterruptedSends :execrows
+-- A delivery still being sent long after its time-out: the server stopped
+-- meanwhile. It may have been sent, so it isn't sent again.
+DELETE FROM notification_sends WHERE status = 'sending' AND next_attempt_at < sqlc.arg(before)::timestamptz;
+
+-- name: ForgetOldNotifications :execrows
+DELETE FROM notifications WHERE due_at < sqlc.arg(before)::timestamptz;
+
+-- name: NotificationPage :one
+-- What a job's notification may say, and nothing else is read: never the
+-- page's text, its description or its address.
+SELECT m.id, m.capcode, m.sent_at, m.job_number, m.event_type, a.name AS alias_name, t.agency_profile,
+       COALESCE(m.locality, l.locality, '')::text AS locality
+FROM messages m
+LEFT JOIN aliases a ON a.id = m.alias_id
+LEFT JOIN templates t ON t.id = a.template_id
+LEFT JOIN message_localities l ON l.message_id = m.id
+WHERE m.id = $1;
+
+-- name: NotificationEvent :one
+-- The large event a notification is about, as it is now; no row if a
+-- rebuild took it away.
+SELECT e.id, e.first_at,
+       (SELECT count(DISTINCT m.job_number) FROM large_event_messages x JOIN messages m ON m.id = x.message_id WHERE x.event_id = e.id)::bigint AS jobs
+FROM large_event_messages lem JOIN large_events e ON e.id = lem.event_id
+WHERE lem.message_id = $1;
+
+-- name: NameNotificationCapcode :exec
+-- A capcode on lists got an alias of its own: its entries follow it.
+WITH gone AS (
+    DELETE FROM notification_entries WHERE capcode = sqlc.arg(capcode)::text RETURNING user_id, paused
+)
+INSERT INTO notification_entries (user_id, alias_id, paused)
+SELECT user_id, sqlc.arg(alias_id)::bigint, paused FROM gone
+ON CONFLICT (user_id, alias_id) DO NOTHING;

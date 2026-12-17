@@ -435,10 +435,20 @@ It counts the near duplicates kept (by how they differed, and which copy parses)
 
 Users forward new pages to their own systems from **Integrations**: a webhook, MQTT (with Home Assistant discovery), Discord, Telegram, Pushover or ntfy. See [integrations](integrations.md) for what each needs and what is sent.
 
-- **Set `INTEGRATION_SECRETS_KEY`** in `.env`: 32 random bytes in base64 (`openssl rand -base64 32`). It encrypts integrations' secrets (URLs, tokens, passwords) in the database, so a database dump or backup alone doesn't reveal them. Keep it with your other secrets, outside the database's backups. Without it, integrations are off and the API logs a warning. If it's lost, every owner enters their secrets again.
+- **Set `INTEGRATION_SECRETS_KEY`** in `.env`: 32 random bytes in base64 (`openssl rand -base64 32`). It encrypts integrations' secrets (URLs, tokens, passwords), and the keys and push addresses of [notifications](phone.md#notifications), in the database, so a database dump or backup alone doesn't reveal them. Keep it with your other secrets, outside the database's backups. Without it, integrations and notifications are off and the API logs a warning. If it's lost, every owner enters their secrets again, and everyone turns their phones on again (their lists are kept).
 - **Changing the key:** set the new one as `INTEGRATION_SECRETS_KEY` and the old one as `INTEGRATION_SECRETS_KEY_OLD`, restart `api` (it seals every secret again with the new key and logs how many), then remove `INTEGRATION_SECRETS_KEY_OLD`.
 - **Private addresses:** integrations can't reach private, loopback or link-local addresses (protection against server-side request forgery). Reserved ranges and IPv6 forms of these addresses (NAT64, 6to4, IPv4-compatible) are refused too, as are all local-use NAT64 (`64:ff9b:1::/48`) and Teredo (`2001::/32`) addresses. An admin allows specific hosts or ranges, such as your Home Assistant, in **Admin → Integration addresses**.
 - Admins see each user's integrations on that user's page in **Admin → Users**, and can pause them, but never their secrets or where they send. The users list shows how many each user has and marks any paused for failing. Nothing lists every user's integrations. Deactivating a user stops their integrations; deleting an account deletes them.
+
+## Notifications
+
+People turn on [notifications](phone.md#notifications) for themselves; there's nothing to install or sign up for.
+
+- **They need** HTTPS (the reverse proxy), `INTEGRATION_SECRETS_KEY` (above), and the API able to reach the internet on port 443: each browser's maker runs its own push service (Apple, Google, Mozilla, Microsoft), and the API sends to whichever address a browser gives it, if it's public.
+- **The server's key pair** (VAPID), which push services know it by, is made the first time the API starts with `INTEGRATION_SECRETS_KEY`, and kept in the database, sealed with it. It's in the backups. After a restore with the same `.env`, the phones turned on at the backup carry on; with another `INTEGRATION_SECRETS_KEY`, the API makes a new pair and everyone turns theirs on again.
+- **The delay** is 1 minute after the page was stored. Admins can make it longer, up to 60, in **Administration → Notification settings**. It can't be 0.
+- **If the API is down** during the delay, they're sent when it's back, unless it's more than 15 minutes late.
+- [Metrics](monitoring.md#notifications) count devices and sends by result, never by person.
 
 ## Metrics
 
@@ -571,7 +581,7 @@ Everything in both databases: pages, aliases, templates and icons, integrations,
 
 Not in a backup, so keep them yourself:
 
-- **`.env`.** You need its secrets to restore. `INTEGRATION_SECRETS_KEY` and `AUTHENTIK_SECRET_KEY` above all: without the first, every integration's secrets have to be entered again. Keep it apart from the dumps, or the dumps' integration secrets are no longer protected by it.
+- **`.env`.** You need its secrets to restore. `INTEGRATION_SECRETS_KEY` and `AUTHENTIK_SECRET_KEY` above all: without the first, every integration's secrets have to be entered again and every phone's notifications turned on again. Keep it apart from the dumps, or the dumps' integration secrets are no longer protected by it.
 - **Your profile and your map extract**, which you made and can make again.
 
 Messages that retention has deleted can survive in backups, for as long as you keep them, here and in any copies.

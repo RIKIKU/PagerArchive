@@ -96,7 +96,15 @@ const icons = {
 	layers: 'stack-2',
 	reparse: 'refresh',
 	// Retroactive redaction (R45a): rubbing out what the rules remove.
-	redaction: 'eraser'
+	redaction: 'eraser',
+	// Notifications (R93a): on, blocked, sent late on purpose, on the list,
+	// and an iPhone's own Share and Add to Home Screen signs.
+	notifications: 'bell',
+	belloff: 'bell-off',
+	late: 'clock',
+	check: 'check',
+	share: 'share-2',
+	homescreen: 'square-plus'
 };
 
 const version = JSON.parse(readFileSync(`${pkg}package.json`, 'utf8')).version;

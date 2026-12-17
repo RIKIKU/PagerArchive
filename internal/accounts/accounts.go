@@ -798,6 +798,11 @@ func (s *Service) DeleteAccount(ctx context.Context, u db.User) error {
 		if err := q.DeleteAlbumsOf(ctx, u.ID); err != nil {
 			return dbErr("delete albums", err)
 		}
+		// R93f: and their notification list. Their devices went with their
+		// sessions.
+		if err := q.DeleteNotificationsOf(ctx, u.ID); err != nil {
+			return dbErr("delete notifications", err)
+		}
 		// R56: waiting alias requests are withdrawn. The requests stay,
 		// credited to "deleted user" (R57), but not their notes (ADR 0007 §5).
 		if _, err := q.WithdrawRequestsOf(ctx, ids); err != nil {

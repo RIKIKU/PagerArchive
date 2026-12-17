@@ -43,6 +43,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/livechannels"
 	"github.com/RIKIKU/PagerArchive/internal/nightly"
 	"github.com/RIKIKU/PagerArchive/internal/noise"
+	"github.com/RIKIKU/PagerArchive/internal/notify"
 	"github.com/RIKIKU/PagerArchive/internal/profile"
 	"github.com/RIKIKU/PagerArchive/internal/redaction"
 	"github.com/RIKIKU/PagerArchive/internal/reparse"
@@ -50,6 +51,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/server"
 	"github.com/RIKIKU/PagerArchive/internal/stations"
 	"github.com/RIKIKU/PagerArchive/internal/store"
+	"github.com/RIKIKU/PagerArchive/internal/store/db"
 	"github.com/RIKIKU/PagerArchive/internal/streets"
 	"github.com/RIKIKU/PagerArchive/internal/telemetry"
 	"github.com/RIKIKU/PagerArchive/web"
@@ -124,7 +126,9 @@ serve reads its settings from the environment:
                           example.org for pager.example.org (R92b; default: none, the
                           look is the account's alone)
   INTEGRATION_SECRETS_KEY      32 random bytes in base64 that encrypt integrations' secrets
-                               (openssl rand -base64 32); without it integrations are off
+                               and what sends to people's devices
+                               (openssl rand -base64 32); without it integrations and
+                               notifications are off
   INTEGRATION_SECRETS_KEY_OLD  the previous key, only while rotating
   METRICS_TOKEN                bearer token for GET /metrics (default: metrics off)
   AUTHENTIK_METRICS_DB_PASSWORD  the pagerarchive_metrics role's password, for the
@@ -440,7 +444,7 @@ func serve(stderr io.Writer) error {
 			return err
 		}
 	} else {
-		log.Warn("integrations are off: INTEGRATION_SECRETS_KEY is not set (docs/deploy.md)")
+		log.Warn("integrations and notifications are off: INTEGRATION_SECRETS_KEY is not set (docs/deploy.md)")
 	}
 	integ := &integrations.Service{
 		Store: st, Network: net, Agencies: set.Agencies, Box: box, Presets: integrations.DefaultPresets(),
@@ -453,6 +457,16 @@ func serve(stderr io.Writer) error {
 		log.Info("integration secrets sealed again with the new key", "integrations", n)
 	}
 	go integ.Run(ctx)
+
+	// Notifications (R93-R93g, ADR 0069), with the same secrets key, and off
+	// without it. They run once the server has its areas, below.
+	notif := &notify.Service{
+		Store: st, Network: net, Agencies: set.Agencies, Box: box, Guard: &integrations.Guard{}, AppURL: auth.appURL,
+		Location: loc, Log: log, Now: time.Now,
+	}
+	if err := notif.Start(ctx); err != nil {
+		return fmt.Errorf("notifications: %w", err)
+	}
 
 	// R52: the locked-accounts count comes from Authentik's database, through
 	// a role that can only call one function (ADR 0006, owner decision Q1).
@@ -503,13 +517,23 @@ func serve(stderr io.Writer) error {
 		RadioArchiveName: getenv("RADIOARCHIVE_NAME", "Radio"),
 		Store:            st,
 		Ingest: &ingest.Service{
-			Store:     st,
-			Network:   net,
-			Agencies:  set.Agencies,
-			Streets:   ix,
-			Geo:       geocoder,
-			OnStored:  integ.Enqueue,
-			Events:    &events.Detector{Network: net, Fire: integ.EnqueueEvent},
+			Store:    st,
+			Network:  net,
+			Agencies: set.Agencies,
+			Streets:  ix,
+			Geo:      geocoder,
+			OnStored: func(ctx context.Context, q *db.Queries, messageID int64) error {
+				if err := integ.Enqueue(ctx, q, messageID); err != nil {
+					return err
+				}
+				return notif.Enqueue(ctx, q, messageID)
+			},
+			Events: &events.Detector{Network: net, Fire: func(ctx context.Context, q *db.Queries, eventID, messageID int64, sentAt time.Time) error {
+				if err := integ.EnqueueEvent(ctx, q, eventID, messageID, sentAt); err != nil {
+					return err
+				}
+				return notif.EnqueueEvent(ctx, q, eventID, messageID, sentAt)
+			}},
 			Regroup:   &events.Regrouper{Network: net, Opened: hub.EventOpened},
 			NearRatio: nearRatio,
 			Log:       log,
@@ -560,10 +584,15 @@ func serve(stderr io.Writer) error {
 		Areas:                 areaLayers,
 		Stations:              stationMatcher,
 		Integrations:          integ,
+		Notifications:         notif,
 		MetricsToken:          os.Getenv("METRICS_TOKEN"),
 		Locks:                 locks,
 		Version:               version,
 	}
+	// R93d: a large event's notification names its areas.
+	notif.EventAreas = srv.EventAreaNames
+	notified := make(chan struct{})
+	go func() { notif.Run(ctx); close(notified) }()
 	// R14c: which clients are behind this version, worked out again now, as
 	// the server's version may have changed since they last said theirs.
 	if err := srv.RecheckClientVersions(ctx); err != nil {
@@ -627,7 +656,13 @@ func serve(stderr io.Writer) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return hs.Shutdown(shutdown)
+	err = hs.Shutdown(shutdown)
+	// A notification being sent is finished, so it's known whether it was.
+	select {
+	case <-notified:
+	case <-shutdown.Done():
+	}
+	return err
 }
 
 func clientCmd(args []string, stdout io.Writer) error {

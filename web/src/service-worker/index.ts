@@ -5,8 +5,8 @@
 // person are never stored by it (P1): a request for anything that isn't a
 // shell file isn't touched, and goes to the network as if there were no
 // service worker. Navigations always go to the network, and when it can't be
-// reached the offline page is shown. No push, no background sync, no
-// notifications.
+// reached the offline page is shown. It also shows the notifications the
+// server sends (R93d, ADR 0069), without keeping them. No background sync.
 //
 // A new release is a new service worker (its file lists and version change),
 // which the browser finds when it checks this file on a navigation (the
@@ -92,4 +92,77 @@ async function navigate(req: Request): Promise<Response> {
 async function fromShell(req: Request, path: string): Promise<Response> {
 	const cached = await caches.match(path, { cacheName: CACHE });
 	return cached ?? fetch(req);
+}
+
+// R93d: a notification from the server, encrypted for this browser until
+// now: what's in it is only shown. One per job or event, by its tag. A
+// browser expects every push to show something, so one that can't be read
+// says only that there's something new.
+sw.addEventListener('push', (event) => {
+	let n: { title?: string; body?: string; url?: string; tag?: string } = {};
+	try {
+		n = event.data?.json() ?? {};
+	} catch {
+		// Not ours, or cut short.
+	}
+	event.waitUntil(
+		sw.registration.showNotification(n.title || 'PagerArchive', {
+			body: n.body ?? 'Open PagerArchive to see what is new.',
+			tag: n.tag,
+			icon: '/icons/icon-192.png',
+			data: { url: here(n.url) }
+		})
+	);
+});
+
+/** A page of this app, whatever was sent: never another site. */
+function here(url: unknown): string {
+	try {
+		const u = new URL(typeof url === 'string' ? url : '/', sw.location.origin);
+		if (u.origin === sw.location.origin) return u.pathname + u.search;
+	} catch {
+		// Not an address.
+	}
+	return '/';
+}
+
+// Tapping one opens its job or event, in a window already open if there is
+// one. Signed out, the app asks the person to sign in first, as for any link.
+sw.addEventListener('notificationclick', (event) => {
+	event.notification.close();
+	const url = here(event.notification.data?.url);
+	event.waitUntil(
+		(async () => {
+			for (const c of await sw.clients.matchAll({ type: 'window' })) {
+				try {
+					if (await c.navigate(url)) return void (await c.focus());
+				} catch {
+					// Can't be moved (not under this worker yet): try the next.
+				}
+			}
+			await sw.clients.openWindow(url);
+		})()
+	);
+});
+
+// A browser can replace its own subscription. The server learns the new
+// address at once, if the person is still signed in and this browser was on;
+// if that fails, the Notifications page puts it right when it's next opened.
+sw.addEventListener('pushsubscriptionchange', (e) => {
+	const event = e as ExtendableEvent & { newSubscription?: PushSubscription | null };
+	event.waitUntil(renew(event.newSubscription ?? null).catch(() => {}));
+});
+
+async function renew(given: PushSubscription | null) {
+	const res = await fetch('/api/v1/notifications', { cache: 'no-store' });
+	if (!res.ok) return;
+	const n = (await res.json()) as { public_key?: string; device: { on: boolean } };
+	if (!n.device.on || !n.public_key) return;
+	const sub = given ?? (await sw.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: n.public_key }));
+	const { endpoint, keys } = sub.toJSON();
+	await fetch('/api/v1/notifications/device', {
+		method: 'PUT',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ public_key: n.public_key, subscription: { endpoint, keys } })
+	});
 }

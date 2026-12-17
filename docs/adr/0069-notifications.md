@@ -1,0 +1,85 @@
+# ADR 0069: Notifications
+
+## Status
+
+Accepted (owner, 2026-12-17) for what's in the first section below, which the owner decided from mock-ups that day. The decisions after it were left to the builder (Claude) and are marked as such; they're open to change. SPEC.md R93-R93g (section 7.31); A201-A212; migration 00044.
+
+It reverses the decision of 2026-11-17 (SPEC.md section 4, ADR 0037) that the app sends no notifications.
+
+## The owner's decisions
+
+Why: "integrations are too hard for most people, so they miss out on notifications; this is the easy way through the web app they can already install". The worry in November was people using the app to turn out. The delay answers it: a notification is always late, says so where it's turned on, and points to the pager or the brigade's alerting app, naming none.
+
+- One Notifications page in the Account menu, just above Integrations, and no button anywhere else. Everything is off until turned on.
+- The list is the account's: large events, and aliases, each of which can be paused or removed (with Undo). The switch at the top is for that phone or browser only. Desktop browsers too.
+- Adding finds an alias by capcode, name or agency, with about how many a day it would have sent last week. From about 20 a day it takes a second tap; nothing is blocked. A capcode with no alias can't be added (the page offers the alias request there already is). A range is never offered; a capcode in one can be added on its own.
+- Emergency pages only, one for each job and person, named after the first alias paged. Large events once, when they open.
+- Sent one minute after the page. Admins can set 1 to 60 minutes, never 0.
+- It says the alias, the type of job, the suburb and the time; for a large event its area, number of jobs and start. Never a street address, page text or a capcode.
+- An iPhone is walked to its home screen first. Blocked notifications are explained. A deleted alias goes from the list and the page says so; a renamed one stays.
+- Left out: choosing event types, saved searches, and more notices as an event grows.
+
+## The builder's decisions
+
+### 1. Web Push, written with the standard library
+
+Web Push is the only way a web app reaches a phone that isn't open, on Android and iPhone alike. It needs three things: the message encrypted for the browser (RFC 8291, `aes128gcm`), a signed token that says which server sends it (VAPID, RFC 8292), and an HTTPS request. Go's standard library has ECDH, ECDSA, HKDF and AES-GCM, so it's about 200 lines with RFC 8291's own test vector as a check. The Go libraries for it are as small, rarely released, and would still need the guard below put inside them. So: no new dependency.
+
+### 2. The server's key pair looks after itself
+
+Push services know a server by its VAPID key, and a subscription works only with the key it was made for, so it has to last. The API makes a pair the first time it starts with `INTEGRATION_SECRETS_KEY`, and keeps it in the database, sealed with that key as integrations' secrets are (ADR 0006 §4). An upgrade needs no step.
+
+- **Rejected: a key in `.env`.** It would be a manual step, and one more thing to lose.
+- **Changing `INTEGRATION_SECRETS_KEY`** with the old one in `INTEGRATION_SECRETS_KEY_OLD` seals the pair and the devices again. Devices carry on.
+- **Losing it** makes the old pair unreadable. The API makes a new one and says so in its log; devices turned on with the old one show as off until they're turned on again. Lists are kept. Putting the right key back brings the old devices back.
+- **A backup** has the sealed pair, the sealed subscriptions and the lists. **A restore** beside the same `.env` carries on where the backup was; a device turned on since has to be turned on again. What was waiting when the backup was made is far too late by then, and isn't sent.
+
+### 3. Who gets them
+
+- **A device belongs to the session that turned it on**, as a row that goes with the session's. Signing out, deactivating someone, deleting an account, Authentik's back-channel sign-out and a session unused for 30 days all end a session already, so all of them turn the device off with nothing more to remember. Signing out also drops the browser's own subscription and takes down what it's showing.
+- The cost: someone who doesn't open the app for 30 days is signed out, and stops getting notifications without being told. The alternative, devices that outlive sessions, would go on sending the archive's news to a phone nobody is signed in on. `docs/phone.md` says it.
+- **Signing in again** on the same browser keeps it on for the same person (Authentik's sign-in replaces the session). Anyone else turns it off.
+- **Everyone who can sign in sees every page**, so there's nothing to check per alias. Whether the account is active, the session is live and the entry is still wanted are checked when a notification falls due, and again as each is sent.
+
+### 4. Nothing lost, nothing twice, nothing old
+
+- The row for each person to tell is written **in the transaction that stores the page**: both are there or neither. The delay is in the row, from the server's clock, so a receiver's fast clock can't shorten it. Nothing is sent from that transaction.
+- **A restart** finds the rows as they were. Sending marks a row before the request and deletes it after, so a send that was cut off isn't known to have arrived and **isn't repeated**: better one missed than two for one job. One refused, or never connected, is tried again.
+- **Old pages:** a receiver that was cut off delivers hours of pages at once. One sent over **5 minutes** before it's stored tells nobody, the limit integrations have too. A notification still not sent **15 minutes** after it was due is dropped: long enough to ride out an upgrade or a push service's bad few minutes, short enough that "Paged 14:05" is still news. Push services are told the same limit, so a phone that's off gets nothing stale when it's back.
+- **One for each job:** what was told is kept for 30 days, so a page for the same job next week says nothing again.
+
+### 5. Never in ingest's way
+
+Sends go from a worker of their own, 32 at a time, each with its own time limit, and wait on nothing the rest of the API uses. Ingest writes the rows in one statement that looks up the page's alias. Measured on 4,562,500 made-up pages: see A210's numbers in the pull request and, from then on, in A75's job.
+
+Integrations aren't touched. They still send at once.
+
+### 6. What the server will send to
+
+A browser hands the server an address to call, so anyone who can sign in could hand it any address. It goes through the integrations' guard (R51): public addresses only, checked when it's turned on and again at each connection, `https` on port 443, no redirects, the answer's body ignored. There's no list of known push services, since browsers differ and add new ones, and the admins' allow list for integrations doesn't apply: a push service is never private. The API needs to reach the internet on 443, as it does for hosted integrations.
+
+Limits, far above ordinary use: 10 devices a person (an eleventh turns off the oldest), 200 aliases, 20 turn-ons an hour.
+
+### 7. What others can see
+
+The push service (Apple, Google, Mozilla or Microsoft, whichever made the browser) sees that this server sent that browser something, when, and the site's address. It can't read it. The one thing that could hint is length, so every message is padded to the same. The tag that stops a phone showing one job twice is inside the encrypted part, and the header that lets a newer message replace an older one is a hash.
+
+The push address is a secret of sorts (whoever has it and the keys can send), so it's stored sealed, beside a hash to find it by. Neither it, the keys nor what a notification says is ever logged, counted or returned by the API. Logs and `/metrics` have results only (R93g).
+
+On the phone, the notification is on the lock screen unless its owner has set otherwise. That's why it has no address or page text.
+
+### 8. The smaller ones
+
+- **"About how many a day"** counts last week's jobs with an Emergency page to that alias (a page with no job number is its own), divided by 7. The device's switch shows the whole list's, each job once.
+- **Type of job** is the event type's label from the profile, or its category, unless that's "Other". **Suburb** is the parsed locality, or the one found for the address. A large event's **area** is from the profile's first layer of areas, "X and 2 more" when it has several.
+- **A capcode with no alias sends nothing**, even inside a range that was deleted since.
+- **Where an entry goes when aliases change:** a capcode given its own alias becomes that alias's entry; one left with no range goes, and the page says so, as for a deleted alias.
+- **No PowerShell.** The routes are for a person's own browser, so the module has no commands for them.
+- **No alert.** Sends are best effort, and a failed one isn't the operator's emergency. The metrics are there to look at.
+
+## Consequences
+
+- An upgrade needs nothing done: the migration adds empty tables, and the key is made at the next start if `INTEGRATION_SECRETS_KEY` is set. Where it isn't, the page says notifications are off.
+- The server makes connections to Apple's, Google's, Mozilla's and Microsoft's push services once people turn devices on. Until then, none.
+- The API now holds something about what each person is interested in: their list. Only they see it. It goes with their account.
+- The app's service worker now handles pushes. It still keeps nothing but the shell (R90a).

@@ -72,10 +72,11 @@ export const groups: Group[] = [
 		id: 'account',
 		label: 'Account',
 		icon: 'account',
-		text: 'Your profile, integrations, requests and invitations',
+		text: 'Your profile, notifications, integrations, requests and invitations',
 		href: '/account',
 		entries: [
 			{ href: '/account/profile', label: 'Profile', icon: 'profile', text: 'Who you are, who invited you, and deleting your account.' },
+			{ href: '/notifications', label: 'Notifications', icon: 'notifications', text: 'New jobs and large events, sent to your phone or browser.' },
 			{ href: '/integrations', label: 'Integrations', icon: 'integrations', text: 'Send pages on to your own systems.' },
 			{ href: '/requests', label: 'My requests', icon: 'requests', text: 'Aliases you asked for or asked to change, and what the admins said.' },
 			{ href: '/account/invite', label: 'Invite someone', icon: 'invite', text: 'Send someone an invitation, and see the ones you sent.' }
@@ -101,7 +102,8 @@ export const groups: Group[] = [
 			{ href: '/admin/redaction', label: 'Retroactive redaction', icon: 'redaction', text: 'Applying changed redaction rules to stored messages: how far it has got, and pause, resume, stop or start it again.' },
 			{ href: '/admin/noise', label: 'Discarded noise', icon: 'noise', text: 'Turn discarding of probably-noise pages on or off, and see and restore the pages discarded in the last 7 days.' },
 			{ href: '/admin/integration-hosts', label: 'Integration addresses', icon: 'hosts', desktopOnly: true, text: 'Private hosts and ranges that integrations may reach.' },
-			{ href: '/admin/large-events', label: 'Large event settings', icon: 'largeevents', desktopOnly: true, text: 'How many Emergency pages on one job open a large event.' }
+			{ href: '/admin/large-events', label: 'Large event settings', icon: 'largeevents', desktopOnly: true, text: 'How many Emergency pages on one job open a large event.' },
+			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, text: 'How long after the page notifications are sent.' }
 		]
 	}
 ];

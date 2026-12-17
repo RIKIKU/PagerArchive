@@ -1,6 +1,7 @@
 // Types and calls for the PagerArchive API (internal/server).
 
 import { veil } from './backForward.ts';
+import { forget } from './forgetPush.ts';
 
 export type Priority = 'Emergency' | 'Non-emergency' | 'Admin';
 
@@ -879,6 +880,51 @@ export const searchStopped = (e: unknown) => e instanceof ApiError && (e.body?.c
 /** R92g: the radio's live channels; channels null: no good list yet (every channel is linked). */
 export type LiveChannels = { channels: number[] | null; as_of?: string };
 
+/** One thing on a person's notification list (R93a): an alias, or a capcode inside a range (alias_id is null). */
+export interface NotificationEntry {
+	id: number;
+	alias_id: number | null;
+	name: string;
+	capcode: string;
+	agency: string | null;
+	/** The range alias a capcode on its own is inside. */
+	range?: string;
+	per_day: number;
+	paused: boolean;
+}
+
+export interface Notifications {
+	enabled: boolean;
+	public_key?: string;
+	delay_minutes: number;
+	/** This browser's: endpoint is its push address's SHA-256. */
+	device: { on: boolean; endpoint?: string };
+	large_events: boolean;
+	large_events_last_week: number;
+	entries: NotificationEntry[];
+	per_day: number;
+	/** Taken off because their alias was deleted. */
+	removed: string[];
+}
+
+export interface FoundNotification {
+	alias_id: number | null;
+	name: string;
+	capcode: string;
+	agency: string | null;
+	range?: string;
+	per_day: number;
+	/** Its entry, if it's on the list already. */
+	entry_id: number | null;
+}
+
+export interface NotificationSearch {
+	results: FoundNotification[];
+	total: number;
+	/** The capcode asked for, if no alias covers it. */
+	no_alias?: string;
+}
+
 let metaPromise: Promise<Meta> | undefined;
 let mePromise: Promise<Me> | undefined;
 
@@ -924,6 +970,19 @@ export const api = {
 	largeEventSettings: () => get<{ job_pages: number }>('/api/v1/admin/large-events'),
 	setLargeEventSettings: (pages: number) =>
 		request<{ job_pages: number }>('PUT', '/api/v1/admin/large-events', { job_pages: pages }),
+	// Notifications (R93-R93g).
+	notifications: () => get<Notifications>('/api/v1/notifications'),
+	findNotifications: (q: string) => get<NotificationSearch>(`/api/v1/notifications/search?q=${encodeURIComponent(q)}`),
+	addNotification: (e: { alias_id?: number; capcode?: string; paused?: boolean }) => request<{ id: number }>('POST', '/api/v1/notifications/entries', e),
+	pauseNotification: (id: number, paused: boolean) => request<void>('PATCH', `/api/v1/notifications/entries/${id}`, { paused }),
+	removeNotification: (id: number) => request<void>('DELETE', `/api/v1/notifications/entries/${id}`),
+	clearRemovedNotifications: () => request<void>('DELETE', '/api/v1/notifications/removed'),
+	setLargeEventNotifications: (on: boolean) => request<void>('PUT', '/api/v1/notifications/large-events', { on }),
+	turnOnDevice: (public_key: string, { endpoint, keys }: PushSubscriptionJSON) =>
+		request<void>('PUT', '/api/v1/notifications/device', { public_key, subscription: { endpoint, keys } }),
+	turnOffDevice: () => request<void>('DELETE', '/api/v1/notifications/device'),
+	notificationSettings: () => get<{ delay_minutes: number }>('/api/v1/admin/notifications'),
+	setNotificationSettings: (delay_minutes: number) => request<{ delay_minutes: number }>('PUT', '/api/v1/admin/notifications', { delay_minutes }),
 	// Albums (R82-R82f).
 	albums: () => get<Album[]>('/api/v1/albums'),
 	album: (id: string | number) => get<Album>(`/api/v1/albums/${encodeURIComponent(id)}`),
@@ -1063,6 +1122,8 @@ export const api = {
 	},
 	signOut: async () => {
 		const r = await request<{ redirect: string }>('POST', '/auth/logout');
+		// R93f: nor are this person's notifications left for the next one.
+		await forget();
 		// R40c: the page leaves blank, so Back can't bring it back as it was.
 		veil();
 		location.assign(r.redirect);

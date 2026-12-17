@@ -97,6 +97,11 @@ var serviceReads = map[string]serviceAccess{
 	"GET /api/v1/integrations/{id}/deliveries": serviceAllowed,
 	"GET /api/v1/integrations/selection":       serviceAllowed,
 	"GET /api/v1/integrations/levels":          serviceAllowed,
+	// Its own notifications, of which it has none, and the aliases they can
+	// be for.
+	"GET /api/v1/notifications":        serviceAllowed,
+	"GET /api/v1/notifications/search": serviceAllowed,
+	"GET /api/v1/admin/notifications":  serviceAllowed,
 	// Reports: counts of pages, jobs, appliances and places, no people.
 	"GET /api/v1/reports/capcode":      serviceAllowed,
 	"GET /api/v1/reports/options":      serviceAllowed,
