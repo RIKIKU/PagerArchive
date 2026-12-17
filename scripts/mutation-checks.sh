@@ -340,6 +340,17 @@ if command -v docker >/dev/null; then
 		'(pagerarchive_client_last_seen_timestamp_seconds{job="pagerarchive"})' '(pagerarchive_client_last_seen_seconds{job="pagerarchive"})'
 fi
 
+# R76b, ADR 0066 (A193): pushed metrics are the clients', never the scrape's.
+mutate "a client metric the collector drops" deploy/monitoring/alloy/config.alloy unit:internal/telemetry:TestA193 \
+	'|radio_restarts_total)' ')'
+mutate "the API's last-seen metric taken from a push" deploy/monitoring/alloy/config.alloy unit:internal/telemetry:TestA193 \
+	'|radio_restarts_total)' '|radio_restarts_total|last_seen_timestamp_seconds)'
+if command -v docker >/dev/null; then
+	mutate "pushed metrics under the job the sender gives, whatever their name" deploy/monitoring/alloy/config.alloy mon:TestA193 \
+		'metrics = [otelcol.exporter.prometheus.clients.input]' 'metrics = [otelcol.exporter.prometheus.default.input]' \
+		deploy/monitoring/alloy/config.alloy 'regex         = "pagerarchive|pagerarchive-client|authentik"' 'regex         = "none"'
+fi
+
 # R84c, ADR 0033 (owner, 2026-11-19): a PostGIS update the API can't run is
 # a hand step, alerted. The gauge follows the catalogue, the check is made
 # again while the API runs, and the alert fires on it.

@@ -8787,3 +8787,83 @@ test('A185 the Stations layer', async ({ browser, request }, info) => {
 		}
 	}
 });
+
+// A194, A195 (R33c, ADR 0067): a search the server stopped or refused says so in
+// plain words, without the last search's rows, and "Try again" asks again.
+// The API's answers are A194's and A195's own Go tests'; here they're given.
+test('A194, A195: a search that was stopped or refused says so', async ({ browser }) => {
+	test.setTimeout(90_000);
+	const slow = 'This search took too long, so it was stopped. Choose a shorter range of dates or a less common word, or try again.';
+	const many = 'You already have several searches running. Wait for one to finish, then try again.';
+	const n = projectN(test.info());
+	const word = `STOPPED${n}`;
+	sql(`
+DELETE FROM messages WHERE capcode = '076000${n}';
+INSERT INTO messages (capcode, text, priority, sent_at, dedup_key)
+SELECT '076000${n}', 'QD${word} SEARCH EXAMPLE ' || g.i, 'Admin', now() - g.i * interval '1 minute', sha256(convert_to('${word} ' || g.i, 'UTF8'))
+FROM generate_series(1, 3) AS g (i);`);
+	for (const width of [1280, 375]) {
+		for (const colorScheme of ['light', 'dark'] as const) {
+			const where = `${width}px, ${colorScheme}`;
+			const ctx = await signedIn(browser, 'user', { viewport: { width, height: 800 }, colorScheme });
+			const page = await ctx.newPage();
+			let answer: { status: number; code: string; error: string } | undefined;
+			const stop = (path: string) =>
+				page.route(
+					(u) => u.pathname === path,
+					(r) => (answer ? r.fulfill({ status: answer.status, json: { code: answer.code, error: answer.error } }) : r.continue())
+				);
+			await stop('/api/v1/messages');
+			await stop('/api/v1/map');
+			const alert = page.locator('p.error');
+			const again = page.getByRole('button', { name: 'Try again' });
+			const rows = page.getByTestId('message-list').locator('article');
+
+			await page.goto(`/?q=${word}`);
+			await expect(rows).toHaveCount(3);
+			answer = { status: 422, code: 'search_too_slow', error: slow };
+			await searchWith(page, `${word} EXAMPLE`);
+			await expect(alert, where).toHaveText(slow);
+			await expect(rows, `${where}: none of the last search's rows`).toHaveCount(0);
+			await expect(page.getByText('No messages match')).toHaveCount(0);
+			expect(await axeOf(page), `${where}: axe, a stopped search`).toEqual([]);
+			if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a194-list-${width}-${colorScheme}.png`) });
+			answer = { status: 429, code: 'too_many_searches', error: many };
+			await again.click();
+			await expect(alert, where).toHaveText(many);
+			if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a195-list-${width}-${colorScheme}.png`) });
+			answer = undefined;
+			await again.click();
+			await expect(rows, `${where}: tried again`).toHaveCount(3);
+			await expect(alert).toHaveCount(0);
+			await expect(again).toHaveCount(0);
+
+			answer = { status: 422, code: 'search_too_slow', error: slow };
+			await page.goto(`/map?q=${word}`);
+			await expect(alert, `${where}: the map`).toHaveText(slow);
+			if (process.env.SHOTS_DIR) await page.screenshot({ path: join(process.env.SHOTS_DIR, `a194-map-${width}-${colorScheme}.png`) });
+			answer = undefined;
+			await again.click();
+			await expect(alert).toHaveCount(0);
+			await expect(again).toHaveCount(0);
+			await ctx.close();
+		}
+	}
+});
+
+// R33c: a search replaced by the next one is dropped, so the server stops it
+// and it doesn't count against the user's number; its end changes nothing.
+test('A195: a new search drops the one before it', async ({ page }) => {
+	const dropped: string[] = [];
+	page.on('requestfailed', (r) => dropped.push(new globalThis.URL(r.url()).pathname + '?' + new globalThis.URL(r.url()).searchParams.get('q')));
+	await page.route(
+		(u) => u.pathname.startsWith('/api/v1/messages') && u.searchParams.get('q') === 'NEVERANSWERED',
+		() => {} // still running
+	);
+	await page.goto('/?q=NEVERANSWERED');
+	await waitLive(page);
+	await searchWith(page, 'ZZNOTHING');
+	await expect(page.getByText('No messages match this search.')).toBeVisible();
+	await expect.poll(() => dropped).toContain('/api/v1/messages?NEVERANSWERED');
+	await expect(page.locator('p.error')).toHaveCount(0);
+});

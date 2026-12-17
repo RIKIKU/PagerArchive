@@ -16,6 +16,9 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/store/db"
 )
 
+// ErrSearchTooSlow: a search reached SearchLimit and was stopped (R33c).
+var ErrSearchTooSlow = errors.New("the search took too long")
+
 const (
 	// SearchFirstTry is how long a search the index can serve runs as planned
 	// before a bounded try with the index (R33b, ADR 0017).
@@ -29,6 +32,10 @@ const (
 	searchBoundedRows = 1000
 	// searchFirstTryAgain is how long the first try has when it runs again.
 	searchFirstTryAgain = time.Second
+	// SearchLimit is how long a try with no shorter limit of its own may run
+	// (R33c, ADR 0067): a search the index can't serve, the bounded try and
+	// the second try. Far more than a real search needs from a cold disk.
+	SearchLimit = 30 * time.Second
 )
 
 // searchOrderBy is how the search query ends, before its LIMIT.
@@ -71,6 +78,9 @@ const searchOrderBy = "ORDER BY m.sent_at DESC, m.id DESC\n"
 //
 // A search with a term too short for a trigram takes the same tries, with the
 // bigram index alone finding the pages, for all its terms (QShort).
+//
+// No try runs without a limit: one that reaches SearchLimit ends the search
+// with ErrSearchTooSlow (R33c, ADR 0067).
 func (s *Store) SearchMessages(ctx context.Context, p db.SearchMessagesParams) ([]db.SearchMessagesRow, error) {
 	return s.searchMessages(ctx, p, newestFirst)
 }
@@ -82,6 +92,17 @@ func (s *Store) SearchNewer(ctx context.Context, p db.SearchMessagesParams) ([]d
 }
 
 func (s *Store) searchMessages(ctx context.Context, p db.SearchMessagesParams, o order) ([]db.SearchMessagesRow, error) {
+	rows, err := s.searchTries(ctx, p, o)
+	// A first try's limit only leads to the next try, so this is SearchLimit.
+	if searchTimedOut(ctx, err) {
+		return nil, ErrSearchTooSlow
+	}
+	return rows, err
+}
+
+// searchTries is searchMessages, with a try stopped at SearchLimit still the
+// database's own error.
+func (s *Store) searchTries(ctx context.Context, p db.SearchMessagesParams, o order) ([]db.SearchMessagesRow, error) {
 	if p.AliasNameIds == nil {
 		p.AliasNameIds = []int64{}
 	}
@@ -112,7 +133,7 @@ func (s *Store) searchMessages(ctx context.Context, p db.SearchMessagesParams, o
 		p.AliasNamesResolved, p.AliasNameIds = false, []int64{}
 	}
 	if p.QIndex1 == nil && !p.QAnyIndex && len(p.QShort) == 0 {
-		return s.searchWith(ctx, first, o, "SET LOCAL jit = off")
+		return s.searchWith(ctx, first, o, "SET LOCAL jit = off", s.searchLimit())
 	}
 	if !s.SecondTryOnly && !s.BoundedTryOnly {
 		rows, err := s.searchFirstTry(ctx, first, o, s.firstTry(p))
@@ -182,7 +203,19 @@ func searchTimedOut(ctx context.Context, err error) bool {
 
 // searchFirstTry runs the search as planned, for this long.
 func (s *Store) searchFirstTry(ctx context.Context, p db.SearchMessagesParams, o order, limit time.Duration) ([]db.SearchMessagesRow, error) {
-	return s.searchWith(ctx, p, o, "SET LOCAL jit = off", "SET LOCAL statement_timeout = "+strconv.FormatInt(limit.Milliseconds(), 10))
+	return s.searchWith(ctx, p, o, "SET LOCAL jit = off", statementTimeout(limit))
+}
+
+// searchLimit sets SearchLimit for a transaction's statements.
+func (s *Store) searchLimit() string {
+	if s.SearchLimit > 0 {
+		return statementTimeout(s.SearchLimit)
+	}
+	return statementTimeout(SearchLimit)
+}
+
+func statementTimeout(limit time.Duration) string {
+	return "SET LOCAL statement_timeout = " + strconv.FormatInt(limit.Milliseconds(), 10)
 }
 
 // withAliasIDs adds the alias: values' aliases, looked up first, and says
@@ -235,7 +268,7 @@ func (s *Store) searchBoundedTry(ctx context.Context, p db.SearchMessagesParams,
 	p.MaxRows = searchBoundedRows
 	// With no order to keep, the planner would read the table from its start,
 	// expecting to find that many soon: for terms never together, all of it.
-	rows, err = s.searchWith(ctx, p, unorderedRows, "SET LOCAL jit = off", "SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off", "SET LOCAL work_mem = '32MB'")
+	rows, err = s.searchWith(ctx, p, unorderedRows, "SET LOCAL jit = off", s.searchLimit(), "SET LOCAL enable_indexscan = off", "SET LOCAL enable_seqscan = off", "SET LOCAL work_mem = '32MB'")
 	if err != nil || len(rows) >= searchBoundedRows {
 		return nil, false, err
 	}
@@ -254,7 +287,7 @@ func (s *Store) searchBoundedTry(ctx context.Context, p db.SearchMessagesParams,
 
 // searchSecondTry runs the search with the index, not in order.
 func (s *Store) searchSecondTry(ctx context.Context, p db.SearchMessagesParams, o order) ([]db.SearchMessagesRow, error) {
-	return s.searchWith(ctx, p, o, "SET LOCAL jit = off", "SET LOCAL enable_indexscan = off", "SET LOCAL work_mem = '32MB'")
+	return s.searchWith(ctx, p, o, "SET LOCAL jit = off", s.searchLimit(), "SET LOCAL enable_indexscan = off", "SET LOCAL work_mem = '32MB'")
 }
 
 // order is the order a search's rows come in: the list's, newest first; the

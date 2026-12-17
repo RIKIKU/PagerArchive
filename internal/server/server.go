@@ -136,8 +136,14 @@ type Server struct {
 	Tracer   trace.Tracer
 	Requests *telemetry.RequestMetrics
 
+	// SearchWait, for tests: how long a search waits for its turn at most
+	// (R33c), if set.
+	SearchWait time.Duration
+
 	pages pageCounts
 	dedup dedupCounts
+	// searches shares out each user's searches (R33c).
+	searches searchTurns
 	// versions is each client's version as last stored (R14c).
 	versions clientVersions
 	http     *telemetry.HTTP

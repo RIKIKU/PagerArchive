@@ -69,18 +69,24 @@
 	// Counts that took too long (from a cold disk, say) are asked for once
 	// more a moment later, when what the first try read is in the caches.
 	let retry: ReturnType<typeof setTimeout> | undefined;
+	// R33c: counts nobody waits for any more are dropped, so the server stops them.
+	let counting = new AbortController();
 	function load(again = true) {
 		const q = new URLSearchParams(query);
 		clearTimeout(retry);
+		counting.abort();
+		const mine = (counting = new AbortController());
 		api
-			.counts(q)
+			.counts(q, undefined, mine.signal)
 			.then((c) => {
 				if (query !== q.toString()) return;
 				counts = c;
 				error = '';
 				if (!c.counted && again) retry = setTimeout(() => load(false), 3000);
 			})
-			.catch(() => (error = 'The marks couldn’t be loaded.'));
+			.catch(() => {
+				if (!mine.signal.aborted) error = 'The marks couldn’t be loaded.';
+			});
 	}
 	// A new search: its marks, and out of any zoom.
 	$effect(() => {
@@ -91,7 +97,10 @@
 			want = done = undefined;
 			load();
 		});
-		return () => clearTimeout(retry);
+		return () => {
+			clearTimeout(retry);
+			counting.abort();
+		};
 	});
 
 	function loadZoom(hour: string) {

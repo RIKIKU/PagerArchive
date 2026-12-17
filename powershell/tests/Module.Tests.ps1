@@ -306,6 +306,19 @@ Describe 'Errors (guidelines section 7)' {
         $errors[0].Exception.Message | Should -Be '"Example Fire" can''t be deleted: 3 aliases use it.'
         $errors[0].TargetObject.Name | Should -Be 'Example Fire'
     }
+    It 'says in the API''s words why a search was stopped or refused: <Status> <Code> (A194, A195)' -ForEach @(
+        @{ Status = 422; Code = 'search_too_slow'; Text = 'This search took too long, so it was stopped.'; Category = 'InvalidArgument' }
+        @{ Status = 429; Code = 'too_many_searches'; Text = 'You already have several searches running.'; Category = 'LimitsExceeded' }
+    ) {
+        Mock -ModuleName PagerArchive Invoke-PaApi -ParameterFilter { $Path -eq '/api/v1/messages' } -MockWith {
+            throw (& (Get-Module PagerArchive) { param($s, $c, $m) New-PaErrorRecord -ErrorId $c -Status $s -Message $m } $Status $Code $Text)
+        }
+        $record = { Get-PagerArchiveMessage -Text 'made up' -First 1 } | Should -Throw -PassThru
+        $record.Exception.Message | Should -Be $Text
+        $record.FullyQualifiedErrorId | Should -Be "$Code,Get-PagerArchiveMessage"
+        $record.CategoryInfo.Category | Should -Be $Category
+        Should -Invoke -ModuleName PagerArchive Invoke-PaApi -Times 1 -Exactly
+    }
 }
 
 Describe 'Rename-PagerArchiveTemplate (R63)' {

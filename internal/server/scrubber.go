@@ -20,8 +20,9 @@ type Mark struct {
 }
 
 // Counts is the scrubber for a search: its marks, newest first, and whether
-// they were counted (false when counting would have taken too long; the
-// marks still work, without their dots).
+// they were counted (false when counting would have taken too long, or the
+// user has too many searches running, R33c; the marks still work, without
+// their dots).
 type Counts struct {
 	Marks   []Mark `json:"marks"`
 	Counted bool   `json:"counted"`
@@ -72,10 +73,14 @@ func (s *Server) messageCounts(w http.ResponseWriter, r *http.Request) {
 		p, err := f.Params(s.Ingest.Network, nil, 1)
 		var counts []int64
 		if err == nil {
-			counts, err = s.Store.CountMessages(r.Context(), p, search.Bounds(marks), store.CountsTimeout)
+			// The counts are an extra, so they wait no longer than they run.
+			err = s.asUserSearch(r, store.CountsTimeout, func() (err error) {
+				counts, err = s.Store.CountMessages(r.Context(), p, search.Bounds(marks), store.CountsTimeout)
+				return err
+			})
 		}
 		switch {
-		case errors.Is(err, store.ErrCountsTimedOut):
+		case errors.Is(err, store.ErrCountsTimedOut), errors.Is(err, errTooManySearches):
 			out.Counted = false
 		case err != nil:
 			if s.abandoned(w, r, err) {

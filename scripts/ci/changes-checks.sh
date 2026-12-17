@@ -91,9 +91,14 @@ versions true .github/workflows/ci.yml
 # A push to main: everything, or nothing for documentation alone.
 push() { # push <true|false> <files>: the jobs' answers for a commit changing them
 	work=$(mktemp -d)
-	git -C "$work" init -q && git -C "$work" -c user.name=x -c user.email=x@example.test commit -q --allow-empty -m base
-	for file in $2; do mkdir -p "$work/$(dirname "$file")" && echo x >"$work/$file"; done
-	git -C "$work" add -A && git -C "$work" -c user.name=x -c user.email=x@example.test commit -q -m change
+	git -C "$work" init -q
+	git -C "$work" -c user.name=x -c user.email=x@example.test commit -q --allow-empty -m base
+	for file in $2; do
+		mkdir -p "$work/$(dirname "$file")"
+		echo x >"$work/$file"
+	done
+	git -C "$work" add -A
+	git -C "$work" -c user.name=x -c user.email=x@example.test commit -q -m change
 	got=$(cd "$work" && sh "$OLDPWD/scripts/ci/changes.sh" --all-unless-docs HEAD^ HEAD | grep -E '^(test|monitoring|versions)=' | sort -u | sed 's/^[a-z]*=//' | sort -u)
 	rm -rf "$work"
 	if [ "$got" = "$1" ]; then echo "--- a push of $2: $got"; else fail "a push of $2: got $got, want $1"; fi

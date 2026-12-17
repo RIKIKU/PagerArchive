@@ -36,6 +36,8 @@ type Store struct {
 	BoundedTryOnly bool
 	// FirstTry, for tests: how long a first try runs, if set.
 	FirstTry time.Duration
+	// SearchLimit, for tests: how long a try may run at most, if set.
+	SearchLimit time.Duration
 }
 
 // Schema is PagerArchive's own schema (R84r, ADR 0068). A new install's tables
