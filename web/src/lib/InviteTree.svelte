@@ -150,4 +150,12 @@
 		margin-top: var(--space-2xs);
 		font-size: var(--text-sm);
 	}
+	/* R95g: on a phone, a person's name is a whole target. */
+	@media (max-width: 47.99rem) {
+		a.who {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--target);
+		}
+	}
 </style>

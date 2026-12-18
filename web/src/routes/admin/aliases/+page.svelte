@@ -113,9 +113,9 @@
 											.map((o) => o.pattern)
 											.join(', ')}, ignoring case</span>{/if}
 							</td>
-							<td class="mono">{a.pattern}</td>
-							<td>{a.template ?? 'None'}</td>
-							<td>{a.ignored ? 'Yes' : 'No'}</td>
+							<td data-label="Capcode or pattern"><span class="mono">{a.pattern}</span></td>
+							<td data-label="Template">{a.template ?? 'None'}</td>
+							<td data-label="Ignored">{a.ignored ? 'Yes' : 'No'}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -193,5 +193,48 @@
 	.tag.warn {
 		background: var(--warn-bg);
 		color: var(--warn-fg);
+	}
+	/* R95f: on a phone, each row is a card, as the message list's are: its
+	   name first, a whole target, then what the columns said, each beside
+	   its name. Nothing scrolls sideways (R95g). */
+	@media (max-width: 47.99rem) {
+		.scroll {
+			overflow-x: visible;
+		}
+		table,
+		tbody,
+		tr,
+		td {
+			display: block;
+		}
+		thead {
+			position: absolute;
+			width: var(--hidden-size);
+			height: var(--hidden-size);
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		tr {
+			padding: var(--space-xs) 0 var(--space-sm);
+			border-bottom: var(--border-width) solid var(--border);
+		}
+		td {
+			padding: 0;
+			border: 0;
+		}
+		td:first-child a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--target);
+			min-width: var(--target);
+			font-weight: var(--weight-strong);
+		}
+		/* R95g: on a phone, each cell says what it is (not part of its text). */
+		td[data-label]::before {
+			content: attr(data-label) ':';
+			color: var(--muted);
+			margin-right: var(--space-xs);
+		}
 	}
 </style>

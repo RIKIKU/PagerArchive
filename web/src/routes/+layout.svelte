@@ -28,7 +28,7 @@
 	import { lightUp, releaseHref } from '#lib/release.ts';
 	import ReleaseNotice from '#lib/ReleaseNotice.svelte';
 	import { forgetOthers, markRead, unreadFor } from '#lib/releaseUnread.svelte.ts';
-	import { menu as menuState, toggleGroup, toggleShrunk } from '#lib/menu.svelte.ts';
+	import { menu as menuState, moreOpen, toggleGroup, toggleMore, toggleShrunk } from '#lib/menu.svelte.ts';
 	import { crumbs } from '#lib/nav.ts';
 	import SearchBox from '#lib/SearchBox.svelte';
 	import { criteria } from '#lib/search.ts';
@@ -288,6 +288,8 @@
 			<BottomBar
 				entries={bottomEntries(home, mapHref)}
 				groups={moreGroups(marks)}
+				open={moreOpen}
+				ontoggle={toggleMore}
 				current={bottomCurrent(path, home, mapHref)}
 				{moreDot}
 				{moreSays}

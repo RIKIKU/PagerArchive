@@ -106,7 +106,12 @@ const icons = {
 	share: 'share-2',
 	homescreen: 'square-plus',
 	// R94: features being tried out, in Administration.
-	features: 'flask'
+	features: 'flask',
+	// R95: Administration's three pages of settings (owner, 2026-12-17:
+	// "humans are better with pictures than words").
+	eventsettings: 'bell-cog',
+	archive: 'archive',
+	server: 'server-cog'
 };
 
 const version = JSON.parse(readFileSync(`${pkg}package.json`, 'utf8')).version;

@@ -218,7 +218,7 @@ Start-PagerArchiveBackup -Wait
 Start-PagerArchiveBackup -Wait -Timeout (New-TimeSpan -Hours 2) -ErrorAction Stop
 ```
 
-`Get-PagerArchiveBackup` (`Get-PaBackup`) says how the server's backups are going, as **Administration → Backups** does: `State` is `ok`, `waiting` (none yet on a new install), `failed` (`Error` says why), `overdue` (no good backup for 36 hours) or `off` (no backup service). `Run` is what the backup service is doing now: `idle`, `queued` (asked for: it starts within a minute), `running`, or `off` (backups can't be asked for on this server). It also has the last good backup's time, night, size and how long its dumps and check took.
+`Get-PagerArchiveBackup` (`Get-PaBackup`) says how the server's backups are going, as **Administration → Archive → Backups** does: `State` is `ok`, `waiting` (none yet on a new install), `failed` (`Error` says why), `overdue` (no good backup for 36 hours) or `off` (no backup service). `Run` is what the backup service is doing now: `idle`, `queued` (asked for: it starts within a minute), `running`, or `off` (backups can't be asked for on this server). It also has the last good backup's time, night, size and how long its dumps and check took.
 
 `Start-PagerArchiveBackup` (`Start-PaBackup`) backs up now, as the browser's **Back up now** does: the same backup and check as the nightly one, kept with the nightly backups and replacing any made earlier that day. Use it before a change you might want to undo, such as an upgrade. It returns once the server has the request; `-Wait` waits until the backup and its check are done, with progress, and writes an error if it failed (`backup_failed`) or isn't done within `-Timeout` (default 30 minutes; `backup_timeout`, and the backup carries on). `-PassThru` outputs the state, and `-WhatIf` asks for nothing. One at a time: while a backup is asked for or running, from here or the browser, another is refused (`backup_queued`, `backup_running`), with since when.
 
@@ -232,7 +232,7 @@ Stop-PagerArchiveReparse
 Start-PagerArchiveReparse
 ```
 
-After an alias, template or profile change, the server re-parses the stored messages it affects in the background; a changed profile re-parses the whole archive, which takes hours on a large one (SPEC.md R23a-R23c). A restart or an upgrade carries it on from where it got to. These commands do what **Administration → Re-parse** does:
+After an alias, template or profile change, the server re-parses the stored messages it affects in the background; a changed profile re-parses the whole archive, which takes hours on a large one (SPEC.md R23a-R23c). A restart or an upgrade carries it on from where it got to. These commands do what **Administration → Archive → Re-parse** does:
 
 - `Get-PagerArchiveReparse` (`Get-PaReparse`) says how it's going: `State` is `idle` (`Done` and `Total` are then the last run's), `running`, `paused` or `stopped`; `Done` of `Total` and `Percent`; while it runs, `PerMinute` and `TimeLeft`; `StartedAt`, `ChangedAt` and `FinishedAt`; `Reasons` as codes (`profiles_changed`, `alias_added`, …); and `Waiting`, the changes waiting for the next one. Counts and codes only, never a page or a capcode.
 - `Suspend-PagerArchiveReparse` (`Suspend-PaReparse`) pauses it after the message in hand. It stays paused across a restart, until `Resume-PagerArchiveReparse` (`Resume-PaReparse`) carries it on from there.
@@ -251,7 +251,7 @@ Stop-PagerArchiveRedaction
 Start-PagerArchiveRedaction
 ```
 
-When the network profile's redaction rules change, the nightly run checks every stored message against them in the background, and writes each changed message's new text and its re-parse together; on a large archive that takes hours (SPEC.md R45a). A restart or an upgrade carries it on from where it got to. These commands do what **Administration → Retroactive redaction** does:
+When the network profile's redaction rules change, the nightly run checks every stored message against them in the background, and writes each changed message's new text and its re-parse together; on a large archive that takes hours (SPEC.md R45a). A restart or an upgrade carries it on from where it got to. These commands do what **Administration → Archive → Retroactive redaction** does:
 
 - `Get-PagerArchiveRedaction` (`Get-PaRedaction`) says how it's going: `State` is `idle` (`Done` and `Total` are then the last run's), `running`, `paused` or `stopped`; `Done` of `Total` (messages checked) and `Percent`; `Redacted`, the messages whose text it changed; while it runs, `PerMinute` and `TimeLeft`; `StartedAt`, `ChangedAt` and `FinishedAt`; `Reason` (`rules_changed` or `started_again`); and `Pending`, true while the rules in use aren't yet applied to every stored message. Counts and codes only, never a message, a rule or a capcode.
 - `Suspend-PagerArchiveRedaction` (`Suspend-PaRedaction`) pauses it after the message in hand. It stays paused across a restart and the nightly run, until `Resume-PagerArchiveRedaction` (`Resume-PaRedaction`) carries it on from there. Until then, the messages it hasn't reached keep what the rules remove.

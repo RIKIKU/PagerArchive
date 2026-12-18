@@ -8,9 +8,9 @@
 </script>
 
 {#if status.state === 'failed'}
-	<p class="alert" role="alert" data-testid="backup-alert">The last backup failed: {status.error}. {last} <a href="/admin/backups">Backups</a></p>
+	<p class="alert" role="alert" data-testid="backup-alert">The last backup failed: {status.error}. {last} <a href="/admin/archive#backups">Backups</a></p>
 {:else if status.state === 'overdue'}
-	<p class="alert" role="alert" data-testid="backup-alert">Backups are overdue: none has succeeded for more than 36 hours. {last} <a href="/admin/backups">Backups</a></p>
+	<p class="alert" role="alert" data-testid="backup-alert">Backups are overdue: none has succeeded for more than 36 hours. {last} <a href="/admin/archive#backups">Backups</a></p>
 {/if}
 
 <style>

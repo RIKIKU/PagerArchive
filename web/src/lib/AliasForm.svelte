@@ -113,9 +113,11 @@
 	.field label {
 		display: block;
 	}
+	/* R95g: the whole label is a target a finger can hit. */
 	.check {
 		display: inline-flex;
-		align-items: baseline;
+		align-items: center;
+		min-height: var(--target);
 		gap: var(--space-xs);
 		margin: var(--space-2xs) 0;
 	}

@@ -9,7 +9,7 @@
 </script>
 
 <div class="tipped" class:shrunk>
-	<a class="item alert" href="/admin/clients" aria-label={shrunk ? `${receivers} not receiving` : undefined}
+	<a class="item alert" href="/admin/server#clients" aria-label={shrunk ? `${receivers} not receiving` : undefined}
 		><Icon name="warning" /><span class="label" data-testid="not-receiving">{receivers} not receiving</span></a
 	>
 	{#if shrunk}<span class="tip" aria-hidden="true">No pages from {quiet === 1 ? 'a receiver' : 'some receivers'} for 30 minutes</span>{/if}
