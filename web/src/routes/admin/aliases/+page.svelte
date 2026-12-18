@@ -113,9 +113,9 @@
 											.map((o) => o.pattern)
 											.join(', ')}, ignoring case</span>{/if}
 							</td>
-							<td><span class="cell-label">Capcode or pattern:</span>{' '}<span class="mono">{a.pattern}</span></td>
-							<td><span class="cell-label">Template:</span>{' '}{a.template ?? 'None'}</td>
-							<td><span class="cell-label">Ignored:</span>{' '}{a.ignored ? 'Yes' : 'No'}</td>
+							<td data-label="Capcode or pattern"><span class="mono">{a.pattern}</span></td>
+							<td data-label="Template">{a.template ?? 'None'}</td>
+							<td data-label="Ignored">{a.ignored ? 'Yes' : 'No'}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -194,10 +194,6 @@
 		background: var(--warn-bg);
 		color: var(--warn-fg);
 	}
-	/* A desktop's columns say what each cell is. */
-	.cell-label {
-		display: none;
-	}
 	/* R95f: on a phone, each row is a card, as the message list's are: its
 	   name first, a whole target, then what the columns said, each beside
 	   its name. Nothing scrolls sideways (R95g). */
@@ -231,10 +227,12 @@
 			display: inline-flex;
 			align-items: center;
 			min-height: var(--target);
+			min-width: var(--target);
 			font-weight: var(--weight-strong);
 		}
-		.cell-label {
-			display: inline;
+		/* R95g: on a phone, each cell says what it is (not part of its text). */
+		td[data-label]::before {
+			content: attr(data-label) ':';
 			color: var(--muted);
 			margin-right: var(--space-xs);
 		}

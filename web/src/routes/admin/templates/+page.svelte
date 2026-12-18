@@ -95,21 +95,19 @@
 								<a href="/admin/templates/{t.id}">{t.name}</a>
 								{#if t.same_name_as?.length}<span class="tag warn">same name as {t.same_name_as.map((n) => `'${n}'`).join(', ')}, ignoring case</span>{/if}
 							</td>
-							<td><span class="cell-label">Icon:</span>{' '}{#if t.icon}<AgencyIcon src={t.icon} alt={t.agency} />{:else}<span class="none">None</span>{/if}</td>
-							<td><span class="cell-label">Agency:</span>{' '}{t.agency}</td>
-							<td>
-								<span class="cell-label">Colour:</span>{' '}
+							<td data-label="Icon">{#if t.icon}<AgencyIcon src={t.icon} alt={t.agency} />{:else}<span class="none">None</span>{/if}</td>
+							<td data-label="Agency">{t.agency}</td>
+							<td data-label="Colour">
 								{#if t.colour}<span class="swatch" style:background={t.colour} aria-hidden="true"></span>{t.colour}
 								{:else}<span class="none">None</span>{/if}
 							</td>
-							<td>
-								<span class="cell-label">Agency profile:</span>{' '}
+							<td data-label="Agency profile">
 								{#if t.agency_profile}
 									<span class="mono">{t.agency_profile}</span>
 									{#if profiles.length && !profiles.includes(t.agency_profile)}<span class="tag warn">not loaded: text only</span>{/if}
 								{:else}<span class="none">None (text only)</span>{/if}
 							</td>
-							<td class="count"><span class="cell-label">Aliases:</span>{' '}{t.aliases}</td>
+							<td class="count" data-label="Aliases">{t.aliases}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -191,10 +189,6 @@
 		background: var(--warn-bg);
 		color: var(--warn-fg);
 	}
-	/* A desktop's columns say what each cell is. */
-	.cell-label {
-		display: none;
-	}
 	/* R95f: on a phone, each row is a card, as the message list's are: its
 	   name first, a whole target, then what the columns said, each beside
 	   its name. Nothing scrolls sideways (R95g). */
@@ -228,10 +222,12 @@
 			display: inline-flex;
 			align-items: center;
 			min-height: var(--target);
+			min-width: var(--target);
 			font-weight: var(--weight-strong);
 		}
-		.cell-label {
-			display: inline;
+		/* R95g: on a phone, each cell says what it is (not part of its text). */
+		td[data-label]::before {
+			content: attr(data-label) ':';
 			color: var(--muted);
 			margin-right: var(--space-xs);
 		}

@@ -43,9 +43,8 @@
 			{#each rows as c (c.id)}
 				<tr>
 					<td class="name">{c.name} <span class="id">({c.id})</span></td>
-					<td class:warn={!c.receiving || c.clock_ahead}><span class="cell-label">Status:</span>{' '}<span data-testid="status-{c.id}">{status(c)}</span></td>
-					<td>
-						<span class="cell-label">Last page:</span>{' '}
+					<td class:warn={!c.receiving || c.clock_ahead} data-label="Status"><span data-testid="status-{c.id}">{status(c)}</span></td>
+					<td data-label="Last page">
 						{#if c.last_seen}<time datetime={isoAttr(c.last_seen)}>{dateTime(c.last_seen, meta?.time_zone ?? 'UTC')}</time>
 						{:else}Never{/if}
 					</td>
@@ -73,10 +72,6 @@
 	.warn {
 		color: var(--warn-fg);
 		font-weight: var(--weight-strong);
-	}
-	/* A desktop's columns say what each cell is. */
-	.cell-label {
-		display: none;
 	}
 	/* R95f: on a phone, each row is a card, as the message list's are: its
 	   name first, a whole target, then what the columns said, each beside
@@ -107,8 +102,9 @@
 		.name {
 			font-weight: var(--weight-strong);
 		}
-		.cell-label {
-			display: inline;
+		/* R95g: on a phone, each cell says what it is (not part of its text). */
+		td[data-label]::before {
+			content: attr(data-label) ':';
 			color: var(--muted);
 			margin-right: var(--space-xs);
 		}
