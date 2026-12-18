@@ -55,7 +55,7 @@ test('Administration shows whether the last backup worked', async ({ page, baseU
 		await page.screenshot({ path: test.info().outputPath('backup-failed.png') });
 		expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
 		await alert.getByRole('link', { name: 'Backups' }).click();
-		await expect(page).toHaveURL(/\/admin\/backups$/);
+		await expect(page).toHaveURL(/\/admin\/archive#backups$/);
 		await expect(page.getByTestId('backup-status')).toContainText('The last backup failed.');
 		expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
 	} else {
