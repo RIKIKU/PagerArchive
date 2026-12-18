@@ -838,7 +838,7 @@ test('A22 tap targets at 375 px', async ({ browser, request }) => {
 
 // WCAG 2.1 AA: axe-core on every view, light and dark, phone and desktop.
 // The alias view (R35e) is checked for an alias and for a capcode with none.
-const views = ['/', '/?q=SMOKE', '/capcodes', '/jobs/EX0000001', 'detail', 'alias', 'alias-request', '/capcodes/0999999', '/map', '/reports/capcode?capcode=0100001&from=2026-01-01&to=2026-12-31', '/admin', '/admin/clients', '/admin/users', 'admin-user', 'admin-tree-preview', '/admin/aliases', 'admin-alias', '/admin/templates', 'admin-template', '/admin/requests', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/integration-hosts', '/integrations', 'integration-form', 'selection', '/requests', '/sheet', '/account/profile', '/account/invite', '/tools', '/reports', '/account', '/albums', 'album', '/large-events', 'large-event', '/admin/large-events', '/notifications', '/admin/notifications', '/signin', '/signin?error=deactivated'];
+const views = ['/', '/?q=SMOKE', '/capcodes', '/jobs/EX0000001', 'detail', 'alias', 'alias-request', '/capcodes/0999999', '/map', '/reports/capcode?capcode=0100001&from=2026-01-01&to=2026-12-31', '/admin', '/admin/users', 'admin-user', 'admin-tree-preview', '/admin/aliases', 'admin-alias', '/admin/templates', 'admin-template', '/admin/requests', '/admin/notifications-and-events', '/admin/archive', '/admin/server', '/admin/noise', '/admin/features', '/integrations', 'integration-form', 'selection', '/requests', '/sheet', '/account/profile', '/account/invite', '/tools', '/reports', '/account', '/albums', 'album', '/large-events', 'large-event', '/notifications', '/signin', '/signin?error=deactivated'];
 for (const look of ['harbour', 'console'] as const) {
 	for (const scheme of ['light', 'dark'] as const) {
 		for (const width of [375, 1280]) {
@@ -1365,7 +1365,7 @@ test('R78 unknown capcodes: order, and the one-offs hidden', async ({ page, requ
 test('shortening retention asks to confirm the cut-off date', async ({ browser }) => {
 	const ctx = await signedIn(browser, 'admin');
 	const page = await ctx.newPage();
-	await page.goto('/admin/retention');
+	await page.goto('/admin/archive');
 	const days = page.getByLabel('Keep messages for (days)');
 	await expect(days).toHaveValue('3650');
 	await days.fill('730');
@@ -1392,7 +1392,7 @@ test('shortening retention asks to confirm the cut-off date', async ({ browser }
 test('admins see receivers that are not receiving', async ({ browser }) => {
 	const ctx = await signedIn(browser, 'admin');
 	const page = await ctx.newPage();
-	await page.goto('/admin/clients');
+	await page.goto('/admin/server');
 	await expect(page.getByTestId('status-quiet')).toHaveText('Not receiving');
 	await expect(page.getByTestId('status-e2e')).toHaveText('Receiving');
 	await expect(page.getByTestId('not-receiving')).toHaveText('1 receiver not receiving');
@@ -1578,7 +1578,7 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		const main = page.getByRole('navigation', { name: 'Main' });
 		await expect(main.getByRole('link', { name: 'Integrations' })).toBeVisible();
 		await expect(main.getByRole('link', { name: 'Admin' })).toHaveCount(0);
-		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/noise', '/admin/integration-hosts']) {
+		for (const path of ['/admin', '/admin/users', '/admin/users/1', '/admin/aliases', '/admin/aliases/1', '/admin/templates', '/admin/templates/1', '/admin/requests', '/admin/clients', '/admin/retention', '/admin/backups', '/admin/upgrades', '/admin/reparse', '/admin/redaction', '/admin/noise', '/admin/integration-hosts', '/admin/notifications-and-events', '/admin/archive', '/admin/server', '/admin/features']) {
 			await page.goto(path);
 			await expect(page.getByRole('alert'), path).toContainText('admins only');
 			await expect(page.locator('main'), path).not.toContainText(aName);
@@ -1593,25 +1593,20 @@ test('A41 Administration area', async ({ page, browser, request }) => {
 		await nav.getByRole('link', { name: 'Admin' }).click();
 		await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
 		const screens = admin.getByTestId('admin-screens');
-		await expect(screens.getByRole('link')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Upgrades', 'Re-parse', 'Retroactive redaction', 'Discarded noise', 'Integration addresses', 'Large event settings', 'Notification settings', 'Features']);
+		// R95: nine pages; three of them in sections, each listed with its own link.
+		await expect(screens.locator('a.page')).toHaveText(['Users', 'Aliases', 'Templates', 'Alias requests', 'Notifications and events', 'Archive', 'Server', 'Discarded noise', 'Features']);
 		for (const [link, heading] of [
 			['Users', 'Users'],
 			['Aliases', 'Aliases'],
 			['Templates', 'Templates'],
 			['Alias requests', 'Alias requests'],
-			['Receiving clients', 'Receiving clients'],
-			['Retention', 'Retention'],
-			['Backups', 'Backups'],
-			['Upgrades', 'Upgrades'],
-			['Re-parse', 'Re-parse'],
-			['Retroactive redaction', 'Retroactive redaction'],
+			['Notifications and events', 'Notifications and events'],
+			['Archive', 'Archive'],
+			['Server', 'Server'],
 			['Discarded noise', 'Discarded noise'],
-			['Integration addresses', 'Integration addresses'],
-			['Large event settings', 'Large event settings'],
-			['Notification settings', 'Notification settings'],
 			['Features', 'Features']
 		]) {
-			await screens.getByRole('link', { name: link }).click();
+			await screens.getByRole('link', { name: link, exact: true }).click();
 			await expect(admin.getByRole('heading', { level: 1 })).toHaveText(heading);
 			await expect(admin.getByRole('alert')).toHaveCount(0);
 			await admin.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Administration' }).click();
@@ -3363,7 +3358,7 @@ test('A68 side menu and breadcrumbs', async ({ browser, request }, info) => {
 		Tools: ['Print sheet', 'Unknown capcodes', 'Large events'],
 		Reports: ['Capcode report', 'Busiest capcodes', 'Busiest localities', "When it's busy", 'Event type mix', 'Job size', 'Long-running jobs', 'Appliance activity', 'Large events over time'],
 		Account: ['Profile', 'Notifications', 'Integrations', 'My requests', 'Invite someone'],
-		Administration: ['Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings', 'Notification settings']
+		Administration: ['Users', 'Aliases', 'Templates', 'Alias requests', 'Notifications and events', 'Archive', 'Server', 'Discarded noise', 'Features']
 	};
 	for (const role of ['user', 'admin'] as const) {
 		const page = await (await signedIn(browser, role, desk)).newPage();
@@ -3586,9 +3581,13 @@ test('A70 phones', async ({ browser, request }, info) => {
 			await bar.getByRole('button', { name: 'More' }).click();
 			const more = page.getByRole('dialog', { name: 'More' });
 			await expect(more).toBeVisible();
-			for (const there of ['Unknown capcodes', 'Large events', 'Capcode report', 'Profile', 'Notifications', 'Integrations', 'My requests', 'Invite someone']) await expect(more.getByRole('link', { name: there, exact: true }).or(more.getByRole('link', { name: new RegExp(`^${there},`) }))).toBeVisible();
-			for (const gone of ['Print sheet', 'Administration', 'Users', 'Aliases', 'Templates', 'Alias requests', 'Receiving clients', 'Retention', 'Backups', 'Integration addresses', 'Large event settings', 'Notification settings'])
-				await expect(more.getByRole('link', { name: gone })).toHaveCount(0);
+			for (const there of ['Unknown capcodes', 'Large events', 'Profile', 'Notifications', 'Integrations', 'My requests', 'Invite someone']) await expect(more.getByRole('link', { name: there, exact: true }).or(more.getByRole('link', { name: new RegExp(`^${there},`) }))).toBeVisible();
+			// R95e: Reports and, for an admin, Administration are there, folded
+			// (A225 opens them); the print sheet is still desktop only.
+			await expect(more.getByRole('button', { name: 'Reports', exact: true })).toHaveAttribute('aria-expanded', 'false');
+			await expect(more.getByRole('button', { name: 'Administration', exact: true })).toHaveCount(role === 'admin' ? 1 : 0);
+			for (const gone of ['Print sheet', 'Capcode report', 'Users', 'Aliases', 'Templates', 'Alias requests', 'Archive', 'Server'])
+				await expect(more.getByRole('link', { name: gone }).filter({ visible: true })).toHaveCount(0);
 			await page.screenshot({ path: info.outputPath(`a70-more-${role}.png`) });
 			expect(await axeOf(page), `${role}: axe with More open`).toEqual([]);
 			if (role === 'user') {
@@ -5376,20 +5375,23 @@ test('A85 large event settings in Administration', async ({ browser }) => {
 	const admin = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
 	await admin.goto('/admin');
 	await admin.getByTestId('admin-screens').getByRole('link', { name: 'Large event settings' }).click();
+	// R95: a section of Notifications and events, saved on its own.
+	await expect(admin).toHaveURL(/\/admin\/notifications-and-events#large-events$/);
+	const section = admin.getByTestId('section-large-events');
 	const field = admin.getByLabel('Emergency pages on one job that open a large event');
 	await expect(field).toHaveValue('20');
 	await field.fill('25');
-	await admin.getByRole('button', { name: 'Save' }).click();
+	await section.getByRole('button', { name: 'Save' }).click();
 	await expect(admin.getByRole('status').filter({ hasText: 'has 25 Emergency pages' })).toBeVisible();
 	await admin.reload();
 	await expect(admin.getByLabel('Emergency pages on one job that open a large event')).toHaveValue('25');
 	expect(await axeOf(admin), 'axe: large event settings').toEqual([]);
 	await admin.getByLabel('Emergency pages on one job that open a large event').fill('20');
-	await admin.getByRole('button', { name: 'Save' }).click();
+	await section.getByRole('button', { name: 'Save' }).click();
 	await expect(admin.getByRole('status').filter({ hasText: 'has 20 Emergency pages' })).toBeVisible();
 	// A user is refused.
 	const user = await (await signedIn(browser, 'user')).newPage();
-	await user.goto('/admin/large-events');
+	await user.goto('/admin/notifications-and-events');
 	await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
 });
 
@@ -5426,7 +5428,7 @@ test('Back up now on the Backups page', async ({ browser }) => {
 			const page = await (await signedIn(browser, 'admin', { viewport })).newPage();
 			const where = `${viewport.width}px`;
 			await page.goto('/admin');
-			await page.goto('/admin/backups');
+			await page.goto('/admin/archive');
 			const button = page.getByRole('button', { name: 'Back up now' });
 			const state = page.getByTestId('backup-now');
 			await expect(button, where).toBeEnabled();
@@ -5519,7 +5521,7 @@ test('R84h automatic upgrades in Administration', async ({ browser }, info) => {
 			await expect(page.getByTestId('upgrade-tag'), where).toHaveText('off');
 			await expect(page.getByTestId('upgrade-alert')).toHaveCount(0);
 			await page.getByTestId('admin-screens').getByRole('link', { name: 'Upgrades' }).click();
-			await expect(page).toHaveURL(/\/admin\/upgrades$/);
+			await expect(page).toHaveURL(/\/admin\/server#upgrades$/);
 			await expect(page.getByTestId('upgrade-status')).toContainText('Automatic upgrades are off.');
 			await expect(page.getByText('deploy/auto-upgrade/auto-upgrade.sh enable')).toBeVisible();
 			expect(await axeOf(page), `axe: upgrades, off, ${where}`).toEqual([]);
@@ -5565,7 +5567,7 @@ test('R84h automatic upgrades in Administration', async ({ browser }, info) => {
 		}
 		// Admins only.
 		const user = await (await signedIn(browser, 'user')).newPage();
-		await user.goto('/admin/upgrades');
+		await user.goto('/admin/server');
 		await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
 		await user.context().close();
 	} finally {
@@ -6789,7 +6791,7 @@ test('A123 re-parse controls in Administration', async ({ browser }, info) => {
 		await page.goto('/admin');
 		await expect(page.getByTestId('reparse-tag')).toHaveText(/running, \d+ %/, { timeout: 30_000 });
 		await page.getByTestId('admin-screens').getByRole('link', { name: 'Re-parse' }).click();
-		await expect(page).toHaveURL(/\/admin\/reparse$/);
+		await expect(page).toHaveURL(/\/admin\/archive#reparse$/);
 		const state = page.getByTestId('reparse-state');
 		const done = page.getByTestId('reparse-done');
 		await expect(state).toHaveText('Running');
@@ -6817,7 +6819,7 @@ test('A123 re-parse controls in Administration', async ({ browser }, info) => {
 		expect(await axeOf(page), 'axe: re-parse paused').toEqual([]);
 		await page.goto('/admin');
 		await expect(page.getByTestId('reparse-tag')).toHaveText('paused');
-		await page.goto('/admin/reparse');
+		await page.goto('/admin/archive');
 
 		// Resume: on to the end, and Idle with the run's numbers.
 		await controls.getByRole('button', { name: 'Resume' }).click();
@@ -6839,7 +6841,7 @@ test('A123 re-parse controls in Administration', async ({ browser }, info) => {
 		expect(await axeOf(page), 'axe: re-parse stopped, 375px').toEqual([]);
 		await page.goto('/admin');
 		await expect(page.getByTestId('reparse-tag')).toHaveText('stopped');
-		await page.goto('/admin/reparse');
+		await page.goto('/admin/archive');
 		await page.setViewportSize({ width: 1280, height: 900 });
 		await controls.getByRole('button', { name: 'Start again' }).click();
 		await expect(state).toHaveText('Running');
@@ -6934,7 +6936,7 @@ test('A124 retroactive redaction controls in Administration', async ({ browser }
 		await page.goto('/admin');
 		await expect(page.getByTestId('redaction-tag')).toHaveText(/running, \d+ %/, { timeout: 30_000 });
 		await page.getByTestId('admin-screens').getByRole('link', { name: 'Retroactive redaction' }).click();
-		await expect(page).toHaveURL(/\/admin\/redaction$/);
+		await expect(page).toHaveURL(/\/admin\/archive#redaction$/);
 		const state = page.getByTestId('redaction-state');
 		const done = page.getByTestId('redaction-done');
 		await expect(state).toHaveText('Running');
@@ -6962,7 +6964,7 @@ test('A124 retroactive redaction controls in Administration', async ({ browser }
 		expect(await axeOf(page), 'axe: redaction paused').toEqual([]);
 		await page.goto('/admin');
 		await expect(page.getByTestId('redaction-tag')).toHaveText('paused');
-		await page.goto('/admin/redaction');
+		await page.goto('/admin/archive');
 
 		// Resume: on to the end, and Idle with the run's numbers.
 		await controls.getByRole('button', { name: 'Resume' }).click();
@@ -6987,7 +6989,7 @@ test('A124 retroactive redaction controls in Administration', async ({ browser }
 		expect(await axeOf(page), 'axe: redaction stopped, 375px').toEqual([]);
 		await page.goto('/admin');
 		await expect(page.getByTestId('redaction-tag')).toHaveText('stopped');
-		await page.goto('/admin/redaction');
+		await page.goto('/admin/archive');
 		await page.setViewportSize({ width: 1280, height: 900 });
 		await controls.getByRole('button', { name: 'Start again' }).click();
 		await expect(state).toHaveText('Running');
@@ -7252,7 +7254,7 @@ test('A132 required fields say so, and each form checks itself', async ({ browse
 		await admin.goto('/admin/aliases');
 		await admin.getByRole('button', { name: 'Add alias' }).click();
 		await requiredRule(admin, 'a new alias');
-		for (const path of ['/admin/retention', '/admin/large-events', '/account/invite', '/reports/capcode', '/albums']) {
+		for (const path of ['/admin/archive', '/admin/notifications-and-events', '/account/invite', '/reports/capcode', '/albums']) {
 			await admin.goto(path);
 			await expect(admin.locator('main h1').first()).toBeVisible();
 			await expect(admin.locator('main form').first()).toBeVisible();
@@ -9324,7 +9326,7 @@ test('A212 notification settings in Administration', async ({ browser, request }
 	await admin.goto('/admin');
 	await admin.getByTestId('admin-screens').getByRole('link', { name: 'Notification settings' }).click();
 	const field = admin.getByLabel('Delay in minutes');
-	const save = admin.getByRole('button', { name: 'Save' });
+	const save = admin.getByTestId('section-notifications').getByRole('button', { name: 'Save' });
 	await expect(field).toHaveValue('1');
 	await field.fill('0');
 	await save.click();
@@ -9337,7 +9339,7 @@ test('A212 notification settings in Administration', async ({ browser, request }
 		await admin.goto('/notifications');
 		await expect(admin.getByText('Sent 5 minutes late on purpose.')).toBeVisible();
 	} finally {
-		await admin.goto('/admin/notifications');
+		await admin.goto('/admin/notifications-and-events');
 		await expect(field).not.toHaveValue('0');
 		await field.fill('1');
 		await save.click();
@@ -9440,7 +9442,7 @@ for (const width of [1280, 375]) {
 				await hasNotifications(admin, phone, 'an admin, everyone');
 				await hasNotifications(user, phone, 'a user, everyone');
 				await expect(onOff(user, 'Large events')).not.toBeChecked();
-				await user.goto('/admin/notifications');
+				await user.goto('/admin/notifications-and-events');
 				await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
 
 				await chooseAccess(admin, 'notifications', 'Notifications', 'Admins');
@@ -9510,7 +9512,8 @@ test('A220 who sees a feature, in each of its four states', async ({ browser, re
 				await expect(admin.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Notification settings' })).toHaveCount(0);
 			} else {
 				await admin.goto('/admin/notifications');
-				await expect(admin.getByRole('heading', { level: 1, name: 'Notification settings' })).toBeVisible();
+				await expect(admin).toHaveURL(/\/admin\/notifications-and-events#notifications$/);
+				await expect(admin.getByRole('heading', { level: 2, name: 'Notification settings' })).toBeVisible();
 			}
 			await admin.goto('/admin/features');
 		}
@@ -9587,4 +9590,453 @@ for (const width of [1280, 375]) {
 			await admin.context().close();
 		});
 	}
+}
+
+// R95: Administration in fewer pages, and on phones (owner, 2026-12-17; ADR 0071).
+
+/** The d of each path in an icon's markup, to tell icons apart. */
+const iconPaths = (svg: string) => [...svg.matchAll(/ d="([^"]+)"/g)].map((m) => m[1]);
+
+/** R95g: what on page scrolls sideways at a phone's width, and which of its
+ * targets are smaller than --target (44 px) either way: links, buttons,
+ * fields, and a checkbox's or radio's label. A link inside a sentence is
+ * the sentence's (WCAG 2.5.8's inline exception). */
+async function phoneProblems(page: Page) {
+	return page.evaluate(() => {
+		const probe = document.createElement('div');
+		probe.style.height = 'var(--target)';
+		document.body.append(probe);
+		const target = probe.getBoundingClientRect().height;
+		probe.remove();
+		const out: string[] = [];
+		const wide = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+		if (wide > 0) out.push(`the page scrolls ${wide} px sideways`);
+		const main = document.querySelector('main')!;
+		for (const el of main.querySelectorAll<HTMLElement>('*')) {
+			const s = getComputedStyle(el);
+			if ((s.overflowX === 'auto' || s.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1) out.push(`${el.tagName.toLowerCase()}.${el.className} scrolls ${el.scrollWidth - el.clientWidth} px sideways`);
+		}
+		const name = (el: Element) => (el.getAttribute('aria-label') || el.textContent || el.id || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+		const controls = main.querySelectorAll<HTMLElement>(
+			'a[href], button, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), label:has(input[type="checkbox"]), label:has(input[type="radio"]), summary'
+		);
+		for (const el of controls) {
+			if (el.closest('[hidden], [inert]')) continue;
+			const r = el.getBoundingClientRect();
+			if (r.width === 0 && r.height === 0) continue;
+			if (el.tagName === 'A' && getComputedStyle(el).display === 'inline') {
+				const block = el.closest('p, li, dd, td, div');
+				if (block && (block.textContent ?? '').trim().length > (el.textContent ?? '').trim().length) continue;
+			}
+			if (r.height < target - 0.5 || r.width < target - 0.5) out.push(`${el.tagName.toLowerCase()} "${name(el)}" is ${Math.round(r.width)}x${Math.round(r.height)} px`);
+			if (r.right > document.documentElement.clientWidth + 0.5) out.push(`${el.tagName.toLowerCase()} "${name(el)}" ends off the screen`);
+		}
+		return out;
+	});
+}
+
+// A221. Administration's pages and their sections (R95, R95a, R95b).
+test('A221 Administration in nine pages, three of them in sections', async ({ browser, request }) => {
+	await notificationsFor(request, 'everyone');
+	const { icons } = await import('../src/lib/icons.ts');
+	const admin = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
+	const pages: [string, string, [string, string, keyof typeof icons][]][] = [
+		[
+			'Notifications and events',
+			'/admin/notifications-and-events',
+			[
+				['notifications', 'Notification settings', 'notifications'],
+				['large-events', 'Large event settings', 'largeevents']
+			]
+		],
+		[
+			'Archive',
+			'/admin/archive',
+			[
+				['retention', 'Retention', 'retention'],
+				['backups', 'Backups', 'backups'],
+				['reparse', 'Re-parse', 'reparse'],
+				['redaction', 'Retroactive redaction', 'redaction']
+			]
+		],
+		[
+			'Server',
+			'/admin/server',
+			[
+				['clients', 'Receiving clients', 'clients'],
+				['upgrades', 'Upgrades', 'upgrades'],
+				['integration-hosts', 'Integration addresses', 'hosts']
+			]
+		]
+	];
+	try {
+		// The menu: nine pages, people and content first, each with its own icon.
+		await admin.goto('/admin');
+		const nav = admin.getByRole('navigation', { name: 'Main' });
+		await expect(nav.locator('#menu-admin a.item')).toHaveText(['Users', 'Aliases', 'Templates', /^Alias requests/, 'Notifications and events', 'Archive', 'Server', 'Discarded noise', 'Features']);
+		for (const [label, icon] of [
+			['Notifications and events', 'eventsettings'],
+			['Archive', 'archive'],
+			['Server', 'server']
+		] as const) {
+			const d = await nav.getByRole('link', { name: label, exact: true }).locator('svg path').evaluateAll((ps) => ps.map((p) => p.getAttribute('d')));
+			expect(d, `${label}'s icon`).toEqual(iconPaths(icons[icon]));
+		}
+		const screens = admin.getByTestId('admin-screens');
+		for (const [title, href, sections] of pages) {
+			// The start page lists each page's sections, each with its icon.
+			const listed = admin.getByTestId(`sections-${href}`).getByRole('link');
+			await expect(listed, title).toHaveText(sections.map((s) => s[1]));
+			for (const [i, [id, , icon]] of sections.entries()) {
+				await expect(listed.nth(i)).toHaveAttribute('href', `${href}#${id}`);
+				expect(await listed.nth(i).locator('svg path').evaluateAll((ps) => ps.map((p) => p.getAttribute('d'))), `${id}'s icon on the start page`).toEqual(iconPaths(icons[icon]));
+			}
+			// The page: its sections in order, each heading with its old menu icon.
+			await screens.getByRole('link', { name: title, exact: true }).click();
+			await expect(admin).toHaveURL(new RegExp(`${href}$`));
+			await expect(admin.getByRole('heading', { level: 1 })).toHaveText(title);
+			await expect(admin.locator('main section.admin-section > h2')).toHaveText(sections.map((s) => s[1]));
+			for (const [id, label, icon] of sections) {
+				const h = admin.getByRole('heading', { level: 2, name: label, exact: true });
+				expect(await h.locator('svg path').evaluateAll((ps) => ps.map((p) => p.getAttribute('d'))), `${label}'s heading icon`).toEqual(iconPaths(icons[icon]));
+				await expect(admin.getByRole('region', { name: label, exact: true })).toHaveAttribute('id', id);
+			}
+			expect(await crumbsOf(admin)).toEqual([
+				{ label: 'Administration', href: '/admin' },
+				{ label: title, href: null }
+			]);
+			await admin.goto('/admin');
+		}
+		// A section's link on the start page lands on it, below the top bar.
+		for (const [, href, sections] of pages) {
+			for (const [id, label] of sections) {
+				await admin.goto('/admin');
+				await admin.getByTestId(`sections-${href}`).getByRole('link', { name: label, exact: true }).click();
+				await expect(admin).toHaveURL(new RegExp(`${href}#${id}$`));
+				const h = admin.getByRole('heading', { level: 2, name: label, exact: true });
+				await expect(h).toBeInViewport({ ratio: 1 });
+				const [bar, top] = await Promise.all([admin.locator('header.top').boundingBox(), h.boundingBox()]);
+				expect(top!.y, `${label}: below the top bar`).toBeGreaterThanOrEqual(bar!.y + bar!.height - 1);
+			}
+		}
+	} finally {
+		await notificationsFor(request, 'admins');
+	}
+	await admin.context().close();
+});
+
+// A222. Each section saves on its own, and live sections ask only for their
+// own status, as often as their pages did (R95a).
+test('A222 each section saves on its own', async ({ browser, request }) => {
+	test.setTimeout(90_000);
+	await notificationsFor(request, 'everyone');
+	const admin = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
+	const delayNow = async () => (await (await request.get(`${URL}/api/v1/admin/notifications`, { headers: asRole('admin') })).json()).delay_minutes;
+	const pagesNow = async () => (await (await request.get(`${URL}/api/v1/admin/large-events`, { headers: asRole('admin') })).json()).job_pages;
+	const sent: string[] = [];
+	admin.on('request', (r) => {
+		if (r.method() !== 'GET' && r.url().includes('/api/v1/admin/')) sent.push(`${r.method()} ${new globalThis.URL(r.url()).pathname}`);
+	});
+	try {
+		await admin.goto('/admin/notifications-and-events');
+		const notify = admin.getByTestId('section-notifications');
+		const events = admin.getByTestId('section-large-events');
+		const delay = notify.getByLabel('Delay in minutes');
+		const pages = events.getByLabel('Emergency pages on one job that open a large event');
+		await expect(delay).toHaveValue('1');
+		await expect(pages).toHaveValue('20');
+		// Typed in one, saved in the other: only the other is sent, and the
+		// first keeps what was typed, unsaved.
+		await delay.fill('7');
+		await pages.fill('30');
+		await events.getByRole('button', { name: 'Save' }).click();
+		await expect(events.getByRole('status')).toHaveText('Saved: a job opens a large event when it has 30 Emergency pages.');
+		expect(sent).toEqual(['PUT /api/v1/admin/large-events']);
+		await expect(delay).toHaveValue('7');
+		await expect(notify.getByRole('button', { name: 'Save' })).toBeEnabled();
+		expect(await delayNow()).toBe(1);
+		// And the other way about.
+		sent.length = 0;
+		await pages.fill('40');
+		await notify.getByRole('button', { name: 'Save' }).click();
+		await expect(notify.getByRole('status')).toHaveText('Saved: notifications are sent 7 minutes after the page.');
+		expect(sent).toEqual(['PUT /api/v1/admin/notifications']);
+		await expect(pages).toHaveValue('40');
+		await expect(events.getByRole('status')).toHaveText('Saved: a job opens a large event when it has 30 Emergency pages.');
+		expect(await pagesNow()).toBe(30);
+		// One section refused leaves the other's saved word alone.
+		await pages.fill('1');
+		await events.getByRole('button', { name: 'Save' }).click();
+		await expect(pages).toHaveAttribute('aria-invalid', 'true');
+		await expect(delay).not.toHaveAttribute('aria-invalid', 'true');
+		await expect(notify.getByRole('status')).toHaveText('Saved: notifications are sent 7 minutes after the page.');
+
+		// Archive and Server: each live section asks for its own status, no
+		// more often than its page did.
+		for (const [path, statuses] of [
+			['/admin/archive', ['/api/v1/admin/retention', '/api/v1/admin/backup', '/api/v1/admin/reparse', '/api/v1/admin/redaction']],
+			['/admin/server', ['/api/v1/admin/clients', '/api/v1/admin/auto-upgrade', '/api/v1/admin/integration-hosts']]
+		] as const) {
+			const asked: string[] = [];
+			const count = (r: import('@playwright/test').Request) => asked.push(new globalThis.URL(r.url()).pathname);
+			admin.on('request', count);
+			await admin.goto(path);
+			await admin.waitForTimeout(12_000);
+			admin.off('request', count);
+			const times = (p: string) => asked.filter((a) => a === p).length;
+			for (const p of statuses) expect(times(p), `${path}: ${p} asked for`).toBeGreaterThanOrEqual(1);
+			// Re-parse and redaction ask every 10 s while idle; backups only
+			// while one runs; clients every 30 s, beside the menu's minute.
+			if (path === '/admin/archive') {
+				expect(times('/api/v1/admin/reparse'), 're-parse').toBeLessThanOrEqual(2);
+				expect(times('/api/v1/admin/redaction'), 'redaction').toBeLessThanOrEqual(2);
+				expect(times('/api/v1/admin/backup'), 'backups').toBe(1);
+				expect(times('/api/v1/admin/retention'), 'retention').toBe(1);
+			} else {
+				expect(times('/api/v1/admin/clients'), 'clients: the section and the menu').toBeLessThanOrEqual(2);
+				expect(times('/api/v1/admin/auto-upgrade'), 'upgrades').toBe(1);
+			}
+		}
+	} finally {
+		await request.put(`${URL}/api/v1/admin/notifications`, { headers: asRole('admin'), data: { delay_minutes: 1 } });
+		await request.put(`${URL}/api/v1/admin/large-events`, { headers: asRole('admin'), data: { job_pages: 20 } });
+		await notificationsFor(request, 'admins');
+	}
+	await admin.context().close();
+});
+
+// A223. Every old address lands on its section, from a bookmark or a link
+// (R95d), so a bookmark never breaks.
+test('A223 old admin addresses land on their sections', async ({ browser, request }) => {
+	test.setTimeout(90_000);
+	await notificationsFor(request, 'everyone');
+	try {
+		for (const width of [1280, 375]) {
+			const admin = await (await signedIn(browser, 'admin', { viewport: { width, height: 800 } })).newPage();
+			for (const [old, href, label] of [
+				['/admin/notifications', '/admin/notifications-and-events#notifications', 'Notification settings'],
+				['/admin/large-events', '/admin/notifications-and-events#large-events', 'Large event settings'],
+				['/admin/retention', '/admin/archive#retention', 'Retention'],
+				['/admin/backups', '/admin/archive#backups', 'Backups'],
+				['/admin/reparse', '/admin/archive#reparse', 'Re-parse'],
+				['/admin/redaction', '/admin/archive#redaction', 'Retroactive redaction'],
+				['/admin/clients', '/admin/server#clients', 'Receiving clients'],
+				['/admin/upgrades', '/admin/server#upgrades', 'Upgrades'],
+				['/admin/integration-hosts', '/admin/server#integration-hosts', 'Integration addresses']
+			]) {
+				const where = `${old}, ${width} px`;
+				await admin.goto(old);
+				await expect(admin, where).toHaveURL(new RegExp(`${href}$`));
+				const h = admin.getByRole('heading', { level: 2, name: label, exact: true });
+				// Once the sections above it have filled in, it's still on screen.
+				await admin.waitForTimeout(1500);
+				await expect(h, where).toBeInViewport({ ratio: 1 });
+				// In the app, from the start page's link to the old address too.
+				await admin.goto('/admin');
+				await expect(admin.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
+				await admin.evaluate((o) => {
+					const a = document.createElement('a');
+					a.href = o;
+					a.textContent = 'old link';
+					a.id = 'old-link';
+					document.querySelector('main')!.prepend(a);
+				}, old);
+				await admin.locator('#old-link').click();
+				await expect(admin, `${where}, in the app`).toHaveURL(new RegExp(`${href}$`));
+				await expect(h, `${where}, in the app`).toBeVisible();
+			}
+			await admin.context().close();
+		}
+	} finally {
+		await notificationsFor(request, 'admins');
+	}
+});
+
+// A224. Notification settings follows the Features setting (R95c, R94b).
+test('A224 notification settings only while notifications are open', async ({ browser, request }) => {
+	const admin = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
+	try {
+		for (const access of ['off', 'admins', 'testers', 'everyone'] as const) {
+			await notificationsFor(request, access);
+			const open = access !== 'off'; // admins always count among testers (R94c)
+			await admin.goto('/admin/notifications-and-events');
+			await expect(admin.getByRole('heading', { level: 1 })).toHaveText('Notifications and events');
+			await expect(admin.getByRole('heading', { level: 2, name: 'Large event settings' })).toBeVisible();
+			await expect(admin.getByLabel('Emergency pages on one job that open a large event')).toBeVisible();
+			await expect(admin.getByRole('heading', { level: 2, name: 'Notification settings' }), access).toHaveCount(open ? 1 : 0);
+			if (!open) {
+				// No trace: but the page's own name, the owner's.
+				const text = (await admin.locator('main').innerText()).replace('Notifications and events', '');
+				expect(text, access).not.toMatch(/notification|delay/i);
+				expect(await admin.locator('#notifications').count()).toBe(0);
+				await admin.goto('/admin');
+				await expect(admin.getByTestId('sections-/admin/notifications-and-events').getByRole('link')).toHaveText(['Large event settings']);
+				expect(await wholePage(admin, '/admin/notifications'), 'the old address').toEqual(await wholePage(admin, '/there-is-no-such-page'));
+			} else {
+				await expect(admin.getByLabel('Delay in minutes')).toBeVisible();
+			}
+		}
+		// The section's API routes stay as they were: not there at Off.
+		await notificationsFor(request, 'off');
+		expect((await request.get(`${URL}/api/v1/admin/notifications`, { headers: asRole('admin') })).status()).toBe(404);
+	} finally {
+		await notificationsFor(request, 'admins');
+	}
+	await admin.context().close();
+});
+
+// A225. On a phone, More's Reports and Administration fold (R95e).
+test('A225 More folds Reports and Administration on a phone', async ({ browser }) => {
+	const phone = await (await signedIn(browser, 'admin', { viewport: { width: 375, height: 740 }, hasTouch: true })).newPage();
+	const bar = phone.getByRole('navigation', { name: 'Main' });
+	const more = phone.getByRole('dialog', { name: 'More' });
+	const head = (g: string) => more.getByRole('button', { name: g, exact: true });
+	const openMore = async () => {
+		await bar.getByRole('button', { name: /^More/ }).click();
+		await expect(more).toBeVisible();
+	};
+	const closeMore = () => more.getByRole('button', { name: 'Close' }).click();
+	// At first: both closed, no count beside them, their pages hidden; the rest open.
+	await phone.goto('/');
+	await waitLive(phone);
+	await openMore();
+	for (const g of ['Reports', 'Administration']) {
+		await expect(head(g), g).toHaveAttribute('aria-expanded', 'false');
+		await expect(head(g).locator('.count, .dot'), `${g}: no count`).toHaveCount(0);
+		expect((await head(g).innerText()).trim(), `${g}: its name only`).toBe(g);
+	}
+	await expect(more.getByRole('link', { name: 'Capcode report' })).toBeHidden();
+	await expect(more.getByRole('link', { name: 'Users', exact: true })).toBeHidden();
+	await expect(more.getByRole('link', { name: 'Unknown capcodes' })).toBeVisible();
+	for (const g of ['Reports', 'Administration']) {
+		const box = (await head(g).boundingBox())!;
+		expect(Math.min(box.width, box.height), `${g}: a whole target`).toBeGreaterThanOrEqual(await tapTarget(phone));
+	}
+	expect(await axeOf(phone), 'axe: More, folded').toEqual([]);
+	// Opened: its pages, and it stays open on this phone.
+	await head('Administration').click();
+	await expect(head('Administration')).toHaveAttribute('aria-expanded', 'true');
+	await expect(more.getByRole('link', { name: 'Archive', exact: true })).toBeVisible();
+	expect(await axeOf(phone), 'axe: More, Administration open').toEqual([]);
+	await closeMore();
+	await openMore();
+	await expect(head('Administration'), 'reopened').toHaveAttribute('aria-expanded', 'true');
+	await phone.reload();
+	await openMore();
+	await expect(head('Administration'), 'after a reload').toHaveAttribute('aria-expanded', 'true');
+	await expect(head('Reports')).toHaveAttribute('aria-expanded', 'false');
+	// Closed again: kept closed...
+	await head('Administration').click();
+	await expect(more.getByRole('link', { name: 'Archive', exact: true })).toBeHidden();
+	await closeMore();
+	await phone.reload();
+	await openMore();
+	await expect(head('Administration')).toHaveAttribute('aria-expanded', 'false');
+	// ...but the group holding the page opens.
+	await more.getByRole('link', { name: 'Unknown capcodes' }).click();
+	await phone.goto('/admin/archive');
+	await openMore();
+	await expect(head('Administration'), 'on an admin page').toHaveAttribute('aria-expanded', 'true');
+	await expect(more.getByRole('link', { name: 'Archive', exact: true })).toHaveAttribute('aria-current', 'page');
+	await expect(head('Reports')).toHaveAttribute('aria-expanded', 'false');
+	await closeMore();
+	await phone.goto('/reports/busiest');
+	await openMore();
+	await expect(head('Reports'), 'on a report').toHaveAttribute('aria-expanded', 'true');
+	await expect(head('Administration'), 'kept closed elsewhere').toHaveAttribute('aria-expanded', 'false');
+	await closeMore();
+	// What's wrong is on the page itself, never only in a folded group (R95e):
+	// the quiet receiver (scripts/e2e.sh) on Administration's start page and
+	// on Server.
+	await phone.goto('/admin');
+	await expect(phone.getByTestId('sections-/admin/server').getByText('1 not receiving')).toBeVisible();
+	await phone.goto('/admin/server');
+	await expect(phone.getByTestId('status-quiet')).toHaveText('Not receiving');
+	await phone.context().close();
+
+	// The desktop's side menu is as it was: Administration closed and Reports
+	// open to begin with, whatever the phone chose, headings that link to the
+	// group's start page, and no count lost.
+	const desk = await (await signedIn(browser, 'admin', { viewport: { width: 1280, height: 900 } })).newPage();
+	await desk.addInitScript(() => localStorage.setItem('more-menu', JSON.stringify({ admin: true, reports: false })));
+	await desk.goto('/');
+	await waitLive(desk);
+	const nav = desk.getByRole('navigation', { name: 'Main' });
+	await expect(nav.getByRole('button', { name: 'Administration: show its pages' })).toHaveAttribute('aria-expanded', 'false');
+	await expect(nav.getByRole('button', { name: 'Reports: hide its pages' })).toHaveAttribute('aria-expanded', 'true');
+	await expect(nav.getByRole('link', { name: 'Capcode report' })).toBeVisible();
+	await expect(nav.getByRole('link', { name: /^Administration/ })).toHaveAttribute('href', '/admin');
+	await expect(nav.getByRole('link', { name: /^Reports/ })).toHaveAttribute('href', '/reports');
+	await expect(nav.getByRole('button', { name: 'Administration', exact: true })).toHaveCount(0);
+	await desk.context().close();
+});
+
+// A226. Every admin page on a phone (R95f, R95g): at 375 px, nothing scrolls
+// sideways and every target is at least 44 px, light and dark.
+for (const colorScheme of ['light', 'dark'] as const) {
+	test(`A226 every admin page on a phone, ${colorScheme}`, async ({ browser, request }) => {
+		test.setTimeout(240_000);
+		await notificationsFor(request, 'everyone');
+		await post(request, '0100001', `@@${uniqueJob()} A226 PHONE CHECK @ 12 FICTION ST, MADEUPTON #STN1`);
+		const aliasID = (await (await request.get(`${URL}/api/v1/messages?capcode=0100001`, { headers: asRole('user') })).json()).messages[0].alias_id;
+		const users = await (await request.get(`${URL}/api/v1/admin/users`, { headers: asRole('admin') })).json();
+		const userID = users.find((u: { email: string }) => u.email === 'user@example.test').id;
+		const templates = await (await request.get(`${URL}/api/v1/admin/templates`, { headers: asRole('admin') })).json();
+		const templateID = templates.find((t: { name: string }) => t.name === 'Example Fire').id;
+		// A waiting alias request, so the review list has one.
+		const pattern = `0499${colorScheme === 'light' ? 7 : 8}${['chromium', 'firefox', 'webkit'].indexOf(test.info().project.name) + 1}0`;
+		const made = await request.post(`${URL}/api/v1/alias-requests`, { headers: asRole('user'), data: { kind: 'add', pattern, name: `Phone ${pattern}`, note: 'A226' } });
+		expect(made.status()).toBe(201);
+		const reqID = (await made.json()).id;
+		const phone = await (await signedIn(browser, 'admin', { viewport: { width: 375, height: 800 }, colorScheme, hasTouch: true })).newPage();
+		const problems: Record<string, string[]> = {};
+		const check = async (where: string) => {
+			await expect(phone.locator('main h1').first(), where).toBeVisible();
+			await phone.waitForTimeout(500);
+			const p = await phoneProblems(phone);
+			// R95f: the wide lists are cards on a phone, not a squeezed table.
+			for (const id of ['alias-table', 'template-table', 'client-table']) {
+				const table = phone.getByTestId(id);
+				if ((await table.count()) && (await table.locator('thead').boundingBox())!.height > 2) p.push(`${id} is still a table with its column headings`);
+			}
+			if (p.length) problems[where] = p;
+		};
+		try {
+			for (const path of [
+				'/admin',
+				'/admin/users',
+				`/admin/users/${userID}`,
+				`/admin/users/${userID}/deactivate-tree`,
+				'/admin/aliases',
+				`/admin/aliases/${aliasID}`,
+				'/admin/templates',
+				`/admin/templates/${templateID}`,
+				'/admin/requests',
+				'/admin/notifications-and-events',
+				'/admin/archive',
+				'/admin/server',
+				'/admin/noise',
+				'/admin/features'
+			]) {
+				await phone.goto(path);
+				if (path.startsWith('/admin/users/')) await expect(phone.getByTestId('tree-person').first()).toBeVisible();
+				if (path === '/admin/requests') await expect(phone.getByTestId('review-list')).toContainText(`Phone ${pattern}`);
+				if (path === '/admin/server') await expect(phone.getByTestId('status-quiet')).toBeVisible();
+				await check(path);
+			}
+			// The forms that add an alias or a template (an alias's and a
+			// template's own pages, above, are their edit forms), on a phone.
+			await phone.goto('/admin/aliases');
+			await phone.getByRole('button', { name: 'Add alias' }).click();
+			await check('/admin/aliases, Add alias');
+			await phone.goto('/admin/templates');
+			await phone.getByRole('button', { name: 'Add template' }).click();
+			await check('/admin/templates, Add template');
+			expect(problems).toEqual({});
+		} finally {
+			await request.post(`${URL}/api/v1/admin/alias-requests/${reqID}/reject`, { headers: asRole('admin'), data: { feedback: 'A226 done' } });
+			await notificationsFor(request, 'admins');
+		}
+		await phone.context().close();
+	});
 }

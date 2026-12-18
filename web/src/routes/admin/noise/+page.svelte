@@ -150,6 +150,7 @@
 	.check {
 		display: flex;
 		align-items: center;
+		min-height: var(--target);
 		gap: var(--space-xs);
 		margin-bottom: var(--space-sm);
 	}

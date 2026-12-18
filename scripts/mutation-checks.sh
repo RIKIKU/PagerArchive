@@ -232,7 +232,7 @@ if [ -d "$src/web/node_modules" ] && command -v docker >/dev/null; then
 		'href="/favicon.svg"' 'href="favicon.svg"'
 	# Who notifications are for (R93h), and features being tried out (R94).
 	mutate "features: the menu shows a feature to anybody" web/src/lib/nav.ts 'e2e:A215|A220 who' \
-		'!e.feature || features.includes(e.feature)' 'true'
+		'!x.feature || features.includes(x.feature)' 'true'
 	mutate "features: a hidden feature's page says it's there" web/src/lib/features.ts 'e2e:A215|A220 who' \
 		"if (e instanceof ApiError && e.status === 404) error(404, 'Not Found');" ''
 	mutate "features: Administration lists a hidden feature's settings" web/src/routes/admin/+page.svelte 'e2e:A220 who' \
@@ -247,6 +247,20 @@ if [ -d "$src/web/node_modules" ] && command -v docker >/dev/null; then
 		'.then(() => received(n.receipt))' ''
 	mutate "notify: the receipt is handed back with the cookie" web/src/service-worker/index.ts 'e2e:A212 the service worker' \
 		"credentials: 'omit'" "credentials: 'include'"
+	# Administration in fewer pages, and on phones (R95, ADR 0071).
+	mutate "admin: saving one section sends another's too" web/src/lib/admin/LargeEventSettings.svelte 'e2e:A222 each section' \
+		'const s = await api.setLargeEventSettings(pages);' 'const s = await api.setLargeEventSettings(pages);
+			await api.setNotificationSettings({ delay_minutes: 1 }).catch(() => {});'
+	mutate "admin: the notification settings section shown while it's closed to them" web/src/routes/admin/notifications-and-events/+page.ts 'e2e:A224 notification settings' \
+		'return { notifications: null };' 'return { notifications: { failed: (e as Error).message } };'
+	mutate "admin: More's folding groups start open" web/src/lib/frame.ts 'e2e:A225 More folds' \
+		'(g.folds ? { ...g, closed: true } : g)' 'g'
+	mutate "admin: More doesn't open the current page's group" web/src/routes/+layout.svelte 'e2e:A225 More folds' \
+		'current={bottomCurrent(path, home, mapHref)}' 'current={home}'
+	mutate "admin: More forgets what was opened" web/src/lib/menu.svelte.ts 'e2e:A225 More folds' \
+		'localStorage.setItem(MORE_KEY, JSON.stringify(moreOpen));' ''
+	mutate "admin: an old address doesn't go to its section" web/src/lib/nav.ts 'e2e:A223 old admin' \
+		'`${page.href}#${s.id}`' 'page.href'
 else
 	echo "=== the browser mutations skipped: no web/node_modules or no Docker"
 fi

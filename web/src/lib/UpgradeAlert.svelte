@@ -18,14 +18,14 @@
 		{:else}
 			The automatic upgrade to {f.to} failed: {f.reason}. Rolling back failed too: {f.rollback_error}. It needs you on the server.
 		{/if}
-		<a href="/admin/upgrades">Upgrades</a>
+		<a href="/admin/server#upgrades">Upgrades</a>
 	</p>
 {:else if status.state === 'stopped'}
-	<p class="alert" role="alert" data-testid="upgrade-alert">An automatic upgrade stopped part way, and needs you on the server. <a href="/admin/upgrades">Upgrades</a></p>
+	<p class="alert" role="alert" data-testid="upgrade-alert">An automatic upgrade stopped part way, and needs you on the server. <a href="/admin/server#upgrades">Upgrades</a></p>
 {:else if status.state === 'stale'}
 	<p class="alert" role="alert" data-testid="upgrade-alert">
 		Automatic upgrades haven't checked for a release for more than 3 hours{status.last_check_at ? `: the last check was ${dateTime(status.last_check_at, tz)}` : ''}. Is their timer running?
-		<a href="/admin/upgrades">Upgrades</a>
+		<a href="/admin/server#upgrades">Upgrades</a>
 	</p>
 {/if}
 

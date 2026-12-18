@@ -15,6 +15,20 @@ export interface Entry {
 	desktopOnly?: boolean;
 	/** R94: behind a feature being tried out: only for those it's open to; nobody else is told of it. */
 	feature?: FeatureKey;
+	/** R95: a page of sections, each once a page of its own, in order. */
+	sections?: Section[];
+}
+
+/** R95a: a section of an admin page: what was a page of its own, at
+ * `${page}#${id}`, its heading with the icon its menu entry had. */
+export interface Section {
+	id: string;
+	label: string;
+	icon: IconName;
+	/** The address it had as a page of its own, which now goes here (R95d). */
+	old: string;
+	/** R94: there only for those the feature is open to (R95c). */
+	feature?: FeatureKey;
 }
 
 export interface Group {
@@ -93,20 +107,48 @@ export const groups: Group[] = [
 		href: '/admin',
 		adminOnly: true,
 		entries: [
-			{ href: '/admin/users', label: 'Users', icon: 'users', desktopOnly: true, text: 'Users and their integrations, roles, deactivation and unused invitations.' },
-			{ href: '/admin/aliases', label: 'Aliases', icon: 'aliases', desktopOnly: true, text: 'Add, edit and delete aliases, see their history, and export them as a CSV.' },
-			{ href: '/admin/templates', label: 'Templates', icon: 'templates', desktopOnly: true, text: 'Add, edit and delete templates: agency, icon, colour and agency profile.' },
-			{ href: '/admin/requests', label: 'Alias requests', icon: 'waiting', desktopOnly: true, text: 'Requests from users for new aliases, changes and deletions, to approve or reject.' },
-			{ href: '/admin/clients', label: 'Receiving clients', icon: 'clients', desktopOnly: true, text: 'Which receivers are sending pages, and which have gone quiet.' },
-			{ href: '/admin/retention', label: 'Retention', icon: 'retention', desktopOnly: true, text: 'How long messages are kept, and the nightly clean-up.' },
-			{ href: '/admin/backups', label: 'Backups', icon: 'backups', desktopOnly: true, text: 'Whether the nightly backups are working, and the last good one.' },
-			{ href: '/admin/upgrades', label: 'Upgrades', icon: 'upgrades', desktopOnly: true, text: 'Whether automatic upgrades are on, the last check and upgrade, and any that failed.' },
-			{ href: '/admin/reparse', label: 'Re-parse', icon: 'reparse', text: 'Re-parsing stored messages after a change: how far it has got, and pause, resume, stop or start it again.' },
-			{ href: '/admin/redaction', label: 'Retroactive redaction', icon: 'redaction', text: 'Applying changed redaction rules to stored messages: how far it has got, and pause, resume, stop or start it again.' },
+			// R95: people and content first, then the three pages of settings
+			// (each section once a page of its own), then the list of discarded
+			// pages and the features being tried out. Every one works on a phone.
+			{ href: '/admin/users', label: 'Users', icon: 'users', text: 'Users and their integrations, roles, deactivation and unused invitations.' },
+			{ href: '/admin/aliases', label: 'Aliases', icon: 'aliases', text: 'Add, edit and delete aliases, see their history, and export them as a CSV.' },
+			{ href: '/admin/templates', label: 'Templates', icon: 'templates', text: 'Add, edit and delete templates: agency, icon, colour and agency profile.' },
+			{ href: '/admin/requests', label: 'Alias requests', icon: 'waiting', text: 'Requests from users for new aliases, changes and deletions, to approve or reject.' },
+			{
+				href: '/admin/notifications-and-events',
+				label: 'Notifications and events',
+				icon: 'eventsettings',
+				text: 'How late notifications are sent, and how many Emergency pages on one job open a large event.',
+				sections: [
+					// The bell, as notifications have everywhere else (R95b).
+					{ id: 'notifications', label: 'Notification settings', icon: 'notifications', old: '/admin/notifications', feature: 'notifications' },
+					{ id: 'large-events', label: 'Large event settings', icon: 'largeevents', old: '/admin/large-events' }
+				]
+			},
+			{
+				href: '/admin/archive',
+				label: 'Archive',
+				icon: 'archive',
+				text: 'How long messages are kept, the nightly backups, and re-parsing and redacting stored messages.',
+				sections: [
+					{ id: 'retention', label: 'Retention', icon: 'retention', old: '/admin/retention' },
+					{ id: 'backups', label: 'Backups', icon: 'backups', old: '/admin/backups' },
+					{ id: 'reparse', label: 'Re-parse', icon: 'reparse', old: '/admin/reparse' },
+					{ id: 'redaction', label: 'Retroactive redaction', icon: 'redaction', old: '/admin/redaction' }
+				]
+			},
+			{
+				href: '/admin/server',
+				label: 'Server',
+				icon: 'server',
+				text: 'Which receivers are sending pages, automatic upgrades, and the private addresses integrations may reach.',
+				sections: [
+					{ id: 'clients', label: 'Receiving clients', icon: 'clients', old: '/admin/clients' },
+					{ id: 'upgrades', label: 'Upgrades', icon: 'upgrades', old: '/admin/upgrades' },
+					{ id: 'integration-hosts', label: 'Integration addresses', icon: 'hosts', old: '/admin/integration-hosts' }
+				]
+			},
 			{ href: '/admin/noise', label: 'Discarded noise', icon: 'noise', text: 'Turn discarding of probably-noise pages on or off, and see and restore the pages discarded in the last 7 days.' },
-			{ href: '/admin/integration-hosts', label: 'Integration addresses', icon: 'hosts', desktopOnly: true, text: 'Private hosts and ranges that integrations may reach.' },
-			{ href: '/admin/large-events', label: 'Large event settings', icon: 'largeevents', desktopOnly: true, text: 'How many Emergency pages on one job open a large event.' },
-			{ href: '/admin/notifications', label: 'Notification settings', icon: 'late', desktopOnly: true, feature: 'notifications', text: 'How long after the page notifications are sent.' },
 			{ href: '/admin/features', label: 'Features', icon: 'features', text: 'Features being tried out, and who can see each: nobody, admins, chosen testers or everyone.' }
 		]
 	}
@@ -114,8 +156,28 @@ export const groups: Group[] = [
 
 /** The groups this person sees, with the pages they see in each: features
  * is what the server says is open to them (R94, /api/v1/me). */
-export const visible = (admin: boolean, features: readonly string[]): Group[] =>
-	groups.filter((g) => admin || !g.adminOnly).map((g) => ({ ...g, entries: g.entries.filter((e) => !e.feature || features.includes(e.feature)) }));
+export const visible = (admin: boolean, features: readonly string[]): Group[] => {
+	const open = (x: { feature?: FeatureKey }) => !x.feature || features.includes(x.feature);
+	return groups
+		.filter((g) => admin || !g.adminOnly)
+		.map((g) => ({ ...g, entries: g.entries.filter(open).map((e) => (e.sections ? { ...e, sections: e.sections.filter(open) } : e)) }));
+};
+
+/** R95d: where a section of an admin page is, as an address. */
+export const sectionHref = (page: Entry, s: Section) => `${page.href}#${s.id}`;
+
+/** R95d: the address a section's old page now goes to (/admin/backups is
+ * /admin/archive#backups). Kept so a bookmark never breaks. */
+export function movedTo(old: string): string | undefined {
+	for (const g of groups) for (const e of g.entries) for (const s of e.sections ?? []) if (s.old === old) return sectionHref(e, s);
+	return undefined;
+}
+
+/** R95a: an admin page's sections, in order, by its address. */
+export function sectionsOf(href: string): Section[] {
+	for (const g of groups) for (const e of g.entries) if (e.href === href) return e.sections ?? [];
+	return [];
+}
 
 /** The menu entry a path belongs to: its own, or the one above it
  * (/admin/users/7 is under Users). */

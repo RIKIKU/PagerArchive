@@ -30,6 +30,8 @@ export interface FrameGroup {
 	text?: string;
 	href: string;
 	closed?: boolean;
+	/** R95e: in the phone's More, its heading is a button that shows or hides its pages (ArchiveUx 0.10.0). */
+	folds?: boolean;
 	desktopOnly?: boolean;
 	count?: number;
 	dot?: boolean;
@@ -73,8 +75,13 @@ function entry(e: Entry, m: Marks): FrameEntry {
 /** The entry before the groups: Messages, at the list as it was left (R81a). */
 export const menuTop = (listHref: string): FrameEntry[] => [{ href: listHref, label: messages.label, svg: icons[messages.icon], text: messages.text }];
 
+/** R95e: the groups that fold in the phone's More, closed until opened
+ * (moreOpen, menu.svelte.ts) unless they hold the current page. */
+export const folds = (id: string) => id === 'reports' || id === 'admin';
+
 /** The groups this person sees, with their marks. Administration starts
- * closed (menu.svelte.ts), and is left out of the phone's More (R81). */
+ * closed in the side menu (menu.svelte.ts); in the phone's More, it and
+ * Reports fold (R95e). */
 export function menuGroups(m: Marks): FrameGroup[] {
 	return visible(m.admin, m.features).map((g: Group) => {
 		const dot = g.id === 'tools' && m.newEvent;
@@ -91,7 +98,7 @@ export function menuGroups(m: Marks): FrameGroup[] {
 			text: g.text,
 			href: g.href,
 			closed: g.id === 'admin',
-			desktopOnly: g.adminOnly,
+			folds: folds(g.id),
 			count,
 			dot,
 			says: says || undefined,
@@ -118,8 +125,11 @@ export const bottomEntries = (listHref: string, mapHref: string): FrameEntry[] =
 ];
 
 /** R81: More's groups: the menu's, without Albums (on the bar) and what's
- * desktop only. */
-export const moreGroups = (m: Marks): FrameGroup[] => menuGroups(m).filter((g) => g.id !== 'albums');
+ * desktop only (the print sheet). */
+// R95e: a group that folds starts closed there, as on no desktop.
+export const moreGroups = (m: Marks): FrameGroup[] => menuGroups(m)
+	.filter((g) => g.id !== 'albums')
+	.map((g) => (g.folds ? { ...g, closed: true } : g));
 
 /** The bottom bar's current page: Messages on the list and a message's
  * page, Map, Albums on every album, else the menu's. */

@@ -95,19 +95,21 @@
 								<a href="/admin/templates/{t.id}">{t.name}</a>
 								{#if t.same_name_as?.length}<span class="tag warn">same name as {t.same_name_as.map((n) => `'${n}'`).join(', ')}, ignoring case</span>{/if}
 							</td>
-							<td>{#if t.icon}<AgencyIcon src={t.icon} alt={t.agency} />{:else}<span class="none">None</span>{/if}</td>
-							<td>{t.agency}</td>
+							<td><span class="cell-label">Icon:</span>{' '}{#if t.icon}<AgencyIcon src={t.icon} alt={t.agency} />{:else}<span class="none">None</span>{/if}</td>
+							<td><span class="cell-label">Agency:</span>{' '}{t.agency}</td>
 							<td>
+								<span class="cell-label">Colour:</span>{' '}
 								{#if t.colour}<span class="swatch" style:background={t.colour} aria-hidden="true"></span>{t.colour}
 								{:else}<span class="none">None</span>{/if}
 							</td>
 							<td>
+								<span class="cell-label">Agency profile:</span>{' '}
 								{#if t.agency_profile}
 									<span class="mono">{t.agency_profile}</span>
 									{#if profiles.length && !profiles.includes(t.agency_profile)}<span class="tag warn">not loaded: text only</span>{/if}
 								{:else}<span class="none">None (text only)</span>{/if}
 							</td>
-							<td class="count">{t.aliases}</td>
+							<td class="count"><span class="cell-label">Aliases:</span>{' '}{t.aliases}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -188,5 +190,50 @@
 	.tag.warn {
 		background: var(--warn-bg);
 		color: var(--warn-fg);
+	}
+	/* A desktop's columns say what each cell is. */
+	.cell-label {
+		display: none;
+	}
+	/* R95f: on a phone, each row is a card, as the message list's are: its
+	   name first, a whole target, then what the columns said, each beside
+	   its name. Nothing scrolls sideways (R95g). */
+	@media (max-width: 47.99rem) {
+		.scroll {
+			overflow-x: visible;
+		}
+		table,
+		tbody,
+		tr,
+		td {
+			display: block;
+		}
+		thead {
+			position: absolute;
+			width: var(--hidden-size);
+			height: var(--hidden-size);
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		tr {
+			padding: var(--space-xs) 0 var(--space-sm);
+			border-bottom: var(--border-width) solid var(--border);
+		}
+		td {
+			padding: 0;
+			border: 0;
+		}
+		td:first-child a {
+			display: inline-flex;
+			align-items: center;
+			min-height: var(--target);
+			font-weight: var(--weight-strong);
+		}
+		.cell-label {
+			display: inline;
+			color: var(--muted);
+			margin-right: var(--space-xs);
+		}
 	}
 </style>
