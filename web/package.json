@@ -25,7 +25,7 @@
     "@tabler/icons": "3.53.0",
     "@types/geojson": "^7946.0.16",
     "@types/node": "^26.6.11",
-    "archiveux": "github:RIKIKU/ArchiveUx#3603d0f5dd2e0840c08b4a13a34a3b4ef3614289",
+    "archiveux": "github:RIKIKU/ArchiveUx#v0.10.0",
     "pdfjs-dist": "^6.5.438",
     "svelte": "^5.59.2",
     "svelte-check": "^4.7.8",
