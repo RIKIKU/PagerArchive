@@ -103,6 +103,8 @@ const icons = {
 	belloff: 'bell-off',
 	late: 'clock',
 	check: 'check',
+	// R93j: an entry's filter by event category.
+	filter: 'filter',
 	share: 'share-2',
 	homescreen: 'square-plus',
 	// R94: features being tried out, in Administration.

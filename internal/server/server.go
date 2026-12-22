@@ -549,7 +549,7 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"GET /api/v1/notifications":                 s.feature(features.Notifications, s.getNotifications),
 		"GET /api/v1/notifications/search":          s.feature(features.Notifications, s.searchNotifications),
 		"POST /api/v1/notifications/entries":        s.feature(features.Notifications, s.addNotification),
-		"PATCH /api/v1/notifications/entries/{id}":  s.feature(features.Notifications, s.pauseNotification),
+		"PATCH /api/v1/notifications/entries/{id}":  s.feature(features.Notifications, s.changeNotification),
 		"DELETE /api/v1/notifications/entries/{id}": s.feature(features.Notifications, s.removeNotification),
 		"PUT /api/v1/notifications/large-events":    s.feature(features.Notifications, s.putLargeEventNotifications),
 		"PUT /api/v1/notifications/device":          s.feature(features.Notifications, s.putNotificationDevice),

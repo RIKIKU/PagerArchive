@@ -2152,7 +2152,7 @@ ON CONFLICT (user_id) DO UPDATE SET large_events = EXCLUDED.large_events;
 -- name: NotificationEntries :many
 -- A person's list, with each entry's alias and its template's agency. A
 -- capcode's alias is the range that covers it, found by the caller.
-SELECT e.id, e.alias_id, e.capcode, e.paused, a.name, a.pattern, t.agency
+SELECT e.id, e.alias_id, e.capcode, e.paused, e.categories_off, a.name, a.pattern, t.agency
 FROM notification_entries e
 LEFT JOIN aliases a ON a.id = e.alias_id
 LEFT JOIN templates t ON t.id = a.template_id
@@ -2163,13 +2163,16 @@ ORDER BY e.id;
 SELECT count(*)::bigint FROM notification_entries WHERE user_id = $1;
 
 -- name: AddNotificationAlias :one
--- Adding what's there already changes nothing (its pause included).
-INSERT INTO notification_entries (user_id, alias_id, paused) VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(alias_id)::bigint, sqlc.arg(paused))
+-- Adding what's there already changes nothing (its pause and its filter
+-- included). Undo puts an entry back with both.
+INSERT INTO notification_entries (user_id, alias_id, paused, categories_off)
+VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(alias_id)::bigint, sqlc.arg(paused), sqlc.arg(categories_off)::text[])
 ON CONFLICT (user_id, alias_id) DO UPDATE SET alias_id = EXCLUDED.alias_id
 RETURNING id;
 
 -- name: AddNotificationCapcode :one
-INSERT INTO notification_entries (user_id, capcode, paused) VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(capcode)::text, sqlc.arg(paused))
+INSERT INTO notification_entries (user_id, capcode, paused, categories_off)
+VALUES (sqlc.arg(user_id)::bigint, sqlc.arg(capcode)::text, sqlc.arg(paused), sqlc.arg(categories_off)::text[])
 ON CONFLICT (user_id, capcode) DO UPDATE SET capcode = EXCLUDED.capcode
 RETURNING id;
 
@@ -2179,6 +2182,10 @@ SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: PauseNotificationEntry :execrows
 UPDATE notification_entries SET paused = sqlc.arg(paused) WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
+
+-- name: FilterNotificationEntry :execrows
+-- An entry's filter (R93j): the event categories unticked.
+UPDATE notification_entries SET categories_off = sqlc.arg(categories_off)::text[] WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 
 -- name: RemoveNotificationEntry :execrows
 DELETE FROM notification_entries WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
@@ -2201,10 +2208,10 @@ DELETE FROM notifications WHERE user_id = sqlc.arg(user_id)::bigint;
 -- An alias's capcode became a range (R27): nobody is moved to a whole range,
 -- so its entries become the one capcode it was for.
 WITH gone AS (
-    DELETE FROM notification_entries WHERE alias_id = sqlc.arg(alias_id)::bigint RETURNING user_id, paused
+    DELETE FROM notification_entries WHERE alias_id = sqlc.arg(alias_id)::bigint RETURNING user_id, paused, categories_off
 )
-INSERT INTO notification_entries (user_id, capcode, paused)
-SELECT user_id, sqlc.arg(capcode)::text, paused FROM gone
+INSERT INTO notification_entries (user_id, capcode, paused, categories_off)
+SELECT user_id, sqlc.arg(capcode)::text, paused, categories_off FROM gone
 ON CONFLICT (user_id, capcode) DO NOTHING;
 
 -- name: RemoveNotificationAlias :exec
@@ -2297,10 +2304,16 @@ SELECT count(*)::bigint FROM large_events WHERE first_at >= sqlc.arg(since)::tim
 -- only, to a capcode with an alias. Only those the notifications feature is open to
 -- (R93h, R94), here and in each query below that calls feature_open: access
 -- is the feature's, as features.Gate.Access read it.
+-- The entry's filter (R93j): category is the page's event category, worked
+-- out by the caller as integrations and reports do (pipeline.Category), or
+-- NULL for a page with no event type or one in no category, which every
+-- filter passes. A job is told of once, at its first page that passes: a
+-- page that doesn't writes no row, so a later page of the job still can.
 INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT m.id, e.user_id, 'job', sqlc.arg(due_at)::timestamptz
 FROM messages m
 JOIN notification_entries e ON (e.alias_id = m.alias_id OR e.capcode = m.capcode) AND NOT e.paused
+  AND (sqlc.narg(category)::text IS NULL OR NOT sqlc.narg(category)::text = ANY (e.categories_off))
 WHERE m.id = sqlc.arg(message_id)::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
   AND m.sent_at > sqlc.arg(after)::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
@@ -2342,13 +2355,19 @@ SELECT min(t)::timestamptz FROM (
     (SELECT next_attempt_at FROM notification_sends WHERE status = 'delivered' ORDER BY next_attempt_at LIMIT 1)
 ) d;
 
+-- name: NotificationEventType :one
+-- A page's event type, for its category (R93j).
+SELECT event_type FROM messages WHERE id = $1;
+
 -- name: StillWanted :one
 -- Whether a due job notification is still for this person: the page is
--- still an Emergency page to something unpaused on their list, and they
--- haven't been told of its job by another page meanwhile.
+-- still an Emergency page to something unpaused on their list whose filter
+-- it passes (R93j; category as for QueueJobNotifications), and they haven't
+-- been told of its job by another page meanwhile.
 SELECT (COALESCE(m.priority, '') = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = sqlc.arg(user_id)::bigint AND NOT e.paused
-                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode))
+                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode)
+                    AND (sqlc.narg(category)::text IS NULL OR NOT sqlc.narg(category)::text = ANY (e.categories_off)))
         AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                         WHERE o.job_number = m.job_number AND n.user_id = sqlc.arg(user_id)::bigint
                           AND n.kind = 'job' AND n.status = 'told'))::bool
@@ -2441,10 +2460,10 @@ WHERE lem.message_id = $1;
 -- name: NameNotificationCapcode :exec
 -- A capcode on lists got an alias of its own: its entries follow it.
 WITH gone AS (
-    DELETE FROM notification_entries WHERE capcode = sqlc.arg(capcode)::text RETURNING user_id, paused
+    DELETE FROM notification_entries WHERE capcode = sqlc.arg(capcode)::text RETURNING user_id, paused, categories_off
 )
-INSERT INTO notification_entries (user_id, alias_id, paused)
-SELECT user_id, sqlc.arg(alias_id)::bigint, paused FROM gone
+INSERT INTO notification_entries (user_id, alias_id, paused, categories_off)
+SELECT user_id, sqlc.arg(alias_id)::bigint, paused, categories_off FROM gone
 ON CONFLICT (user_id, alias_id) DO NOTHING;
 
 -- Features being tried out (R94, ADR 0070): who can see each.

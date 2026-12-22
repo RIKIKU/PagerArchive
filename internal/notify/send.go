@@ -95,7 +95,13 @@ func (s *Service) Enqueue(ctx context.Context, q *db.Queries, messageID int64) e
 	if err != nil {
 		return store.SafeErr("notification delay", err)
 	}
-	if _, err := q.QueueJobNotifications(ctx, db.QueueJobNotificationsParams{DueAt: due, MessageID: messageID, After: s.now().Add(-MaxAge), Access: s.access(ctx)}); err != nil {
+	// Each entry's filter (R93j): a page it doesn't pass writes no row, so the
+	// job's first page that does is the one told of.
+	category, err := s.pageCategory(ctx, q, messageID)
+	if err != nil {
+		return err
+	}
+	if _, err := q.QueueJobNotifications(ctx, db.QueueJobNotificationsParams{DueAt: due, MessageID: messageID, After: s.now().Add(-MaxAge), Access: s.access(ctx), Category: category}); err != nil {
 		return store.SafeErr("queue notifications", err)
 	}
 	return nil
@@ -283,7 +289,12 @@ func (s *Service) wanted(ctx context.Context, q *db.Queries, d db.DueNotificatio
 	if d.Kind == kindEvent {
 		return q.LargeEventNotifications(ctx, d.UserID)
 	}
-	ok, err := q.StillWanted(ctx, db.StillWantedParams{UserID: d.UserID, MessageID: d.MessageID})
+	// The filter as it is now (R93j): one changed during the delay counts.
+	category, err := s.pageCategory(ctx, q, d.MessageID)
+	if err != nil {
+		return false, err
+	}
+	ok, err := q.StillWanted(ctx, db.StillWantedParams{UserID: d.UserID, MessageID: d.MessageID, Category: category})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

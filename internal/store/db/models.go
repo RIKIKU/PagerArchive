@@ -303,12 +303,13 @@ type NotificationDevice struct {
 }
 
 type NotificationEntry struct {
-	ID        int64
-	UserID    int64
-	AliasID   *int64
-	Capcode   *string
-	Paused    bool
-	CreatedAt time.Time
+	ID            int64
+	UserID        int64
+	AliasID       *int64
+	Capcode       *string
+	Paused        bool
+	CreatedAt     time.Time
+	CategoriesOff []string
 }
 
 type NotificationRemoval struct {

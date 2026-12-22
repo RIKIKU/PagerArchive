@@ -16,3 +16,11 @@ export const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** How late they're sent, in words. */
 export const late = (minutes: number) => (minutes === 1 ? 'a minute' : `${minutes} minutes`);
 
+
+/** An entry's filter at a glance (R93j): "All event types", "2 of 3 types" or "No event types". */
+export function types(off: string[], all: string[]): string {
+	const on = all.filter((c) => !off.includes(c)).length;
+	if (on === all.length) return 'All event types';
+	if (on === 0) return 'No event types';
+	return `${on} of ${all.length} types`;
+}
