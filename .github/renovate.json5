@@ -31,8 +31,9 @@
   // gets its own pull request at once, whatever the schedule, labelled
   // "security" as well as "maintenance". When it merges, security-release.yml
   // releases main straight away (SPEC.md 12.1). It doesn't wait the 3 days
-  // the rules below set for libraries and base images: Renovate forces this
-  // over every package rule (owner, 2026-11-15: alert fixes go at once).
+  // the rules below set for libraries, base images and the monitoring
+  // images: Renovate forces this over every package rule
+  // (owner, 2026-11-15: alert fixes go at once).
   vulnerabilityAlerts: {addLabels: ["security"], minimumReleaseAge: null},
   osvVulnerabilityAlerts: true,
   npm: {rangeStrategy: "bump"},
@@ -152,12 +153,17 @@
     // within a minor version (ADR 0019): their patches, in one weekly pull
     // request apart from any new minor version, merge on their own (a minor
     // release, as the monitoring stack's compose.yaml changes; owner, 2026-11-09).
+    // Each waits 3 days after its release first, as the base images do (owner,
+    // 2026-12-22), and in the same way: Renovate has no date for Tempo (more
+    // than 1,000 tags on Docker Hub), so this holds them all, and
+    // scripts/ci/base-image-hold.sh lets through the ones 3 days old (ADR 0032).
     {
       matchManagers: ["docker-compose"],
       matchPackageNames: ["grafana/alloy", "grafana/tempo", "prom/prometheus"],
       matchUpdateTypes: ["patch"],
       groupName: "exact-version images patch",
       group: {branchTopic: "exact-version-images-patch"},
+      minimumReleaseAge: "3 days",
       automerge: true,
       commitBody: "Merges on its own once every check passes (SPEC.md R85c).",
     },

@@ -4,6 +4,8 @@
 
 Proposed (2026-11-15). The security review's finding D6 (the deploy review): R85's rule merged a base image's new digest or patch the day it appeared, with no wait, and the release and automatic upgrades (ADR 0024, ADR 0030) can carry it to production with no one looking. The owner, 2026-11-15: "hold for a few days is good". SPEC.md R85 changes; amends [ADR 0022](0022-maintenance.md). On the branch `base-image-hold` from main. Nothing in the server, client or module changes, so the pull request is labelled `maintenance` only.
 
+**Amended 2026-12-22 (owner):** updates for the monitoring images wait 3 days like the base images. The patches of the images the monitoring stack names by an exact version (`grafana/alloy`, `grafana/tempo`, `prom/prometheus`; R85b) merged on their own with no wait; now they're held and let through the same way (decision 3). Vulnerability alert fixes still don't wait. Automatic upgrades of the monitoring stack (`AUTO_UPGRADE_MONITORING_DIR`, ADR 0030) get no soak period of their own here: no deployment sets that variable today, so it's left for when one does.
+
 ## Context
 
 The libraries wait 3 days after their release (`minimumReleaseAge`, R85a), so a broken or withdrawn release has time to be noticed. Base images didn't: R85's rule (`node`, `golang`, `gcr.io/distroless/static-debian13`, `debian:trixie-slim`; digest, pin digest and patch, daily, one group, merging on its own) had no wait.
@@ -32,6 +34,14 @@ R85's rule in `.github/renovate.json5` gets `minimumReleaseAge: "3 days"` and ke
 
 `vulnerabilityAlerts` now says `minimumReleaseAge: null` (it's also Renovate's default there). Renovate puts the alert's settings in `force` on the rule it makes for each alert (`lib/workers/repository/init/vulnerability.ts` for GitHub's alerts, `process/vulnerabilities.ts` for OSV's), which overrides every package rule, so an alert's fix never waits for its age, whatever the hold says. Neither source covers Docker images today (GitHub's alerts don't, and Renovate maps no Docker datasource to an OSV ecosystem), so a base image's security fix comes as an ordinary digest update and waits its 3 days, as the owner accepted ("slightly late is fine for normal ones").
 
+### 3. The monitoring images' patches wait 3 days too (2026-12-22)
+
+The owner, 2026-12-22: updates for the monitoring images wait 3 days like the base images. R85b's "exact-version images patch" rule in `.github/renovate.json5` gets `minimumReleaseAge: "3 days"`, again with the default `timestamp-required`.
+
+Renovate dates these from Docker Hub's tag list, so whether it has a date depends on how many tags each image has (2026-12-22, Docker Hub's `count`): `grafana/tempo` 14,575 (a build of every commit), so Renovate gets a 403 at page 11 and has **no date**, and its patches would wait for good; `grafana/alloy` 429 and `prom/prometheus` 442, which Renovate dates today but wouldn't once either passes 1,000. So they're handled as the base images are: `base-image-hold.sh` now also reads the monitoring stack's `compose.yaml` (a file with "compose" in its name is read for its `image:` lines), and for an image named by an exact version (`1.2.3` or `v1.2.3`) whose newest patch tag is 3 days old by Docker Hub's `tag_last_pushed`, writes a rule for the `docker-compose` manager and that image's version, `patch` only (`compose.yaml` names no digest), with `timestamp-optional`. Where Renovate has a date (Alloy, Prometheus), `timestamp-optional` changes nothing: Renovate still checks the 3 days against its own date. Images with no patch number (`grafana/loki:3.7`, `grafana/grafana:13.4`) get no rule; their patches come from `docker compose pull`, not a pull request (ADR 0019).
+
+The checks gain a compose file: Alloy's `v1.23.1`, 4 days old, is let through; Tempo's `3.1.3`, a day old, isn't; no compose image gets a digest rule.
+
 ## Seen
 
 `renovate-config-validator --strict` (44.222.4, in the repository): "Config validated successfully". The checks: `base-image-hold.sh: OK`. actionlint on `maintenance.yml` and `ci.yml`: clean.
@@ -42,3 +52,11 @@ A dry run on cld01, Renovate 44.222.4 with `--platform=local` against a copy of 
 - With them (`base-image-hold.sh`: "debian:trixie-slim (its digest): 10 days old, let through", "gcr.io/distroless/static-debian13:nonroot (its digest): 59 hours old, held until 3 days", "golang:1.27.4 (its digest): 3 days old", "node:24-slim (its digest): 3 days old"): `node` 24-slim to `dc26ae92c9fb` and `debian` trixie-slim to `a72b4433de1c` with no pending check, in `renovate/base-images`; distroless `nonroot` to `aafe993665bf` "pendingChecks": true, taken out of the branch ("Branch is not pending, removing pending upgrades").
 
 The workflow's own dry run (Actions, Maintenance, `dry_run` `full`) reads the configuration from main, so it shows this only after the merge.
+
+**Decision 3, 2026-12-22.** The checks: `base-image-hold.sh: OK`; the new ones fail against the old script ("alloy v1.23.1, 4 days old, is held", "not 6 rules"). A dry run on cld01, Renovate 44.264.1 (the version `maintenance.yml` runs) with `--platform=local --dry-run=full` against a copy of this branch, `includePaths` the monitoring stack's `compose.yaml`, with Alloy set back to `v1.22.0` and Tempo to `3.1.1`:
+
+- Without the script's rules: Tempo's tag list fails at page 11 (403), and `3.1.1` to `3.1.2` is "pendingChecks": true ("Marking 1 release(s) as pending, as they do not have a releaseTimestamp and we're running with minimumReleaseAgeBehaviour=timestamp-required"), so it's held. Alloy `v1.22.0` to `v1.22.1`, dated 2026-12-09 by Renovate, isn't held.
+- With them (`base-image-hold.sh`: "grafana/alloy:v1.22.1 (a patch of v1.22.0): 12 days old, let through", "grafana/tempo:3.1.2 (a patch of 3.1.1): 11 days old, let through"): both in `renovate/exact-version-images-patch` with no pending check.
+- With the rule's age raised to 20 days in the copy: Alloy's 12-day-old patch is "pendingChecks": true, so the rule's age applies to an image Renovate dates. (Tempo's still goes, as the script's 3 days decide for it.)
+
+`renovate-config-validator` (44.264.1): "Config validated successfully". With `--strict` it asks for one migration, `dependencyDashboard: false` to `{enabled: false}`, which main already has and this change doesn't touch.
