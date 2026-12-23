@@ -293,8 +293,11 @@ func closeRequest(ctx context.Context, q *db.Queries, id int64, status string, r
 // is refused with the reason and the request stays waiting. The change and
 // its history entry (naming the requester and the approver, R57) are made
 // in the same transaction as the approval.
-func (c *Catalog) ApproveRequest(ctx context.Context, adminID, id int64) error {
-	err := c.inTx(ctx, func(q *db.Queries, rp reparses) error {
+// An approval that puts an alias on a template whose pages aren't stored
+// (R96e) needs confirmDelete when it would delete stored pages: the request
+// itself can't carry it (R96b).
+func (c *Catalog) ApproveRequest(ctx context.Context, adminID, id int64, confirmDelete bool) error {
+	err := c.guarded(ctx, confirmDelete, &adminID, func(q *db.Queries, rp reparses) error {
 		r, err := lockRequest(ctx, q, id, nil)
 		if err != nil {
 			return err

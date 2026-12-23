@@ -22,6 +22,8 @@ type AdminTemplate struct {
 	AgencyProfile *string `json:"agency_profile"`
 	Icon          *string `json:"icon"` // its URL, or null (R65)
 	Aliases       int64   `json:"aliases"`
+	// DontStore: the template's pages aren't stored (R96). Admins only.
+	DontStore bool `json:"dont_store"`
 	// R64: other templates whose names differ from this one's only in letter
 	// case, from before names had to differ by more (migration 00022).
 	SameNameAs []string `json:"same_name_as,omitempty"`
@@ -61,7 +63,7 @@ func (s *Server) adminTemplates(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]AdminTemplate, len(rows))
 	for i, t := range rows {
-		out[i] = AdminTemplate{ID: t.ID, Name: t.Name, Agency: t.Agency, Colour: t.Colour, AgencyProfile: t.AgencyProfile, Icon: iconURL(t.IconSha256), Aliases: t.AliasCount}
+		out[i] = AdminTemplate{ID: t.ID, Name: t.Name, Agency: t.Agency, Colour: t.Colour, AgencyProfile: t.AgencyProfile, Icon: iconURL(t.IconSha256), Aliases: t.AliasCount, DontStore: t.DontStore}
 		out[i].SameNameAs = same[t.ID]
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -118,6 +120,9 @@ type ImportRequest struct {
 	Update         bool                `json:"update"`
 	DryRun         bool                `json:"dry_run"`
 	Plan           string              `json:"plan"`
+	// ConfirmDelete: the admin has seen how many stored pages the import
+	// deletes (a dry run's pages_to_delete) and goes ahead (R96e).
+	ConfirmDelete bool `json:"confirm_delete"`
 }
 
 // ImportProblem is a refused import: the reason and the full report, so the
@@ -147,7 +152,7 @@ func (s *Server) importAliases(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	rep, err := s.Catalog.Import(r.Context(), in.Rows, catalog.ImportOptions{
 		AgencyProfiles: in.AgencyProfiles, Profiles: s.profileNames(),
-		Update: in.Update, DryRun: in.DryRun, Plan: in.Plan, By: s.by(r),
+		Update: in.Update, DryRun: in.DryRun, Plan: in.Plan, By: s.by(r), ConfirmDelete: in.ConfirmDelete,
 	})
 	var refusal *catalog.Refusal
 	if (catalog.IsConflict(err) || catalog.IsPlanChanged(err)) && errors.As(err, &refusal) {
@@ -158,6 +163,9 @@ func (s *Server) importAliases(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.catalogError(w, r, "import aliases", err)
 		return
+	}
+	if rep.PagesToDelete > 0 && !in.DryRun {
+		s.DontStore.Wake()
 	}
 	counts := map[string]int{}
 	for _, row := range rep.Rows {

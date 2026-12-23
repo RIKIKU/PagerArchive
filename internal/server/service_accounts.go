@@ -128,6 +128,7 @@ var serviceReads = map[string]serviceAccess{
 	"GET /api/v1/admin/auto-upgrade": serviceAllowed,
 	"GET /api/v1/admin/reparse":      serviceAllowed,
 	"GET /api/v1/admin/redaction":    serviceAllowed,
+	"GET /api/v1/admin/dont-store":   serviceAllowed,
 	// R35i: the quarantine names receivers (machines) and shows pages, as the message list does.
 	"GET /api/v1/admin/noise":             serviceAllowed,
 	"GET /api/v1/admin/clients":           serviceAllowed,

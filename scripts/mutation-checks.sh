@@ -882,6 +882,19 @@ mutate "notify: a reminder is tried again at night" internal/notify/send.go go:T
 mutate "notify: reminded after opening the app" internal/store/db/queries.sql.go go:TestA214 \
 	"n.kind <> 'reminder' OR s.expires_at = n.send_before" "n.kind <> 'reminder' OR true"
 
+# A template's "Don't store pages" (R96, A234-A238; ADR 0072): the drop at
+# ingest, and range aliases covered.
+mutate "dont store: pages to a covered capcode are stored" internal/ingest/ingest.go go:TestA234 \
+	'} else if drop {' '} else if drop && false {'
+mutate "dont store: a range alias doesn't cover its capcodes" internal/store/db/queries.sql.go go:TestA234 \
+	'WHERE t.dont_store AND $1::text LIKE a.pattern' 'WHERE t.dont_store AND $1::text = a.pattern'
+mutate "dont store: the deletion leaves the pages" internal/store/db/queries.sql.go go:TestA235 \
+	'DELETE FROM messages WHERE id IN (SELECT id FROM picked) RETURNING id' 'SELECT id FROM picked'
+mutate "dont store: confirmed without asking" internal/dontstore/dontstore.go go:TestA238 \
+	'	if !confirm {
+		return n, &ConfirmError{Pages: n}
+	}' ''
+
 if [ -n "${PA_MUT_ONLY:-}" ]; then
 	exit $survived
 fi

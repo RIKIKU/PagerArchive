@@ -138,6 +138,19 @@ type DiscardedPage struct {
 	Areas       []byte
 }
 
+type DontStoreRun struct {
+	ID         int64
+	State      string
+	Total      int64
+	Done       int64
+	AfterID    int64
+	Epoch      int32
+	StartedBy  *int64
+	StartedAt  time.Time
+	ChangedAt  time.Time
+	FinishedAt *time.Time
+}
+
 type FeatureAccess struct {
 	Feature   string
 	Access    string
@@ -486,6 +499,7 @@ type Template struct {
 	IconPng       []byte
 	IconSha256    *string
 	CaseDuplicate bool
+	DontStore     bool
 }
 
 type TreeDeactivation struct {

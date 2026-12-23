@@ -6,6 +6,8 @@
 	import TemplateForm from '#lib/TemplateForm.svelte';
 	import { setTitle } from '#lib/here.svelte.ts';
 	import FieldError from '#lib/FieldError.svelte';
+	import Icon from '#lib/Icon.svelte';
+	import DontStore from '#lib/admin/DontStore.svelte';
 	import FormSummary from '#lib/FormSummary.svelte';
 	import { FormCheck } from '#lib/formCheck.svelte.ts';
 
@@ -155,6 +157,11 @@
 		</form>
 	</section>
 
+	<section class="dont-store" aria-labelledby="dont-store-h" data-testid="dont-store">
+		<h2 id="dont-store-h"><span class="icon-box"><Icon name="dontstore" /></span>Don't store pages</h2>
+		<DontStore template={t} onChanged={load} />
+	</section>
+
 	<section class="danger-zone" aria-labelledby="delete-h">
 		<h2 id="delete-h">Delete</h2>
 		{#if confirming}
@@ -182,9 +189,32 @@
 		margin: var(--space-lg) 0 var(--space-2xs);
 	}
 	.icon,
+	.dont-store,
 	.danger-zone {
 		margin: 0;
 		max-width: var(--measure);
+	}
+	/* R96: a setting apart from the template's others, with its picture
+	   (R95b's box), above Delete. */
+	.dont-store {
+		margin-top: var(--space-lg);
+		padding-top: var(--space-2xs);
+		border-top: var(--border-width) solid var(--border);
+	}
+	.dont-store h2 {
+		display: flex;
+		align-items: center;
+		gap: var(--space-sm);
+	}
+	.icon-box {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		width: var(--target);
+		height: var(--target);
+		border-radius: var(--radius-button);
+		background: var(--accent-soft);
+		color: var(--accent-soft-fg);
 	}
 	.current {
 		display: flex;

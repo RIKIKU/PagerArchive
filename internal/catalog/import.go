@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/store/db"
 )
 
@@ -41,6 +42,10 @@ type ImportOptions struct {
 	Update   bool   // apply differences to existing aliases (R27a, R58)
 	Plan     string // a dry run's Plan: refuse if the outcome has changed since
 	By       By     // the signed-in admin, for history (R57)
+	// ConfirmDelete: the admin has seen how many stored pages the import
+	// deletes (PagesToDelete, from a dry run), as it puts aliases on
+	// templates whose pages aren't stored (R96e), and goes ahead.
+	ConfirmDelete bool
 }
 
 // MaxImportRows caps one import. The module sends every row in one request,
@@ -96,6 +101,10 @@ type ImportReport struct {
 	// changed since the dry run (ADR 0009 §8).
 	Plan    string `json:"plan"`
 	Applied bool   `json:"applied"`
+	// PagesToDelete is how many stored pages the import deletes, as it
+	// puts aliases on templates whose pages aren't stored (R96e): it needs
+	// ConfirmDelete to go ahead.
+	PagesToDelete int64 `json:"pages_to_delete"`
 }
 
 // Refusals that stop the whole import. Nothing is changed.
@@ -208,6 +217,10 @@ func (c *Catalog) Import(ctx context.Context, in []ImportRow, opts ImportOptions
 
 	by := byImport(opts.By)
 	err := c.Store.InTx(ctx, func(q *db.Queries) error {
+		before, err := dontstore.Covered(ctx, q)
+		if err != nil {
+			return dbErr("covered capcodes", err)
+		}
 		// The aliases the rows are for, if they exist.
 		curs := make([]*db.AliasDetailByKeyRow, len(rows))
 		for i, row := range rows {
@@ -287,6 +300,14 @@ func (c *Catalog) Import(ctx context.Context, in []ImportRow, opts ImportOptions
 				res.Result = Updated
 				changed++
 			}
+		}
+		// R96e: the stored pages the import would delete, counted in a dry
+		// run too; a real one needs them confirmed.
+		n, err := dontstore.Guard(ctx, q, before, opts.ConfirmDelete && !opts.DryRun, by.UserID)
+		rep.PagesToDelete = n
+		var ce *dontstore.ConfirmError
+		if err != nil && !(opts.DryRun && errors.As(err, &ce)) {
+			return guardErr(err)
 		}
 		rep.Plan = plan(rep)
 		if opts.Plan != "" && opts.Plan != rep.Plan {

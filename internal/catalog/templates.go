@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/store/db"
 )
 
@@ -306,4 +307,65 @@ func (c *Catalog) CaseDuplicates(ctx context.Context) ([]CaseDuplicate, error) {
 		}
 	}
 	return out, nil
+}
+
+// DontStoreResult is what turning a template's "Don't store pages" on or
+// off did (R96): whether it changed, and how many stored pages turning it on
+// counted for deletion.
+type DontStoreResult struct {
+	Changed bool  `json:"changed"`
+	Pages   int64 `json:"pages"`
+}
+
+// SetTemplateDontStore turns a template's "Don't store pages" on or off for
+// an admin (R96, R96c). Turning it on covers every capcode its aliases
+// cover, range aliases included: the stored pages to them are counted, and
+// without confirm it's refused with how many (dontstore.ConfirmError) and
+// nothing changes; confirmed, their deletion starts in the same
+// transaction. Turning it off only stops pages being dropped: nothing
+// deleted comes back.
+func (c *Catalog) SetTemplateDontStore(ctx context.Context, id int64, on, confirm bool, by *int64) (DontStoreResult, error) {
+	var res DontStoreResult
+	err := c.Store.InTx(ctx, func(q *db.Queries) error {
+		cur, err := q.TemplateDontStoreForUpdate(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse(http.StatusNotFound, "no_template", "That template doesn't exist any more.")
+		}
+		if err != nil {
+			return dbErr("template", err)
+		}
+		if cur.DontStore == on {
+			return nil
+		}
+		// Turning it on is always confirmed, even with no stored pages to
+		// delete: the confirmation also says nothing comes back.
+		if on && !confirm {
+			ps, err := q.AliasPatternsForTemplate(ctx, &id)
+			if err != nil {
+				return dbErr("aliases of template", err)
+			}
+			var n int64
+			if len(ps) > 0 {
+				if n, err = q.CountMessagesMatching(ctx, ps); err != nil {
+					return dbErr("count pages", err)
+				}
+			}
+			res.Pages = n
+			return &dontstore.ConfirmError{Pages: n}
+		}
+		before, err := dontstore.Covered(ctx, q)
+		if err != nil {
+			return dbErr("covered capcodes", err)
+		}
+		if err := q.SetTemplateDontStore(ctx, db.SetTemplateDontStoreParams{DontStore: on, ID: id}); err != nil {
+			return dbErr("template", err)
+		}
+		res.Changed = true
+		if !on {
+			return nil
+		}
+		res.Pages, err = dontstore.Guard(ctx, q, before, confirm, by)
+		return guardErr(err)
+	})
+	return res, err
 }

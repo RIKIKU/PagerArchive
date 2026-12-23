@@ -2,7 +2,7 @@
 	// An admin adds or edits an alias (R53). Changes take effect at once; the
 	// server applies R27a and says what's wrong.
 	import { untrack } from 'svelte';
-	import { api, type AliasInput, type TemplateChoice } from '#lib/api.ts';
+	import { api, confirmDeleteOf, type AliasInput, type TemplateChoice } from '#lib/api.ts';
 	import FieldError from './FieldError.svelte';
 	import FormSummary from './FormSummary.svelte';
 	import { FormCheck } from './formCheck.svelte.ts';
@@ -36,22 +36,33 @@
 	let ignored = $state(start.ignored);
 	let error = $state('');
 	let busy = $state(false);
+	// R96e: the stored pages saving deletes, as it puts the alias on a
+	// template whose pages aren't stored: asked before it goes ahead.
+	let asking: number | undefined = $state();
 
 	// R82g: required fields say so; the form checks itself on save.
 	const fc = new FormCheck();
 
-	async function submit(ev: SubmitEvent) {
-		ev.preventDefault();
-		error = '';
-		if (!fc.check(ev.currentTarget as HTMLFormElement)) return;
+	async function save(confirm_delete: boolean) {
 		busy = true;
 		try {
-			await onSave({ pattern, name, template_id: template === '' ? null : Number(template), ignored });
+			await onSave({ pattern, name, template_id: template === '' ? null : Number(template), ignored, confirm_delete });
+			asking = undefined;
 		} catch (e) {
-			error = (e as Error).message;
+			const c = confirmDeleteOf(e);
+			if (c) asking = c.pages;
+			else error = (e as Error).message;
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function submit(ev: SubmitEvent) {
+		ev.preventDefault();
+		error = '';
+		asking = undefined;
+		if (!fc.check(ev.currentTarget as HTMLFormElement)) return;
+		await save(false);
 	}
 </script>
 
@@ -82,6 +93,18 @@
 		</select>
 	</div>
 	<label class="check"><input type="checkbox" bind:checked={ignored} /> Ignored: hide its pages from the main list</label>
+	{#if asking !== undefined}
+		<div class="confirm" role="alertdialog" aria-labelledby="{uid}-ask" data-testid="alias-delete-confirm">
+			<p id="{uid}-ask">
+				That template's pages aren't stored. Saving deletes <strong>{asking.toLocaleString('en-AU')} stored {asking === 1 ? 'page' : 'pages'}</strong> to this
+				{pattern.includes('%') || pattern.includes('_') ? 'pattern' : 'capcode'}, in the background, and they can't be brought back. Backups still hold them until they age out.
+			</p>
+			<div class="actions">
+				<button type="button" class="danger" disabled={busy} onclick={() => save(true)}>Delete and save</button>
+				<button type="button" class="secondary" disabled={busy} onclick={() => (asking = undefined)}>Cancel</button>
+			</div>
+		</div>
+	{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 	<div class="actions">
 		<button type="submit" disabled={busy}>{submitLabel}</button>
@@ -128,6 +151,16 @@
 	}
 	.error {
 		padding: var(--space-2xs) 0;
+	}
+	.confirm {
+		margin: var(--space-sm) 0;
+		padding: var(--space-sm) var(--space-md);
+		border-radius: var(--radius);
+		background: var(--warn-bg);
+		color: var(--warn-fg);
+	}
+	.confirm p {
+		margin: 0;
 	}
 	.actions {
 		display: flex;

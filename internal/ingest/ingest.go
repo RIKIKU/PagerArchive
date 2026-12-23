@@ -62,6 +62,10 @@ const (
 	Stored    Outcome = "stored"
 	Duplicate Outcome = "duplicate"
 	Ignored   Outcome = "ignored"
+	// NotStored: the page's capcode is covered by an alias on a template
+	// whose pages aren't stored (R96): dropped as an ignored one is, read
+	// as the page is stored.
+	NotStored Outcome = "not_stored"
 )
 
 // Dedup is the kind of duplicate a copy was (R19, R19a): the metric's label.
@@ -77,7 +81,7 @@ const (
 // Result is what happened to a page, in full.
 type Result struct {
 	Outcome   Outcome
-	MessageID int64 // 0 for an ignored page
+	MessageID int64 // 0 for an ignored or not stored page
 	// Dedup is a duplicate's kind; "" when the page wasn't one.
 	Dedup Dedup
 	// Kept and Shape are a near duplicate's: why its message has the text it
@@ -263,7 +267,7 @@ func QualityOf(p pipeline.Parsed) neardup.Quality {
 // its message's: a client's reception, or an import's.
 func (s *Service) Save(ctx context.Context, q *db.Queries, d Draft, record func(id int64, text *string) error) (Result, error) {
 	res, err := s.save(ctx, q, d, record)
-	if err != nil {
+	if err != nil || res.Outcome == NotStored {
 		return res, err
 	}
 	return res, s.noise(ctx, q, d, res.MessageID)
@@ -287,6 +291,19 @@ func (s *Service) save(ctx context.Context, q *db.Queries, d Draft, record func(
 	defer dspan.End()
 	if err := q.LockCapcode(dctx, d.Params.Capcode); err != nil {
 		return Result{}, err
+	}
+	// R96: a page to a capcode an alias on a "Don't store pages" template
+	// covers is never stored. Read here, in the transaction that would store
+	// it, holding the lock an admin's change that covers more capcodes
+	// waits for: a page decided on before such a change commits before it,
+	// so the deletion that follows the change finds it.
+	if err := q.LockDontStoreShared(dctx); err != nil {
+		return Result{}, err
+	}
+	if drop, err := q.CapcodeNotStored(dctx, d.Params.Capcode); err != nil {
+		return Result{}, err
+	} else if drop {
+		return Result{Outcome: NotStored}, nil
 	}
 	// A client's copy can change "probably noise" on other capcodes' pages
 	// (R35h), so live copies are saved one at a time from here; an import's

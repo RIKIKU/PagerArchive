@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/RIKIKU/PagerArchive/internal/decoder"
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/store"
 	"github.com/RIKIKU/PagerArchive/internal/store/db"
 )
@@ -505,6 +506,10 @@ type AliasInput struct {
 	Name       string `json:"name"`
 	TemplateID *int64 `json:"template_id"` // null: no template (text only)
 	Ignored    bool   `json:"ignored"`
+	// ConfirmDelete: the admin has seen how many stored pages the change
+	// deletes, as it puts the alias on a template whose pages aren't stored
+	// (R96e), and goes ahead.
+	ConfirmDelete bool `json:"confirm_delete"`
 }
 
 // CheckName validates an alias name entered in the browser: 1 to 100
@@ -546,7 +551,7 @@ func (c *Catalog) CreateAlias(ctx context.Context, in AliasInput, by By) (int64,
 		return 0, err
 	}
 	var id int64
-	err = c.inTx(ctx, func(q *db.Queries, rp reparses) error {
+	err = c.guarded(ctx, in.ConfirmDelete, by.UserID, func(q *db.Queries, rp reparses) error {
 		tplName, err := templateName(ctx, q, in.TemplateID)
 		if err != nil {
 			return err
@@ -568,7 +573,7 @@ func (c *Catalog) EditAlias(ctx context.Context, id int64, in AliasInput, by By)
 	if err != nil {
 		return err
 	}
-	err = c.inTx(ctx, func(q *db.Queries, rp reparses) error {
+	err = c.guarded(ctx, in.ConfirmDelete, by.UserID, func(q *db.Queries, rp reparses) error {
 		tplName, err := templateName(ctx, q, in.TemplateID)
 		if err != nil {
 			return err
@@ -606,6 +611,36 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// guarded is inTx for a change that may cover capcodes no "Don't store
+// pages" template covered (R96e): adding an alias to such a template,
+// moving one onto it, or changing its capcode or pattern. The stored pages
+// it would delete are counted, and without confirm it's refused with how
+// many (dontstore.ConfirmError) and nothing changes; confirmed, their
+// deletion starts in the same transaction.
+// guardErr passes a ConfirmError on as it is, and any other error as a
+// database error (store.SafeErr).
+func guardErr(err error) error {
+	var ce *dontstore.ConfirmError
+	if err == nil || errors.As(err, &ce) {
+		return err
+	}
+	return dbErr("dont store", err)
+}
+
+func (c *Catalog) guarded(ctx context.Context, confirm bool, by *int64, fn func(*db.Queries, reparses) error) error {
+	return c.inTx(ctx, func(q *db.Queries, rp reparses) error {
+		before, err := dontstore.Covered(ctx, q)
+		if err != nil {
+			return dbErr("covered capcodes", err)
+		}
+		if err := fn(q, rp); err != nil {
+			return err
+		}
+		_, err = dontstore.Guard(ctx, q, before, confirm, by)
+		return guardErr(err)
+	})
 }
 
 // inTx runs fn in a transaction and then queues the re-parses its alias

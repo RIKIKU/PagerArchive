@@ -23,6 +23,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
 	"github.com/RIKIKU/PagerArchive/internal/decoder"
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/ingest"
 	"github.com/RIKIKU/PagerArchive/internal/integrations"
@@ -84,6 +85,10 @@ type Server struct {
 	// Redaction is retroactive redaction (P1, R45a): its status and an
 	// admin's controls, and its progress on /metrics; nil has none.
 	Redaction *redaction.Worker
+	// DontStore deletes the stored pages a "Don't store pages" template
+	// covers (R96d): its status and an admin's controls, and its progress
+	// on /metrics; nil has none.
+	DontStore *dontstore.Worker
 	// Noise is discarding probably noise and its quarantine (R35i); nil
 	// leaves its routes 404 and its metrics out.
 	Noise *noise.Discarder
@@ -585,9 +590,15 @@ func (s *Server) apiRoutes() map[string]http.HandlerFunc {
 		"PATCH /api/v1/admin/templates/{id}":  s.adminOnly(s.editTemplate),
 		"DELETE /api/v1/admin/templates/{id}": s.adminOnly(s.deleteTemplate),
 		// Template icons (R64-R66, ADR 0011).
-		"PUT /api/v1/admin/templates/{id}/icon":    s.adminOnly(s.putTemplateIcon),
-		"DELETE /api/v1/admin/templates/{id}/icon": s.adminOnly(s.deleteTemplateIcon),
-		"GET /api/v1/admin/agency-profiles":        s.adminOnly(s.agencyProfiles),
-		"GET /api/v1/icons/{file}":                 s.getIcon,
+		"PUT /api/v1/admin/templates/{id}/icon":       s.adminOnly(s.putTemplateIcon),
+		"PUT /api/v1/admin/templates/{id}/dont-store": s.adminOnly(s.putTemplateDontStore),
+		"GET /api/v1/admin/dont-store":                s.adminOnly(s.getDontStore),
+		"POST /api/v1/admin/dont-store/pause":         s.adminOnly(s.pauseDontStore),
+		"POST /api/v1/admin/dont-store/resume":        s.adminOnly(s.resumeDontStore),
+		"POST /api/v1/admin/dont-store/stop":          s.adminOnly(s.stopDontStore),
+		"POST /api/v1/admin/dont-store/start":         s.adminOnly(s.startDontStore),
+		"DELETE /api/v1/admin/templates/{id}/icon":    s.adminOnly(s.deleteTemplateIcon),
+		"GET /api/v1/admin/agency-profiles":           s.adminOnly(s.agencyProfiles),
+		"GET /api/v1/icons/{file}":                    s.getIcon,
 	}
 }

@@ -79,6 +79,7 @@ type Report struct {
 	ParseFailed     int64 // of Stored, flagged parse_failed (R4)
 	TooOld          int64 // older than the retention period (R83d)
 	Ignored         int64 // ignored capcodes (R16)
+	NotStored       int64 // to a template whose pages aren't stored (R96)
 	Refused         int64 // each reported by line number
 	SourceIDsGone   int64 // a redaction rule matched them: known by dedup key and time
 }
@@ -102,6 +103,7 @@ func (r Report) Write(w io.Writer) {
 		{"parse failures", r.ParseFailed},
 		{"skipped by retention", r.TooOld},
 		{"ignored capcodes", r.Ignored},
+		{"not stored (a template's \"Don't store pages\", R96)", r.NotStored},
 		{"refused lines", r.Refused},
 		{"source IDs not kept (a redaction rule matches them)", r.SourceIDsGone},
 	} {
@@ -465,7 +467,7 @@ func nextPages(ctx context.Context, conn *pgxpool.Conn, after time.Time) ([]stag
 }
 
 // counts is what one batch did, added to the report once it's committed.
-type counts struct{ stored, duplicates, near, already, parseFailed int64 }
+type counts struct{ stored, duplicates, near, already, parseFailed, notStored int64 }
 
 func (r *Report) add(c counts) {
 	r.Stored += c.stored
@@ -473,6 +475,7 @@ func (r *Report) add(c counts) {
 	r.NearDuplicates += c.near
 	r.AlreadyImported += c.already
 	r.ParseFailed += c.parseFailed
+	r.NotStored += c.notStored
 }
 
 // storeBatch stores one batch in one transaction, so a run that stops leaves
@@ -563,6 +566,8 @@ func (im *Importer) walk(ctx context.Context, q *db.Queries, batch []staged, sav
 			}
 		case alreadyInFile:
 			c.already++
+		case ingest.NotStored:
+			c.notStored++
 		}
 	}
 	return c, nil
@@ -599,6 +604,12 @@ type recentPage struct {
 // is merged, as a real run merges it; which copy its message would keep
 // isn't worked out, so the count of near duplicates is "about".
 func (d *dryRun) outcome(ctx context.Context, q *db.Queries, p staged, draft ingest.Draft, ratio float64) (ingest.Result, error) {
+	// R96: what a real run would drop, as it would be stored.
+	if drop, err := q.CapcodeNotStored(ctx, p.prep.Capcode); err != nil {
+		return ingest.Result{}, err
+	} else if drop {
+		return ingest.Result{Outcome: ingest.NotStored}, nil
+	}
 	key := [32]byte(draft.Params.DedupKey)
 	if p.sourceID == "" {
 		id := copyID{key, p.at}
