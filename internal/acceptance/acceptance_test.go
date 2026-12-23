@@ -29,6 +29,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/accounts"
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/events"
 	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/geocode"
@@ -67,6 +68,9 @@ type env struct {
 	job     *nightly.Job
 	// redactor is retroactive redaction (R45a), which the nightly run does.
 	redactor *redaction.Worker
+	// dontStore deletes the pages a "Don't store pages" template covers
+	// (R96d); tests run it with RunOnce.
+	dontStore *dontstore.Worker
 	// queries records the SQL of queries made for requests, when asked (A127).
 	queries *queryLog
 
@@ -270,6 +274,8 @@ func setup(t *testing.T, with ...traced) *env {
 	}
 	e.redactor = &redaction.Worker{Store: st, Network: n, Reparse: e.worker, Log: log, Poll: time.Minute, Tracer: tr}
 	srv.Redaction = e.redactor
+	e.dontStore = &dontstore.Worker{Store: st, Log: log, Poll: time.Minute, Tracer: tr}
+	srv.DontStore = e.dontStore
 	e.job = &nightly.Job{Store: st, Redaction: e.redactor, Location: melbourne, At: 3 * time.Hour, Now: time.Now, Log: log, Tracer: tr, Reports: srv.Reports}
 	srv.Nightly = e.job
 	e.handler = srv.Handler()

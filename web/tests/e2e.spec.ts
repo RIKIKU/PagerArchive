@@ -10118,3 +10118,171 @@ for (const colorScheme of ['light', 'dark'] as const) {
 		await phone.context().close();
 	});
 }
+
+// A239, A234-A238 in the browser (R96, ADR 0072): a template's "Don't store pages"
+// on its page, admins only. Turning it on shows how many stored pages it
+// deletes and asks to confirm, saying nothing comes back and backups keep
+// them until they age out; the deletion's progress shows there; the list
+// marks the template; a new page to its alias isn't stored; turned off, the
+// page says so. At 1,280 and 375 px, light and dark: axe passes, nothing
+// scrolls sideways, and every control is a 44 px target. Made-up template
+// "Test service N", alias 0961N01 and range alias 0962N__.
+test('A239 don\'t store pages on a template', async ({ browser, request }, info) => {
+	test.setTimeout(240_000);
+	const n = projectN(info);
+	const name = `Test service ${n}`;
+	const single = `0961${n}01`;
+	const job = uniqueJob();
+	sql(`
+INSERT INTO templates (name, agency) VALUES ('${name}', 'Test Service') ON CONFLICT DO NOTHING;
+INSERT INTO aliases (pattern, name, template_id) SELECT '${single}', 'Test pager ${n}', id FROM templates WHERE name = '${name}' ON CONFLICT DO NOTHING;
+INSERT INTO aliases (pattern, name, template_id) SELECT '0962${n}__', 'Test range ${n}', id FROM templates WHERE name = '${name}' ON CONFLICT DO NOTHING;
+`);
+	for (const [i, c] of [single, single, `0962${n}12`, `0961${n}09`].entries()) await post(request, c, `@@${job} HSF1 TEST PAGE ${i} @ 3 FICTION ST, MADEUPTON #STN4`);
+	const listed = await (await request.get(`${URL}/api/v1/admin/templates`, { headers: asRole('admin') })).json();
+	const tpl = listed.find((t: { name: string }) => t.name === name);
+	expect(tpl.dont_store).toBe(false);
+	const shots = process.env.SHOTS_DIR;
+	// Screenshots for the pull request (chromium only): the section in view.
+	const shot = async (page: Page, what: string, width: number, scheme: string) => {
+		if (!shots || info.project.name !== 'chromium') return;
+		const s = page.getByTestId(what === 'list' ? 'template-table' : 'dont-store');
+		if (what !== 'list') await s.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+		await page.screenshot({ path: join(shots, `a239-${what}-${width}-${scheme}.png`) });
+	};
+	const fits = async (page: Page, where: string) => {
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `no sideways scroll, ${where}`).toBeLessThanOrEqual(0);
+		expect(await axeOf(page), `axe, ${where}`).toEqual([]);
+		const small = await page.getByTestId('dont-store').evaluate((s) => {
+			const probe = document.createElement('div');
+			probe.style.height = 'var(--target)';
+			document.body.append(probe);
+			const target = probe.getBoundingClientRect().height;
+			probe.remove();
+			return [...s.querySelectorAll('button')]
+				.map((b) => [b.textContent?.trim(), b.getBoundingClientRect()] as const)
+				.filter(([, r]) => r.width > 0 && (r.width < target - 0.5 || r.height < target - 0.5))
+				.map(([t, r]) => `${t} ${Math.round(r.width)}x${Math.round(r.height)}`);
+		});
+		expect(small, `44 px targets, ${where}`).toEqual([]);
+	};
+
+	// Users can't see it, in the browser or the API.
+	const user = await (await signedIn(browser, 'user')).newPage();
+	await user.goto(`/admin/templates/${tpl.id}`);
+	await expect(user.getByRole('alert')).toHaveText('This page is for admins only.');
+	expect((await request.put(`${URL}/api/v1/admin/templates/${tpl.id}/dont-store`, { headers: asRole('user'), data: { dont_store: true, confirm: true } })).status()).toBe(403);
+	expect(await (await request.get(`${URL}/api/v1/templates`, { headers: asRole('user') })).text()).not.toContain('dont_store');
+	await user.context().close();
+
+	for (const width of [1280, 375]) {
+		for (const scheme of ['light', 'dark'] as const) {
+			const where = `${width} ${scheme}`;
+			const admin = await (await signedIn(browser, 'admin', { viewport: { width, height: 900 }, colorScheme: scheme })).newPage();
+			await admin.goto(`/admin/templates/${tpl.id}`);
+			const section = admin.getByTestId('dont-store');
+			await expect(section.getByRole('heading', { level: 2 })).toHaveText("Don't store pages");
+			await expect(section.getByTestId('dont-store-state')).toContainText('Off');
+			await fits(admin, `${where}, off`);
+			await shot(admin, 'setting', width, scheme);
+
+			// Turn on… asks first, with the count, and Cancel changes nothing.
+			await section.getByRole('button', { name: 'Turn on…' }).click();
+			const ask = section.getByRole('alertdialog');
+			await expect(ask.getByTestId('dont-store-count')).toHaveText('3 stored pages');
+			await expect(ask).toContainText("Deleted pages can't be brought back. Turning it off later only stores new pages again.");
+			await expect(ask).toContainText('Backups still hold the old pages until they age out of them.');
+			await fits(admin, `${where}, the confirmation`);
+			await shot(admin, 'confirm', width, scheme);
+			await ask.getByRole('button', { name: 'Cancel' }).click();
+			await expect(section.getByRole('alertdialog')).toHaveCount(0);
+			await admin.context().close();
+		}
+	}
+
+	// Confirmed: on, and the pages go in the background.
+	const admin = await (await signedIn(browser, 'admin')).newPage();
+	await admin.goto(`/admin/templates/${tpl.id}`);
+	const section = admin.getByTestId('dont-store');
+	await section.getByRole('button', { name: 'Turn on…' }).click();
+	await section.getByRole('button', { name: 'Delete 3 and turn on' }).click();
+	await expect(section.getByTestId('dont-store-state')).toContainText('On');
+	await expect(section.getByRole('status')).toContainText('3 stored pages are being deleted in the background');
+	await expect(section.getByTestId('dont-store-run-state')).toHaveText('Finished', { timeout: 30_000 });
+	await expect(section.getByTestId('dont-store-done')).toContainText('(100 %)');
+	const left = await (await request.get(`${URL}/api/v1/messages?job=${job}`, { headers: asRole('admin') })).json();
+	expect(left.messages.map((m: { capcode: string }) => m.capcode)).toEqual([`0961${n}09`]);
+	for (const width of [1280, 375]) {
+		for (const scheme of ['light', 'dark'] as const) {
+			const page = await (await signedIn(browser, 'admin', { viewport: { width, height: 900 }, colorScheme: scheme })).newPage();
+			await page.goto(`/admin/templates/${tpl.id}`);
+			await expect(page.getByTestId('dont-store-run-state')).toHaveText('Finished');
+			await fits(page, `${width} ${scheme}, on`);
+			await shot(page, 'progress', width, scheme);
+			await page.goto('/admin/templates');
+			const tag = page.getByTestId('template-table').locator(`tr[data-template="${name}"]`).getByTestId('dont-store-tag');
+			await expect(tag).toHaveText('Pages not stored');
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `list, ${width} ${scheme}`).toBeLessThanOrEqual(0);
+			expect(await axeOf(page), `list axe, ${width} ${scheme}`).toEqual([]);
+			await shot(page, 'list', width, scheme);
+			await page.context().close();
+		}
+	}
+
+	// A new page to its alias isn't stored.
+	const res = await request.post(`${URL}/api/v1/pages`, {
+		headers: { Authorization: `Bearer ${KEY}` },
+		data: { capcode: single, text: `@@${job} HSF1 TEST PAGE AGAIN`, received_at: new Date().toISOString(), baud: 512 }
+	});
+	expect((await res.json()).outcome).toBe('not_stored');
+
+	// For the pull request's screenshots only (SHOTS_DIR, chromium, run on
+	// its own): a made-up run held part way, as the section shows it.
+	if (shots && info.project.name === 'chromium') {
+		sql(`UPDATE dont_store_runs SET state = 'paused', total = 52400, done = 18500, finished_at = NULL;`);
+		for (const width of [1280, 375]) {
+			for (const scheme of ['light', 'dark'] as const) {
+				const page = await (await signedIn(browser, 'admin', { viewport: { width, height: 900 }, colorScheme: scheme })).newPage();
+				await page.goto(`/admin/templates/${tpl.id}`);
+				await expect(page.getByTestId('dont-store-run-state')).toHaveText('Paused');
+				await expect(page.getByTestId('dont-store-done')).toContainText('18,500 of 52,400 pages (35 %)');
+				await fits(page, `${width} ${scheme}, paused`);
+				await shot(page, 'paused', width, scheme);
+				await page.context().close();
+			}
+		}
+		sql(`UPDATE dont_store_runs SET state = 'finished', total = done, done = done, finished_at = now();`);
+	}
+
+	// R96e: an alias added to it asks first, with the count of the stored
+	// pages it covers, and Cancel adds nothing; confirmed, they're deleted.
+	const extra = `0961${n}05`;
+	await post(request, extra, `@@${uniqueJob()} HSF1 TEST PAGE BEFORE ITS ALIAS`);
+	await admin.goto('/admin/aliases');
+	await admin.getByRole('button', { name: 'Add alias' }).click();
+	const add = admin.getByTestId('alias-form');
+	await add.getByLabel('Capcode or pattern').fill(extra);
+	await add.getByLabel('Name').fill(`Test pager ${n} extra`);
+	await add.getByLabel('Template').selectOption({ label: `${name} (Test Service)` });
+	await add.getByRole('button', { name: 'Add alias' }).click();
+	const confirmAdd = add.getByTestId('alias-delete-confirm');
+	await expect(confirmAdd).toContainText('Saving deletes 1 stored page to this capcode');
+	expect(await axeOf(admin), 'axe, the alias confirmation').toEqual([]);
+	await confirmAdd.getByRole('button', { name: 'Cancel' }).click();
+	await expect(add.getByTestId('alias-delete-confirm')).toHaveCount(0);
+	const none = await (await request.get(`${URL}/api/v1/admin/aliases?q=${extra}`, { headers: asRole('admin') })).json();
+	expect(none.aliases.filter((a: { pattern: string }) => a.pattern === extra), 'Cancel adds nothing').toEqual([]);
+	await add.getByRole('button', { name: 'Add alias' }).click();
+	await add.getByTestId('alias-delete-confirm').getByRole('button', { name: 'Delete and save' }).click();
+	await expect(admin.getByRole('status')).toContainText('Alias added.');
+	await expect
+		.poll(async () => (await (await request.get(`${URL}/api/v1/messages?capcode=${extra}`, { headers: asRole('admin') })).json()).messages.length, { timeout: 30_000 })
+		.toBe(0);
+	await admin.goto(`/admin/templates/${tpl.id}`);
+
+	// Turned off: it says so, and nothing comes back.
+	await section.getByRole('button', { name: 'Turn off' }).click();
+	await expect(section.getByRole('status')).toContainText('Pages deleted before stay deleted.');
+	await expect(section.getByTestId('dont-store-state')).toContainText('Off');
+	await admin.context().close();
+});

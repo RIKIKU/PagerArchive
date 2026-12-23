@@ -170,6 +170,31 @@ export interface NoiseDiscard {
 	pages: QuarantinedPage[];
 }
 
+/** R96d: the deletion of the stored pages a "Don't store pages" template covers (counts only). */
+export interface DontStoreStatus {
+	state: 'idle' | 'running' | 'paused' | 'stopped';
+	/** Pages to delete, and deleted so far (the last run's while idle). */
+	total: number;
+	done: number;
+	percent: number;
+	per_minute: number;
+	eta_seconds: number | null;
+	started_at: string | null;
+	changed_at: string | null;
+	finished_at: string | null;
+}
+
+/** R96c, R96e: a change that would delete stored pages, refused until confirmed. */
+export interface ConfirmDelete {
+	error: string;
+	code: 'confirm_delete_pages';
+	pages: number;
+}
+
+/** The confirmation a change needs, if the error is one (R96c, R96e). */
+export const confirmDeleteOf = (e: unknown): ConfirmDelete | undefined =>
+	e instanceof ApiError && e.body?.code === 'confirm_delete_pages' ? (e.body as unknown as ConfirmDelete) : undefined;
+
 /** R45a: retroactive redaction, its state and how far it has got (counts and codes only). */
 export interface RedactionStatus {
 	state: 'idle' | 'running' | 'paused' | 'stopped';
@@ -427,6 +452,8 @@ export interface AdminTemplate {
 	aliases: number;
 	/** R64: other templates whose names differ from this one's only in letter case (from before the rule). */
 	same_name_as?: string[];
+	/** R96: its pages aren't stored (admins only). */
+	dont_store: boolean;
 }
 
 export interface TemplateInput {
@@ -491,6 +518,8 @@ export interface AliasInput {
 	name: string;
 	template_id: number | null;
 	ignored: boolean;
+	/** R96e: the admin has seen how many stored pages this deletes, and goes ahead. */
+	confirm_delete?: boolean;
 }
 
 export interface AdminAliasRow {
@@ -1125,7 +1154,8 @@ export const api = {
 	editRequest: (id: number, r: RequestInput) => request<void>('PUT', `/api/v1/alias-requests/${id}`, r),
 	withdrawRequest: (id: number) => request<void>('POST', `/api/v1/alias-requests/${id}/withdraw`),
 	adminRequests: (status: 'waiting' | 'closed') => get<AliasRequest[]>(`/api/v1/admin/alias-requests?status=${status}`),
-	approveRequest: (id: number) => request<void>('POST', `/api/v1/admin/alias-requests/${id}/approve`),
+	approveRequest: (id: number, confirm_delete = false) =>
+		request<void>('POST', `/api/v1/admin/alias-requests/${id}/approve`, confirm_delete ? { confirm_delete } : undefined),
 	rejectRequest: (id: number, feedback: string) =>
 		request<void>('POST', `/api/v1/admin/alias-requests/${id}/reject`, { feedback }),
 	adminAliases: (q: string) =>
@@ -1137,6 +1167,12 @@ export const api = {
 	deleteAlias: (id: number) => request<AliasDeleted>('DELETE', `/api/v1/admin/aliases/${id}`),
 	// Templates and their icons (R64-R66).
 	adminTemplates: () => get<AdminTemplate[]>('/api/v1/admin/templates'),
+	/** R96: turns a template's "Don't store pages" on or off; turning it on is refused (ConfirmDelete) until confirmed. */
+	setDontStore: (id: number, dont_store: boolean, confirm: boolean) =>
+		request<{ changed: boolean; pages: number }>('PUT', `/api/v1/admin/templates/${id}/dont-store`, { dont_store, confirm }),
+	/** R96d: the deletion, and an admin's pause, resume, stop and start again. */
+	dontStore: () => get<DontStoreStatus>('/api/v1/admin/dont-store'),
+	dontStoreAction: (action: 'pause' | 'resume' | 'stop' | 'start') => request<DontStoreStatus>('POST', `/api/v1/admin/dont-store/${action}`),
 	agencyProfiles: () => get<string[]>('/api/v1/admin/agency-profiles'),
 	createTemplate: (t: TemplateInput) => request<{ id: number }>('POST', '/api/v1/admin/templates', t),
 	editTemplate: (id: number, t: TemplateInput) => request<void>('PATCH', `/api/v1/admin/templates/${id}`, t),

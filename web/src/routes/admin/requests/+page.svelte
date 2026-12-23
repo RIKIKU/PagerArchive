@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, type AliasRequest, type Meta } from '#lib/api.ts';
+	import { api, confirmDeleteOf, type AliasRequest, type Meta } from '#lib/api.ts';
 	import RequestCard from '#lib/RequestCard.svelte';
 	import { refreshWaiting } from '#lib/waiting.svelte.ts';
 	import FieldError from '#lib/FieldError.svelte';
@@ -21,6 +21,9 @@
 	let feedback = $state('');
 	let feedbackError = $state('');
 	let busy = $state(false);
+	// R96e: a request whose approval deletes stored pages (it puts an alias
+	// on a template whose pages aren't stored), and how many: asked first.
+	let asking: { id: number; pages: number } | undefined = $state();
 	const tz = $derived(meta?.time_zone ?? 'UTC');
 
 	api.meta().then((m) => (meta = m));
@@ -58,9 +61,17 @@
 		}
 	}
 
-	const approve = (r: AliasRequest) =>
+	const approve = (r: AliasRequest, confirmDelete = false) =>
 		act(async () => {
-			await api.approveRequest(r.id);
+			try {
+				await api.approveRequest(r.id, confirmDelete);
+			} catch (e) {
+				const c = confirmDeleteOf(e);
+				if (!c) throw e;
+				asking = { id: r.id, pages: c.pages };
+				return '';
+			}
+			asking = undefined;
 			return `Approved ${describe(r)}.`;
 		});
 	const reject = (r: AliasRequest) =>
@@ -95,7 +106,18 @@
 			<RequestCard {r} {tz} level={2}>
 				{#snippet actions()}
 					{#if r.status === 'waiting'}
-						{#if rejecting === r.id}
+						{#if asking?.id === r.id}
+							<div class="confirm" role="alertdialog" aria-labelledby="ask-{r.id}" data-testid="approve-delete-confirm">
+								<p id="ask-{r.id}">
+									The template it asks for doesn't store pages. Approving deletes <strong>{asking.pages.toLocaleString('en-AU')} stored
+									{asking.pages === 1 ? 'page' : 'pages'}</strong> to {r.pattern}, in the background, and they can't be brought back. Backups still hold them until they age out.
+								</p>
+								<div class="buttons">
+									<button type="button" class="danger" disabled={busy} onclick={() => approve(r, true)}>Delete and approve</button>
+									<button type="button" class="secondary" disabled={busy} onclick={() => (asking = undefined)}>Cancel</button>
+								</div>
+							</div>
+						{:else if rejecting === r.id}
 							<form
 								class="reject"
 								novalidate
@@ -142,6 +164,17 @@
 	.list {
 		margin: 0;
 		max-width: var(--measure-wide);
+	}
+	.confirm {
+		width: 100%;
+		max-width: var(--measure-narrow);
+		padding: var(--space-sm) var(--space-md);
+		border-radius: var(--radius);
+		background: var(--warn-bg);
+		color: var(--warn-fg);
+	}
+	.confirm p {
+		margin: 0;
 	}
 	.reject {
 		width: 100%;

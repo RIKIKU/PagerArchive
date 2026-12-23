@@ -113,7 +113,9 @@ const icons = {
 	// "humans are better with pictures than words").
 	eventsettings: 'bell-cog',
 	archive: 'archive',
-	server: 'server-cog'
+	server: 'server-cog',
+	// R96: a template whose pages aren't stored.
+	dontstore: 'database-off'
 };
 
 const version = JSON.parse(readFileSync(`${pkg}package.json`, 'utf8')).version;

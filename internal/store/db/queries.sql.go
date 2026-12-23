@@ -414,6 +414,23 @@ func (q *Queries) AdminIntegrationsOfUser(ctx context.Context, ownerID int64) ([
 	return items, nil
 }
 
+const advanceDontStoreRun = `-- name: AdvanceDontStoreRun :exec
+UPDATE dont_store_runs SET after_id = $1::bigint, done = done + $2::bigint
+WHERE id = $3::bigint
+`
+
+type AdvanceDontStoreRunParams struct {
+	AfterID int64
+	Deleted int64
+	ID      int64
+}
+
+// Where the walk has got: written with the batch it ends.
+func (q *Queries) AdvanceDontStoreRun(ctx context.Context, arg AdvanceDontStoreRunParams) error {
+	_, err := q.db.Exec(ctx, advanceDontStoreRun, arg.AfterID, arg.Deleted, arg.ID)
+	return err
+}
+
 const advanceRedactionRun = `-- name: AdvanceRedactionRun :exec
 UPDATE redaction_runs SET after_id = $1::bigint, done = done + $2::bigint,
     redacted = redacted + $3::bigint, pages_done = $4::bool
@@ -1142,6 +1159,21 @@ func (q *Queries) BackfillNoise(ctx context.Context, arg BackfillNoiseParams) (i
 	return result.RowsAffected(), nil
 }
 
+const cancelDeliveriesMatching = `-- name: CancelDeliveriesMatching :execrows
+UPDATE deliveries d SET status = 'cancelled', next_attempt_at = NULL, updated_at = now()
+FROM messages m
+WHERE d.status = 'pending' AND m.id = d.message_id AND m.capcode LIKE ANY($1::text[])
+`
+
+// R96: integrations' waiting deliveries of those pages are cancelled.
+func (q *Queries) CancelDeliveriesMatching(ctx context.Context, patterns []string) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelDeliveriesMatching, patterns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelFirstAdminInvitations = `-- name: CancelFirstAdminInvitations :many
 UPDATE invitations SET status = 'cancelled', cancelled_at = now()
 WHERE first_admin AND status = 'pending'
@@ -1321,6 +1353,22 @@ type CapcodeEntriesOfAliasParams struct {
 func (q *Queries) CapcodeEntriesOfAlias(ctx context.Context, arg CapcodeEntriesOfAliasParams) error {
 	_, err := q.db.Exec(ctx, capcodeEntriesOfAlias, arg.Capcode, arg.AliasID)
 	return err
+}
+
+const capcodeNotStored = `-- name: CapcodeNotStored :one
+SELECT EXISTS (
+    SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+    WHERE t.dont_store AND $1::text LIKE a.pattern
+)::bool
+`
+
+// R96: whether an alias on a "Don't store pages" template covers a capcode,
+// read as the page is stored (no cache).
+func (q *Queries) CapcodeNotStored(ctx context.Context, capcode string) (bool, error) {
+	row := q.db.QueryRow(ctx, capcodeNotStored, capcode)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const capcodeReport = `-- name: CapcodeReport :many
@@ -1713,6 +1761,18 @@ func (q *Queries) CountLiveInvitationsBy(ctx context.Context, arg CountLiveInvit
 	return count, err
 }
 
+const countMessagesMatching = `-- name: CountMessagesMatching :one
+SELECT count(*)::bigint FROM messages WHERE capcode LIKE ANY($1::text[])
+`
+
+// R96: the stored pages to the capcodes these patterns cover.
+func (q *Queries) CountMessagesMatching(ctx context.Context, patterns []string) (int64, error) {
+	row := q.db.QueryRow(ctx, countMessagesMatching, patterns)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countMessagesToRedact = `-- name: CountMessagesToRedact :one
 SELECT count(*) FROM messages
 `
@@ -1906,6 +1966,20 @@ type CreateClientParams struct {
 
 func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) error {
 	_, err := q.db.Exec(ctx, createClient, arg.ID, arg.Name, arg.KeyHash)
+	return err
+}
+
+const createDontStoreRun = `-- name: CreateDontStoreRun :exec
+INSERT INTO dont_store_runs (state, total, started_by) VALUES ('running', $1::bigint, $2)
+`
+
+type CreateDontStoreRunParams struct {
+	Total     int64
+	StartedBy *int64
+}
+
+func (q *Queries) CreateDontStoreRun(ctx context.Context, arg CreateDontStoreRunParams) error {
+	_, err := q.db.Exec(ctx, createDontStoreRun, arg.Total, arg.StartedBy)
 	return err
 }
 
@@ -2656,6 +2730,61 @@ func (q *Queries) DeleteMessagesBefore(ctx context.Context, arg DeleteMessagesBe
 	return column_1, err
 }
 
+const deleteNotStoredBatch = `-- name: DeleteNotStoredBatch :one
+WITH picked AS (
+    SELECT m.id FROM messages m
+    WHERE m.id > $1::bigint
+      AND EXISTS (SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+                  WHERE t.dont_store AND m.capcode LIKE a.pattern)
+    ORDER BY m.id
+    LIMIT $2::int
+), gone AS (
+    DELETE FROM messages WHERE id IN (SELECT id FROM picked) RETURNING id
+)
+SELECT (SELECT count(*) FROM picked)::bigint AS picked,
+       (SELECT count(*) FROM gone)::bigint AS deleted,
+       COALESCE((SELECT max(id) FROM picked), $1::bigint)::bigint AS last
+`
+
+type DeleteNotStoredBatchParams struct {
+	AfterID int64
+	Batch   int32
+}
+
+type DeleteNotStoredBatchRow struct {
+	Picked  int64
+	Deleted int64
+	Last    int64
+}
+
+// R96: one batch of the deletion's walk: the next pages after after_id whose
+// capcode an alias on a "Don't store pages" template covers now, deleted.
+// Receptions, copies, deliveries, notifications, album and large-event
+// membership, areas and localities go with them (cascade); the search
+// indexes are the table's own. picked is how many were found, last the
+// walk's new place.
+func (q *Queries) DeleteNotStoredBatch(ctx context.Context, arg DeleteNotStoredBatchParams) (DeleteNotStoredBatchRow, error) {
+	row := q.db.QueryRow(ctx, deleteNotStoredBatch, arg.AfterID, arg.Batch)
+	var i DeleteNotStoredBatchRow
+	err := row.Scan(&i.Picked, &i.Deleted, &i.Last)
+	return i, err
+}
+
+const deleteNotStoredDiscarded = `-- name: DeleteNotStoredDiscarded :execrows
+DELETE FROM discarded_pages d
+WHERE EXISTS (SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+              WHERE t.dont_store AND d.capcode LIKE a.pattern)
+`
+
+// R96: pages in the probably-noise quarantine (R35i) to those capcodes go too.
+func (q *Queries) DeleteNotStoredDiscarded(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteNotStoredDiscarded)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNotificationDevice = `-- name: DeleteNotificationDevice :exec
 DELETE FROM notification_devices WHERE id = $1
 `
@@ -3029,6 +3158,32 @@ func (q *Queries) DistanceToStreet(ctx context.Context, arg DistanceToStreetPara
 	var metres float64
 	err := row.Scan(&metres)
 	return metres, err
+}
+
+const dontStorePatterns = `-- name: DontStorePatterns :many
+SELECT a.pattern FROM aliases a JOIN templates t ON t.id = a.template_id WHERE t.dont_store ORDER BY a.pattern
+`
+
+// R96: the capcodes and patterns of every alias on a "Don't store pages"
+// template: a page to a capcode one of them covers is never stored.
+func (q *Queries) DontStorePatterns(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, dontStorePatterns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var pattern string
+		if err := rows.Scan(&pattern); err != nil {
+			return nil, err
+		}
+		items = append(items, pattern)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dueDeliveries = `-- name: DueDeliveries :many
@@ -3477,6 +3632,16 @@ func (q *Queries) FinishDelivery(ctx context.Context, arg FinishDeliveryParams) 
 	return err
 }
 
+const finishDontStoreRun = `-- name: FinishDontStoreRun :exec
+UPDATE dont_store_runs SET state = 'finished', changed_at = now(), finished_at = now(), total = done
+WHERE id = $1
+`
+
+func (q *Queries) FinishDontStoreRun(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, finishDontStoreRun, id)
+	return err
+}
+
 const finishNotificationSend = `-- name: FinishNotificationSend :exec
 DELETE FROM notification_sends WHERE id = $1
 `
@@ -3606,6 +3771,22 @@ func (q *Queries) ForgetInterruptedSends(ctx context.Context, before time.Time) 
 	return result.RowsAffected(), nil
 }
 
+const forgetNotificationsMatching = `-- name: ForgetNotificationsMatching :execrows
+DELETE FROM notifications n USING messages m
+WHERE m.id = n.message_id AND m.capcode LIKE ANY($1::text[])
+`
+
+// R96: the notifications of the pages to the capcodes these patterns cover,
+// waiting or told, and with them their sends (cascade): none is sent for a
+// page that's to be deleted.
+func (q *Queries) ForgetNotificationsMatching(ctx context.Context, patterns []string) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetNotificationsMatching, patterns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const forgetOldNotifications = `-- name: ForgetOldNotifications :execrows
 DELETE FROM notifications WHERE due_at < $1::timestamptz
 `
@@ -3616,6 +3797,29 @@ func (q *Queries) ForgetOldNotifications(ctx context.Context, before time.Time) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getDontStoreRun = `-- name: GetDontStoreRun :one
+SELECT id, state, total, done, after_id, epoch, started_by, started_at, changed_at, finished_at FROM dont_store_runs
+`
+
+// R96: the deletion's run, the latest; there's at most one.
+func (q *Queries) GetDontStoreRun(ctx context.Context) (DontStoreRun, error) {
+	row := q.db.QueryRow(ctx, getDontStoreRun)
+	var i DontStoreRun
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.Total,
+		&i.Done,
+		&i.AfterID,
+		&i.Epoch,
+		&i.StartedBy,
+		&i.StartedAt,
+		&i.ChangedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const getRedactionRun = `-- name: GetRedactionRun :one
@@ -5397,7 +5601,7 @@ func (q *Queries) ListServiceAccounts(ctx context.Context) ([]ListServiceAccount
 }
 
 const listTemplates = `-- name: ListTemplates :many
-SELECT t.id, t.name, t.agency, t.icon_sha256, t.colour, t.agency_profile,
+SELECT t.id, t.name, t.agency, t.icon_sha256, t.colour, t.agency_profile, t.dont_store,
        (SELECT count(*) FROM aliases a WHERE a.template_id = t.id) AS alias_count
 FROM templates t
 ORDER BY t.name
@@ -5410,6 +5614,7 @@ type ListTemplatesRow struct {
 	IconSha256    *string
 	Colour        *string
 	AgencyProfile *string
+	DontStore     bool
 	AliasCount    int64
 }
 
@@ -5429,6 +5634,7 @@ func (q *Queries) ListTemplates(ctx context.Context) ([]ListTemplatesRow, error)
 			&i.IconSha256,
 			&i.Colour,
 			&i.AgencyProfile,
+			&i.DontStore,
 			&i.AliasCount,
 		); err != nil {
 			return nil, err
@@ -5574,6 +5780,51 @@ SELECT pg_advisory_xact_lock(hashtextextended('dedup ' || $1::text, 0))
 // copies of one page, exact or near, can't both be stored as messages.
 func (q *Queries) LockCapcode(ctx context.Context, capcode string) error {
 	_, err := q.db.Exec(ctx, lockCapcode, capcode)
+	return err
+}
+
+const lockDontStore = `-- name: LockDontStore :exec
+SELECT pg_advisory_xact_lock(hashtextextended('dont store', 0))
+`
+
+// R96: an admin's change that covers more capcodes, until it commits.
+func (q *Queries) LockDontStore(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockDontStore)
+	return err
+}
+
+const lockDontStoreRun = `-- name: LockDontStoreRun :one
+SELECT id, state, total, done, after_id, epoch, started_by, started_at, changed_at, finished_at FROM dont_store_runs FOR UPDATE
+`
+
+// As GetDontStoreRun, locked until the transaction ends.
+func (q *Queries) LockDontStoreRun(ctx context.Context) (DontStoreRun, error) {
+	row := q.db.QueryRow(ctx, lockDontStoreRun)
+	var i DontStoreRun
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.Total,
+		&i.Done,
+		&i.AfterID,
+		&i.Epoch,
+		&i.StartedBy,
+		&i.StartedAt,
+		&i.ChangedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const lockDontStoreShared = `-- name: LockDontStoreShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('dont store', 0))
+`
+
+// R96: a page being stored holds this until its transaction ends, and an
+// admin's change that covers more capcodes waits for it (LockDontStore), so
+// no page decided on before the change is committed after it unseen.
+func (q *Queries) LockDontStoreShared(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockDontStoreShared)
 	return err
 }
 
@@ -7973,6 +8224,34 @@ func (q *Queries) ResendInvitation(ctx context.Context, arg ResendInvitationPara
 	return err
 }
 
+const restartDontStoreRun = `-- name: RestartDontStoreRun :exec
+UPDATE dont_store_runs SET state = 'running', total = $1::bigint,
+    done = CASE WHEN $2::bool THEN done ELSE 0 END, after_id = 0, epoch = epoch + 1,
+    started_by = $3,
+    started_at = CASE WHEN $2::bool THEN started_at ELSE now() END,
+    changed_at = now(), finished_at = NULL
+WHERE id = $4::bigint
+`
+
+type RestartDontStoreRunParams struct {
+	Total     int64
+	KeepDone  bool
+	StartedBy *int64
+	ID        int64
+}
+
+// From the beginning of the pages again, keeping what it has deleted so
+// far when it hadn't finished (keep_done).
+func (q *Queries) RestartDontStoreRun(ctx context.Context, arg RestartDontStoreRunParams) error {
+	_, err := q.db.Exec(ctx, restartDontStoreRun,
+		arg.Total,
+		arg.KeepDone,
+		arg.StartedBy,
+		arg.ID,
+	)
+	return err
+}
+
 const restartRedactionRun = `-- name: RestartRedactionRun :exec
 UPDATE redaction_runs SET state = $1::text, reason = $2::text, rules_hash = $3::text,
     total = $4::bigint, done = 0, redacted = 0, after_id = 0, pages_done = false, source_after = '', sources_done = false,
@@ -8906,6 +9185,20 @@ func (q *Queries) SetClientVersion(ctx context.Context, arg SetClientVersionPara
 	return err
 }
 
+const setDontStoreRunState = `-- name: SetDontStoreRunState :exec
+UPDATE dont_store_runs SET state = $1::text, changed_at = now() WHERE id = $2::bigint
+`
+
+type SetDontStoreRunStateParams struct {
+	State string
+	ID    int64
+}
+
+func (q *Queries) SetDontStoreRunState(ctx context.Context, arg SetDontStoreRunStateParams) error {
+	_, err := q.db.Exec(ctx, setDontStoreRunState, arg.State, arg.ID)
+	return err
+}
+
 const setFeatureAccess = `-- name: SetFeatureAccess :exec
 UPDATE feature_access SET access = $1::text, changed_by = $2::bigint, changed_at = now()
 WHERE feature = $3::text
@@ -9137,6 +9430,20 @@ type SetSettingParams struct {
 
 func (q *Queries) SetSetting(ctx context.Context, arg SetSettingParams) error {
 	_, err := q.db.Exec(ctx, setSetting, arg.Key, arg.Value)
+	return err
+}
+
+const setTemplateDontStore = `-- name: SetTemplateDontStore :exec
+UPDATE templates SET dont_store = $1::bool WHERE id = $2::bigint
+`
+
+type SetTemplateDontStoreParams struct {
+	DontStore bool
+	ID        int64
+}
+
+func (q *Queries) SetTemplateDontStore(ctx context.Context, arg SetTemplateDontStoreParams) error {
+	_, err := q.db.Exec(ctx, setTemplateDontStore, arg.DontStore, arg.ID)
 	return err
 }
 
@@ -9508,6 +9815,24 @@ func (q *Queries) TemplateByName(ctx context.Context, name string) (TemplateByNa
 		&i.Colour,
 		&i.AgencyProfile,
 	)
+	return i, err
+}
+
+const templateDontStoreForUpdate = `-- name: TemplateDontStoreForUpdate :one
+SELECT id, name, dont_store FROM templates WHERE id = $1 FOR UPDATE
+`
+
+type TemplateDontStoreForUpdateRow struct {
+	ID        int64
+	Name      string
+	DontStore bool
+}
+
+// R96: a template's "Don't store pages" setting, locked for an admin's change.
+func (q *Queries) TemplateDontStoreForUpdate(ctx context.Context, id int64) (TemplateDontStoreForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, templateDontStoreForUpdate, id)
+	var i TemplateDontStoreForUpdateRow
+	err := row.Scan(&i.ID, &i.Name, &i.DontStore)
 	return i, err
 }
 

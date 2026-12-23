@@ -18,6 +18,9 @@ import (
 // catalogError answers a refused change with its message and anything
 // else as a server error.
 func (s *Server) catalogError(w http.ResponseWriter, r *http.Request, op string, err error) {
+	if confirmDelete(w, err) {
+		return
+	}
 	var refusal *catalog.Refusal
 	if errors.As(err, &refusal) {
 		writeJSON(w, refusal.Status, Problem{Error: refusal.Msg, Code: refusal.Code})
@@ -162,11 +165,16 @@ func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	opts, ok := approveOptions(w, r)
+	if !ok {
+		return
+	}
 	admin := currentUser(r).ID
-	if err := s.Catalog.ApproveRequest(r.Context(), admin, id); err != nil {
+	if err := s.Catalog.ApproveRequest(r.Context(), admin, id, opts.ConfirmDelete); err != nil {
 		s.catalogError(w, r, "approve alias request", err)
 		return
 	}
+	s.DontStore.Wake()
 	s.Log.Info("alias request approved", "request", id, "by", admin)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -323,6 +331,7 @@ func (s *Server) createAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("alias added", "alias", id, "by", currentUser(r).ID)
+	s.DontStore.Wake()
 	writeJSON(w, http.StatusCreated, Created{ID: id})
 }
 
@@ -340,6 +349,7 @@ func (s *Server) editAlias(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("alias changed", "alias", id, "by", currentUser(r).ID)
+	s.DontStore.Wake()
 	w.WriteHeader(http.StatusNoContent)
 }
 

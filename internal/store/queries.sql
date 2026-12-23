@@ -199,7 +199,7 @@ VALUES ($1, $2, $3, sqlc.narg(text))
 ON CONFLICT DO NOTHING;
 
 -- name: ListTemplates :many
-SELECT t.id, t.name, t.agency, t.icon_sha256, t.colour, t.agency_profile,
+SELECT t.id, t.name, t.agency, t.icon_sha256, t.colour, t.agency_profile, t.dont_store,
        (SELECT count(*) FROM aliases a WHERE a.template_id = t.id) AS alias_count
 FROM templates t
 ORDER BY t.name;
@@ -2543,3 +2543,110 @@ WHERE status = 'delivered' AND next_attempt_at <= sqlc.arg(now)::timestamptz AND
 -- name: RequeueExpiredReminders :execrows
 UPDATE notification_sends SET status = 'pending', receipt = NULL, next_attempt_at = sqlc.arg(at)::timestamptz
 WHERE status = 'delivered' AND next_attempt_at <= sqlc.arg(now)::timestamptz;
+
+-- name: TemplateDontStoreForUpdate :one
+-- R96: a template's "Don't store pages" setting, locked for an admin's change.
+SELECT id, name, dont_store FROM templates WHERE id = $1 FOR UPDATE;
+
+-- name: SetTemplateDontStore :exec
+UPDATE templates SET dont_store = sqlc.arg(dont_store)::bool WHERE id = sqlc.arg(id)::bigint;
+
+-- name: DontStorePatterns :many
+-- R96: the capcodes and patterns of every alias on a "Don't store pages"
+-- template: a page to a capcode one of them covers is never stored.
+SELECT a.pattern FROM aliases a JOIN templates t ON t.id = a.template_id WHERE t.dont_store ORDER BY a.pattern;
+
+-- name: LockDontStoreShared :exec
+-- R96: a page being stored holds this until its transaction ends, and an
+-- admin's change that covers more capcodes waits for it (LockDontStore), so
+-- no page decided on before the change is committed after it unseen.
+SELECT pg_advisory_xact_lock_shared(hashtextextended('dont store', 0));
+
+-- name: LockDontStore :exec
+-- R96: an admin's change that covers more capcodes, until it commits.
+SELECT pg_advisory_xact_lock(hashtextextended('dont store', 0));
+
+-- name: CapcodeNotStored :one
+-- R96: whether an alias on a "Don't store pages" template covers a capcode,
+-- read as the page is stored (no cache).
+SELECT EXISTS (
+    SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+    WHERE t.dont_store AND sqlc.arg(capcode)::text LIKE a.pattern
+)::bool;
+
+-- name: CountMessagesMatching :one
+-- R96: the stored pages to the capcodes these patterns cover.
+SELECT count(*)::bigint FROM messages WHERE capcode LIKE ANY(sqlc.arg(patterns)::text[]);
+
+-- name: ForgetNotificationsMatching :execrows
+-- R96: the notifications of the pages to the capcodes these patterns cover,
+-- waiting or told, and with them their sends (cascade): none is sent for a
+-- page that's to be deleted.
+DELETE FROM notifications n USING messages m
+WHERE m.id = n.message_id AND m.capcode LIKE ANY(sqlc.arg(patterns)::text[]);
+
+-- name: CancelDeliveriesMatching :execrows
+-- R96: integrations' waiting deliveries of those pages are cancelled.
+UPDATE deliveries d SET status = 'cancelled', next_attempt_at = NULL, updated_at = now()
+FROM messages m
+WHERE d.status = 'pending' AND m.id = d.message_id AND m.capcode LIKE ANY(sqlc.arg(patterns)::text[]);
+
+-- name: DeleteNotStoredBatch :one
+-- R96: one batch of the deletion's walk: the next pages after after_id whose
+-- capcode an alias on a "Don't store pages" template covers now, deleted.
+-- Receptions, copies, deliveries, notifications, album and large-event
+-- membership, areas and localities go with them (cascade); the search
+-- indexes are the table's own. picked is how many were found, last the
+-- walk's new place.
+WITH picked AS (
+    SELECT m.id FROM messages m
+    WHERE m.id > sqlc.arg(after_id)::bigint
+      AND EXISTS (SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+                  WHERE t.dont_store AND m.capcode LIKE a.pattern)
+    ORDER BY m.id
+    LIMIT sqlc.arg(batch)::int
+), gone AS (
+    DELETE FROM messages WHERE id IN (SELECT id FROM picked) RETURNING id
+)
+SELECT (SELECT count(*) FROM picked)::bigint AS picked,
+       (SELECT count(*) FROM gone)::bigint AS deleted,
+       COALESCE((SELECT max(id) FROM picked), sqlc.arg(after_id)::bigint)::bigint AS last;
+
+-- name: DeleteNotStoredDiscarded :execrows
+-- R96: pages in the probably-noise quarantine (R35i) to those capcodes go too.
+DELETE FROM discarded_pages d
+WHERE EXISTS (SELECT 1 FROM aliases a JOIN templates t ON t.id = a.template_id
+              WHERE t.dont_store AND d.capcode LIKE a.pattern);
+
+-- name: GetDontStoreRun :one
+-- R96: the deletion's run, the latest; there's at most one.
+SELECT id, state, total, done, after_id, epoch, started_by, started_at, changed_at, finished_at FROM dont_store_runs;
+
+-- name: LockDontStoreRun :one
+-- As GetDontStoreRun, locked until the transaction ends.
+SELECT id, state, total, done, after_id, epoch, started_by, started_at, changed_at, finished_at FROM dont_store_runs FOR UPDATE;
+
+-- name: CreateDontStoreRun :exec
+INSERT INTO dont_store_runs (state, total, started_by) VALUES ('running', sqlc.arg(total)::bigint, sqlc.narg(started_by));
+
+-- name: RestartDontStoreRun :exec
+-- From the beginning of the pages again, keeping what it has deleted so
+-- far when it hadn't finished (keep_done).
+UPDATE dont_store_runs SET state = 'running', total = sqlc.arg(total)::bigint,
+    done = CASE WHEN sqlc.arg(keep_done)::bool THEN done ELSE 0 END, after_id = 0, epoch = epoch + 1,
+    started_by = sqlc.narg(started_by),
+    started_at = CASE WHEN sqlc.arg(keep_done)::bool THEN started_at ELSE now() END,
+    changed_at = now(), finished_at = NULL
+WHERE id = sqlc.arg(id)::bigint;
+
+-- name: SetDontStoreRunState :exec
+UPDATE dont_store_runs SET state = sqlc.arg(state)::text, changed_at = now() WHERE id = sqlc.arg(id)::bigint;
+
+-- name: AdvanceDontStoreRun :exec
+-- Where the walk has got: written with the batch it ends.
+UPDATE dont_store_runs SET after_id = sqlc.arg(after_id)::bigint, done = done + sqlc.arg(deleted)::bigint
+WHERE id = sqlc.arg(id)::bigint;
+
+-- name: FinishDontStoreRun :exec
+UPDATE dont_store_runs SET state = 'finished', changed_at = now(), finished_at = now(), total = done
+WHERE id = $1;

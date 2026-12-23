@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { api, type AdminTemplate, type TemplateInput } from '#lib/api.ts';
 	import AgencyIcon from '#lib/AgencyIcon.svelte';
+	import Icon from '#lib/Icon.svelte';
 	import TemplateForm from '#lib/TemplateForm.svelte';
 
 	// R64: every template with its icon, colour, agency profile and how many
@@ -46,7 +47,8 @@
 <h1>Templates</h1>
 <p class="status">
 	A template gives its aliases an agency, an icon, a colour and the agency profile that parses their pages. Changes here take
-	effect at once for every alias using it. Users choose from these templates when they ask for an alias.
+	effect at once for every alias using it. Users choose from these templates when they ask for an alias. A template marked “Pages not stored”
+	has its pages dropped as they arrive (its page says more).
 </p>
 {#if deleted}<p class="ok" role="status">Template deleted.</p>{/if}
 <div class="tools">
@@ -93,6 +95,7 @@
 						<tr data-template={t.name}>
 							<td>
 								<a href="/admin/templates/{t.id}">{t.name}</a>
+								{#if t.dont_store}<span class="tag stop" data-testid="dont-store-tag"><Icon name="dontstore" />Pages not stored</span>{/if}
 								{#if t.same_name_as?.length}<span class="tag warn">same name as {t.same_name_as.map((n) => `'${n}'`).join(', ')}, ignoring case</span>{/if}
 							</td>
 							<td data-label="Icon">{#if t.icon}<AgencyIcon src={t.icon} alt={t.agency} />{:else}<span class="none">None</span>{/if}</td>
@@ -184,6 +187,14 @@
 		padding: 0 var(--space-sm);
 		margin-left: var(--space-2xs);
 		white-space: nowrap;
+	}
+	/* R96: a template whose pages aren't stored, marked in the list. */
+	.tag.stop {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		background: var(--warn-bg);
+		color: var(--warn-fg);
 	}
 	.tag.warn {
 		background: var(--warn-bg);

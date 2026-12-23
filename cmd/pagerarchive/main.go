@@ -35,6 +35,7 @@ import (
 	"github.com/RIKIKU/PagerArchive/internal/areas"
 	"github.com/RIKIKU/PagerArchive/internal/authentik"
 	"github.com/RIKIKU/PagerArchive/internal/catalog"
+	"github.com/RIKIKU/PagerArchive/internal/dontstore"
 	"github.com/RIKIKU/PagerArchive/internal/events"
 	"github.com/RIKIKU/PagerArchive/internal/features"
 	"github.com/RIKIKU/PagerArchive/internal/geocode"
@@ -405,6 +406,11 @@ func serve(stderr io.Writer) error {
 		return fmt.Errorf("redaction rules check: %s", store.SafeError(err))
 	}
 	go redactor.Run(ctx)
+	// A template's "Don't store pages" (R96, ADR 0072): the deletion of the
+	// stored pages it covers carries on from its last batch after a restart
+	// or upgrade, and starts when an admin confirms a change.
+	dontStore := &dontstore.Worker{Store: st, Log: log, Poll: time.Minute, Tracer: tracer}
+	go dontStore.Run(ctx)
 
 	radio, err := radioArchiveURL(os.Getenv("RADIOARCHIVE_URL"))
 	if err != nil {
@@ -594,6 +600,7 @@ func serve(stderr io.Writer) error {
 		Nightly:               job,
 		Reparse:               &worker.Progress,
 		Redaction:             redactor,
+		DontStore:             dontStore,
 		Noise:                 discarder,
 		BackupStatusFile:      os.Getenv("BACKUP_STATUS_FILE"),
 		BackupRequestFile:     os.Getenv("BACKUP_REQUEST_FILE"),
