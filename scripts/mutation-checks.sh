@@ -745,6 +745,15 @@ mutate "notify: pages that aren't Emergency" internal/store/db/queries.sql.go 'g
 	"m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
   AND m.sent_at" "NOT m.heartbeat AND m.alias_id IS NOT NULL
   AND m.sent_at" internal/store/db/queries.sql.go "COALESCE(m.priority, '') = 'Emergency' AND" "true AND"
+# Each entry's filter by event category (R93j, A228-A232).
+mutate "notify: an entry's unticked categories ignored" internal/store/db/queries.sql.go go:TestA228 \
+	'NOT $2::text = ANY (e.categories_off)' 'true'
+mutate "notify: a page with no event type filtered out" internal/store/db/queries.sql.go go:TestA230 \
+	'($2::text IS NULL OR NOT $2::text' '(NOT $2::text'
+mutate "notify: a job filtered by its first page's type" internal/store/db/queries.sql.go go:TestA229 \
+	'SELECT event_type FROM messages WHERE id = $1' 'SELECT event_type FROM messages WHERE job_number = (SELECT job_number FROM messages WHERE id = $1) ORDER BY id LIMIT 1'
+mutate "notify: a filter checked only as the page is stored" internal/notify/send.go go:TestA228 \
+	'MessageID: d.MessageID, Category: category})' 'MessageID: d.MessageID, Category: nil})'
 mutate "notify: bodies of their own length" internal/notify/webpush.go 'unit:internal/notify:.' \
 	'padStep    = 1024' 'padStep    = 1'
 mutate "notify: the push address and keys stored in the clear" internal/notify/service.go go:TestA202 \

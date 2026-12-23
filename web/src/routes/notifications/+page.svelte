@@ -6,7 +6,7 @@
 	import Icon from '#lib/Icon.svelte';
 	import NotificationAdd from '#lib/NotificationAdd.svelte';
 	import NotificationDevice from '#lib/NotificationDevice.svelte';
-	import { busy, late, rate, sentence } from '#lib/notifications.ts';
+	import { busy, late, rate, sentence, types } from '#lib/notifications.ts';
 	import { reallyOn, turnOff } from '#lib/push.ts';
 	import { screen } from '#lib/screen.svelte.ts';
 	import Sheet from '#lib/Sheet.svelte';
@@ -21,12 +21,15 @@
 	let removed: NotificationEntry | undefined = $state();
 	let sheet: 'add' | 'device' | undefined = $state();
 	let openId: number | undefined = $state();
+	/** The entry whose filter by event type is open (R93j). */
+	let filterId: number | undefined = $state();
 	let working = $state(false);
 	/** Something was added to a list that had nothing on it. */
 	let first = false;
 
 	const device = $derived(screen.phone ? 'phone' : 'browser');
 	const open = $derived(list?.entries.find((e) => e.id === openId));
+	const filtering = $derived(list?.entries.find((e) => e.id === filterId));
 
 	const load = async () => (list = await api.notifications());
 
@@ -64,13 +67,17 @@
 
 	const pause = (e: NotificationEntry) => act(() => api.pauseNotification(e.id, !e.paused));
 
+	/** Ticks or unticks one event category on an entry, saved at once as the switches are (R93j). */
+	const tick = (e: NotificationEntry, category: string, on: boolean) =>
+		act(() => api.filterNotification(e.id, on ? e.categories_off.filter((c) => c !== category) : [...e.categories_off, category]));
+
 	async function remove(e: NotificationEntry) {
 		openId = undefined;
 		if (await act(() => api.removeNotification(e.id))) removed = e;
 	}
 
 	const undo = (e: NotificationEntry) =>
-		act(() => api.addNotification({ ...(e.alias_id === null ? { capcode: e.capcode } : { alias_id: e.alias_id }), paused: e.paused }), `${e.name} is back on your list.`);
+		act(() => api.addNotification({ ...(e.alias_id === null ? { capcode: e.capcode } : { alias_id: e.alias_id }), paused: e.paused, categories_off: e.categories_off }), `${e.name} is back on your list.`);
 
 	async function toggleDevice() {
 		if (!on) sheet = 'device';
@@ -88,6 +95,14 @@
 
 {#snippet addButton()}
 	<button type="button" aria-label="Add notifications" onclick={() => ((first = false), (sheet = 'add'))}><Icon name="add" />Add</button>
+{/snippet}
+
+{#snippet filter(e: NotificationEntry)}
+	{#if list && list.categories.length > 0}
+		<button type="button" class="types" class:some={e.categories_off.length > 0} disabled={working} aria-label="{types(e.categories_off, list.categories)}, {e.name}"
+			onclick={() => (filterId = e.id)}><Icon name="filter" />{types(e.categories_off, list.categories)}</button
+		>
+	{/if}
 {/snippet}
 
 {#snippet hot(e: NotificationEntry)}
@@ -146,6 +161,7 @@
 								{:else}
 									<small>{e.range ? `In ${e.range}` : e.capcode} · {e.per_day === 0 ? 'none last week' : rate(e.per_day)}</small>
 								{/if}
+								{@render filter(e)}
 							</div>
 							<Switch on={!e.paused} off="Paused" name={e.name} disabled={working} onclick={() => pause(e)} />
 						</li>
@@ -162,6 +178,7 @@
 								<th scope="row">
 									<button type="button" class="name" onclick={() => (openId = e.id)}>{e.name}</button>
 									{#if e.range}<small>In {e.range}</small>{/if}
+									{@render filter(e)}
 								</th>
 								<td class="mono">{e.capcode}</td>
 								<td>{e.agency ?? ''}</td>
@@ -197,6 +214,24 @@
 		}}
 		onclose={() => (sheet = undefined)}
 	/>
+{:else if filtering && list}
+	{@const e = filtering}
+	{@const all = list.categories}
+	<Sheet title="Event types: {e.name}" onclose={() => (filterId = undefined)}>
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
+		<fieldset class="ticks" data-testid="notify-types">
+			<legend><Icon name="filter" />{types(e.categories_off, all)}</legend>
+			{#each all as c (c)}
+				<label class="tick"><input type="checkbox" checked={!e.categories_off.includes(c)} disabled={working} onchange={(ev) => tick(e, c, ev.currentTarget.checked)} />{c}</label>
+			{/each}
+		</fieldset>
+		<Callout icon="help">Ticked types are sent. A page with no event type, or one not in these, is always sent. Still once for each job: a job sends at its first page of a ticked type.</Callout>
+		<div class="foot">
+			{#if e.categories_off.length > 0}
+				<button type="button" class="secondary" disabled={working} onclick={() => act(() => api.filterNotification(e.id, []))}><Icon name="check" />Tick all</button>
+			{/if}
+		</div>
+	</Sheet>
 {:else if open}
 	{@const e = open}
 	<Sheet title={e.name} onclose={() => (openId = undefined)}>
@@ -327,6 +362,54 @@
 		background: var(--warn-bg);
 		color: var(--warn-fg);
 		font-size: var(--text-sm);
+	}
+	/* An entry's filter (R93j): its state at a glance, and a whole target to
+	   tap. Accented while something is unticked. */
+	.types {
+		display: flex;
+		width: fit-content;
+		justify-content: flex-start;
+		gap: var(--space-2xs);
+		min-height: var(--target);
+		padding: 0 var(--space-sm);
+		margin-left: calc(-1 * var(--space-sm));
+		border: 0;
+		background: transparent;
+		color: var(--muted);
+		font-size: var(--text-sm);
+		font-weight: var(--weight-normal);
+		white-space: normal;
+		text-align: left;
+	}
+	.types.some {
+		color: var(--accent);
+		font-weight: var(--weight-strong);
+	}
+	.types:hover,
+	.types:active {
+		background: var(--surface-2);
+	}
+	.ticks {
+		display: grid;
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.ticks legend {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		padding: 0;
+		margin-bottom: var(--space-xs);
+		font-weight: var(--weight-strong);
+	}
+	.tick {
+		display: flex;
+		align-items: center;
+		gap: var(--space-sm);
+		min-height: var(--target);
+		border-top: var(--border-width) solid var(--border);
+		overflow-wrap: anywhere;
 	}
 	.mono {
 		font-family: var(--font-mono);

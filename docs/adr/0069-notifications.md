@@ -110,3 +110,34 @@ On the phone, the notification is on the lock screen unless its owner has set ot
 - The server makes connections to Apple's, Google's, Mozilla's and Microsoft's push services once people turn devices on. Until then, none.
 - The API now holds something about what each person is interested in: their list. Only they see it. It goes with their account.
 - The app's service worker now handles pushes. It still keeps nothing but the shell (R90a).
+
+## Addition (2026-12-22): each entry's event types (R93j)
+
+### The owner's decisions
+
+The owner, 2026-12-22, all settled before building:
+
+1. **Per entry.** Each entry on a person's list gets its own filter, so one busy station can be "structure fires only" while another sends everything.
+2. **Categories only.** The choices are the network profile's event categories (R5), shown as ticks with their names. Every category is ticked by default, so existing entries behave exactly as before, and so does a new one until someone unticks something. Raw event-type codes aren't offered; integrations keep them.
+3. **A job whose type changes** still notifies once per person, at the job's first page that matches the entry's filter, with the delay, the 5-minute MaxAge skip and the 15-minute Late drop working for that later page. A job already notified never notifies again.
+4. **Pages with no event type, or a type in no category, always pass**, so a missing field never hides a page.
+5. **Large events aren't filtered.**
+6. **The Features gate** (R94) still applies to everything.
+7. **Storage:** whichever keeps "all ticked" the default for categories the profile adds later, explained here.
+
+### The builder's decisions
+
+- **The unticked categories are stored**, as `notification_entries.categories_off` (`text[]`, empty by default). An empty list means "everything", which is what every entry had before, so the upgrade writes nothing; a category the profile adds later isn't in anyone's list, so it's ticked for every entry without a write, as decision 7 asks. Storing the ticked ones would have needed every entry rewritten whenever the profile gained a category, and a "none chosen means all" special case besides. A name the profile drops or renames is left in the list and counts for nothing: it matches no page, and the page and the API show only the profile's current categories. The next change to that entry's filter drops it.
+- **The migration** (00046) adds the column with a constant default, which PostgreSQL 11 and later record in the catalog only: no row is rewritten, and its lock is held for an instant, whatever the table's size (R91a). The table is one row per entry anyway, not per page.
+- **A page's category is worked out in Go**, by `pipeline.Category`, the same function the message list, reports and integrations use (R49), and handed to the queueing and sending queries as one value: the category, or NULL for a page with no event type or one whose category isn't one of the profile's ("Other"), which every filter passes. The queries ask `category IS NULL OR NOT category = ANY (categories_off)` of the entry the page matched. Profiles map codes to categories with prefix patterns, which SQL can't share with the rest of the app without a second copy of the rule.
+- **"First matching page" falls out of what was there.** A job notification is a row written per page, per person, skipped once the person has been told of the job. A page that doesn't pass writes no row, so nothing marks the job as handled, and its next page that does pass writes one, with its own due time from its own storing (the delay), its own MaxAge check against its own sent time, and its own Late cut-off. Two passing pages waiting together still send one, as before: the first sent marks the job told, and the other is skipped as it falls due.
+- **Checked again as it's sent.** Sending asks the filter again (`StillWanted`), as it already asked about pausing, so unticking a category during the delay stops what's waiting.
+- **One change route.** `PATCH /api/v1/notifications/entries/{id}` takes `paused`, `categories_off` or both; what's left out is unchanged, and a body with neither is refused (422). An unknown category, "Other" among them, is refused (422, `bad_category`). Adding takes `categories_off` too, so Undo puts back an entry as it was. The list answers with `categories` (the ticks, in the profile's order) and each entry's `categories_off`.
+- **Moves keep it.** An entry that follows its capcode to a new alias, or back to the capcode when the alias becomes a range (R93b), keeps its filter.
+- **On the page**, the control is a text button with the filter icon, "All event types", "N of M types" or "No event types", muted while everything's ticked and in the accent colour while something isn't, in its own column on a desktop and under the entry's line on a phone. It opens a sheet of ticks, each a whole 44 px row, saved as it's changed, like the page's switches, with Tick all when something's unticked. A network profile with no categories shows no control.
+- **Categories have no icons of their own.** A network's category names come from its profile, so the app can't know which picture fits "Structure fire"; the control carries the filter icon. Giving profile categories an optional icon is a possible later change.
+
+### Consequences
+
+- The upgrade runs one instant migration and needs nothing else: every entry sends what it did, until its owner unticks something.
+- Each stored page reads its event type once more while its notifications are queued (a primary-key lookup in the same transaction), and each due notification once more as it's settled.

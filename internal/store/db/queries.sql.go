@@ -115,39 +115,54 @@ func (q *Queries) AddLargeEventPage(ctx context.Context, arg AddLargeEventPagePa
 }
 
 const addNotificationAlias = `-- name: AddNotificationAlias :one
-INSERT INTO notification_entries (user_id, alias_id, paused) VALUES ($1::bigint, $2::bigint, $3)
+INSERT INTO notification_entries (user_id, alias_id, paused, categories_off)
+VALUES ($1::bigint, $2::bigint, $3, $4::text[])
 ON CONFLICT (user_id, alias_id) DO UPDATE SET alias_id = EXCLUDED.alias_id
 RETURNING id
 `
 
 type AddNotificationAliasParams struct {
-	UserID  int64
-	AliasID int64
-	Paused  bool
+	UserID        int64
+	AliasID       int64
+	Paused        bool
+	CategoriesOff []string
 }
 
-// Adding what's there already changes nothing (its pause included).
+// Adding what's there already changes nothing (its pause and its filter
+// included). Undo puts an entry back with both.
 func (q *Queries) AddNotificationAlias(ctx context.Context, arg AddNotificationAliasParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addNotificationAlias, arg.UserID, arg.AliasID, arg.Paused)
+	row := q.db.QueryRow(ctx, addNotificationAlias,
+		arg.UserID,
+		arg.AliasID,
+		arg.Paused,
+		arg.CategoriesOff,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
 }
 
 const addNotificationCapcode = `-- name: AddNotificationCapcode :one
-INSERT INTO notification_entries (user_id, capcode, paused) VALUES ($1::bigint, $2::text, $3)
+INSERT INTO notification_entries (user_id, capcode, paused, categories_off)
+VALUES ($1::bigint, $2::text, $3, $4::text[])
 ON CONFLICT (user_id, capcode) DO UPDATE SET capcode = EXCLUDED.capcode
 RETURNING id
 `
 
 type AddNotificationCapcodeParams struct {
-	UserID  int64
-	Capcode string
-	Paused  bool
+	UserID        int64
+	Capcode       string
+	Paused        bool
+	CategoriesOff []string
 }
 
 func (q *Queries) AddNotificationCapcode(ctx context.Context, arg AddNotificationCapcodeParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addNotificationCapcode, arg.UserID, arg.Capcode, arg.Paused)
+	row := q.db.QueryRow(ctx, addNotificationCapcode,
+		arg.UserID,
+		arg.Capcode,
+		arg.Paused,
+		arg.CategoriesOff,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -1289,10 +1304,10 @@ func (q *Queries) CapcodeAliasCandidates(ctx context.Context, capcodes []string)
 
 const capcodeEntriesOfAlias = `-- name: CapcodeEntriesOfAlias :exec
 WITH gone AS (
-    DELETE FROM notification_entries WHERE alias_id = $2::bigint RETURNING user_id, paused
+    DELETE FROM notification_entries WHERE alias_id = $2::bigint RETURNING user_id, paused, categories_off
 )
-INSERT INTO notification_entries (user_id, capcode, paused)
-SELECT user_id, $1::text, paused FROM gone
+INSERT INTO notification_entries (user_id, capcode, paused, categories_off)
+SELECT user_id, $1::text, paused, categories_off FROM gone
 ON CONFLICT (user_id, capcode) DO NOTHING
 `
 
@@ -3329,6 +3344,25 @@ func (q *Queries) FeatureTesters(ctx context.Context) ([]FeatureTestersRow, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const filterNotificationEntry = `-- name: FilterNotificationEntry :execrows
+UPDATE notification_entries SET categories_off = $1::text[] WHERE id = $2 AND user_id = $3
+`
+
+type FilterNotificationEntryParams struct {
+	CategoriesOff []string
+	ID            int64
+	UserID        int64
+}
+
+// An entry's filter (R93j): the event categories unticked.
+func (q *Queries) FilterNotificationEntry(ctx context.Context, arg FilterNotificationEntryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, filterNotificationEntry, arg.CategoriesOff, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const findDuplicate = `-- name: FindDuplicate :one
@@ -6270,10 +6304,10 @@ func (q *Queries) NameDuplicateAliases(ctx context.Context) ([]NameDuplicateAlia
 
 const nameNotificationCapcode = `-- name: NameNotificationCapcode :exec
 WITH gone AS (
-    DELETE FROM notification_entries WHERE capcode = $2::text RETURNING user_id, paused
+    DELETE FROM notification_entries WHERE capcode = $2::text RETURNING user_id, paused, categories_off
 )
-INSERT INTO notification_entries (user_id, alias_id, paused)
-SELECT user_id, $1::bigint, paused FROM gone
+INSERT INTO notification_entries (user_id, alias_id, paused, categories_off)
+SELECT user_id, $1::bigint, paused, categories_off FROM gone
 ON CONFLICT (user_id, alias_id) DO NOTHING
 `
 
@@ -6587,7 +6621,7 @@ func (q *Queries) NotificationDue(ctx context.Context) (time.Time, error) {
 }
 
 const notificationEntries = `-- name: NotificationEntries :many
-SELECT e.id, e.alias_id, e.capcode, e.paused, a.name, a.pattern, t.agency
+SELECT e.id, e.alias_id, e.capcode, e.paused, e.categories_off, a.name, a.pattern, t.agency
 FROM notification_entries e
 LEFT JOIN aliases a ON a.id = e.alias_id
 LEFT JOIN templates t ON t.id = a.template_id
@@ -6596,13 +6630,14 @@ ORDER BY e.id
 `
 
 type NotificationEntriesRow struct {
-	ID      int64
-	AliasID *int64
-	Capcode *string
-	Paused  bool
-	Name    *string
-	Pattern *string
-	Agency  *string
+	ID            int64
+	AliasID       *int64
+	Capcode       *string
+	Paused        bool
+	CategoriesOff []string
+	Name          *string
+	Pattern       *string
+	Agency        *string
 }
 
 // A person's list, with each entry's alias and its template's agency. A
@@ -6621,6 +6656,7 @@ func (q *Queries) NotificationEntries(ctx context.Context, userID int64) ([]Noti
 			&i.AliasID,
 			&i.Capcode,
 			&i.Paused,
+			&i.CategoriesOff,
 			&i.Name,
 			&i.Pattern,
 			&i.Agency,
@@ -6655,6 +6691,18 @@ func (q *Queries) NotificationEvent(ctx context.Context, messageID int64) (Notif
 	var i NotificationEventRow
 	err := row.Scan(&i.ID, &i.FirstAt, &i.Jobs)
 	return i, err
+}
+
+const notificationEventType = `-- name: NotificationEventType :one
+SELECT event_type FROM messages WHERE id = $1
+`
+
+// A page's event type, for its category (R93j).
+func (q *Queries) NotificationEventType(ctx context.Context, id int64) (*string, error) {
+	row := q.db.QueryRow(ctx, notificationEventType, id)
+	var event_type *string
+	err := row.Scan(&event_type)
+	return event_type, err
 }
 
 const notificationPage = `-- name: NotificationPage :one
@@ -6992,11 +7040,12 @@ INSERT INTO notifications (message_id, user_id, kind, due_at)
 SELECT DISTINCT m.id, e.user_id, 'job', $1::timestamptz
 FROM messages m
 JOIN notification_entries e ON (e.alias_id = m.alias_id OR e.capcode = m.capcode) AND NOT e.paused
-WHERE m.id = $2::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
-  AND m.sent_at > $3::timestamptz
+  AND ($2::text IS NULL OR NOT $2::text = ANY (e.categories_off))
+WHERE m.id = $3::bigint AND m.priority = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
+  AND m.sent_at > $4::timestamptz
   AND EXISTS (SELECT 1 FROM sessions s JOIN notification_devices d ON d.session_hash = s.token_hash
               JOIN users u ON u.id = s.user_id
-              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open($4::text, 'notifications', u.id, u.role, u.kind))
+              WHERE s.user_id = e.user_id AND s.expires_at > now() AND u.status = 'active' AND feature_open($5::text, 'notifications', u.id, u.role, u.kind))
   AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                   WHERE o.job_number = m.job_number AND n.user_id = e.user_id AND n.kind = 'job' AND n.status = 'told')
 ON CONFLICT DO NOTHING
@@ -7004,6 +7053,7 @@ ON CONFLICT DO NOTHING
 
 type QueueJobNotificationsParams struct {
 	DueAt     time.Time
+	Category  *string
 	MessageID int64
 	After     time.Time
 	Access    string
@@ -7015,9 +7065,15 @@ type QueueJobNotificationsParams struct {
 // only, to a capcode with an alias. Only those the notifications feature is open to
 // (R93h, R94), here and in each query below that calls feature_open: access
 // is the feature's, as features.Gate.Access read it.
+// The entry's filter (R93j): category is the page's event category, worked
+// out by the caller as integrations and reports do (pipeline.Category), or
+// NULL for a page with no event type or one in no category, which every
+// filter passes. A job is told of once, at its first page that passes: a
+// page that doesn't writes no row, so a later page of the job still can.
 func (q *Queries) QueueJobNotifications(ctx context.Context, arg QueueJobNotificationsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, queueJobNotifications,
 		arg.DueAt,
+		arg.Category,
 		arg.MessageID,
 		arg.After,
 		arg.Access,
@@ -9227,23 +9283,26 @@ func (q *Queries) SettleNotification(ctx context.Context, arg SettleNotification
 const stillWanted = `-- name: StillWanted :one
 SELECT (COALESCE(m.priority, '') = 'Emergency' AND NOT m.heartbeat AND m.alias_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM notification_entries e WHERE e.user_id = $1::bigint AND NOT e.paused
-                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode))
+                    AND (e.alias_id = m.alias_id OR e.capcode = m.capcode)
+                    AND ($2::text IS NULL OR NOT $2::text = ANY (e.categories_off)))
         AND NOT EXISTS (SELECT 1 FROM messages o JOIN notifications n ON n.message_id = o.id
                         WHERE o.job_number = m.job_number AND n.user_id = $1::bigint
                           AND n.kind = 'job' AND n.status = 'told'))::bool
-FROM messages m WHERE m.id = $2::bigint
+FROM messages m WHERE m.id = $3::bigint
 `
 
 type StillWantedParams struct {
 	UserID    int64
+	Category  *string
 	MessageID int64
 }
 
 // Whether a due job notification is still for this person: the page is
-// still an Emergency page to something unpaused on their list, and they
-// haven't been told of its job by another page meanwhile.
+// still an Emergency page to something unpaused on their list whose filter
+// it passes (R93j; category as for QueueJobNotifications), and they haven't
+// been told of its job by another page meanwhile.
 func (q *Queries) StillWanted(ctx context.Context, arg StillWantedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, stillWanted, arg.UserID, arg.MessageID)
+	row := q.db.QueryRow(ctx, stillWanted, arg.UserID, arg.Category, arg.MessageID)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err

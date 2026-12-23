@@ -9113,7 +9113,7 @@ for (const width of [1280, 375]) {
 			await expect(on, 'it only opens by itself the first time').toHaveCount(0);
 
 			// One entry: its facts, its switch and Remove, with Undo.
-			await list.getByRole('button', { name: a.busy }).click();
+			await list.getByRole('button', { name: a.busy, exact: true }).click();
 			const one = page.getByRole('dialog', { name: a.busy });
 			await expect(one.getByText('This one is busy.')).toBeVisible();
 			await expect(one.getByRole('link', { name: 'See its messages' })).toHaveAttribute('href', /^\/aliases\/\d+$/);
@@ -9121,7 +9121,7 @@ for (const width of [1280, 375]) {
 			await one.getByRole('button', { name: 'Remove' }).click();
 			await expect(one).toHaveCount(0);
 			await expect(page.getByText(`Removed ${a.busy}.`)).toBeVisible();
-			await expect(list.getByRole('button', { name: a.busy })).toHaveCount(0);
+			await expect(list.getByRole('button', { name: a.busy, exact: true })).toHaveCount(0);
 			await step('removed');
 			await page.getByRole('button', { name: 'Undo' }).click();
 			await expect(onOff(page, a.busy)).toBeVisible();
@@ -9133,6 +9133,84 @@ for (const width of [1280, 375]) {
 			expect(await page.evaluate(() => localStorage.getItem('test-push')), "the browser's subscription").toBeNull();
 			await expect(list.getByRole('switch')).toHaveCount(2);
 			console.log(`A211 (${info.project.name}, ${width} px, ${colorScheme}): axe clean at ${steps.length} steps: ${steps.join(', ')}`);
+			await ctx.close();
+		});
+	}
+}
+
+// A233. Each entry's filter by event type (R93j): its state at a glance in
+// the list, the ticks it opens, saved as they're changed, each entry its own,
+// at desktop and phone widths, light and dark, with axe at every step.
+for (const width of [1280, 375]) {
+	for (const colorScheme of ['light', 'dark'] as const) {
+		test(`A233 an entry's event types, ${width} px, ${colorScheme}`, async ({ browser }, info) => {
+			const a = notifyAliases(info.project.name);
+			const ctx = await newPerson(browser, { viewport: { width, height: 800 }, colorScheme });
+			const add = async (q: string, categories_off: string[]) => {
+				const found = await (await ctx.request.get(`${URL}/api/v1/notifications/search?q=${encodeURIComponent(q)}`)).json();
+				const res = await ctx.request.post(`${URL}/api/v1/notifications/entries`, { data: { alias_id: found.results[0].alias_id, categories_off } });
+				expect(res.status(), `adding ${q}`).toBe(201);
+			};
+			const other = `Tarnabeck ${a.n} 00`;
+			await add(a.plain, []);
+			await add(a.busy, []);
+			await add(other, ['Structure fire', 'Grass fire']);
+			const page = await ctx.newPage();
+			const steps: string[] = [];
+			const step = async (what: string) => {
+				expect(await axeOf(page), `axe: ${what}`).toEqual([]);
+				expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `sideways scroll: ${what}`).toBeLessThanOrEqual(0);
+				steps.push(what);
+				await shot(page, info, `a233-${width}-${colorScheme}-${String(steps.length).padStart(2, '0')}-${what.replace(/ /g, '-')}`);
+			};
+			const control = (name: string) => page.getByTestId('notify-list').getByRole('button', { name: new RegExp(`types, ${name}$`) });
+			const big = async (name: string) => {
+				const box = await control(name).boundingBox();
+				expect(box?.height ?? 0, `${name}'s control is a whole target`).toBeGreaterThanOrEqual(44);
+			};
+
+			// Every type to begin with, and each entry its own.
+			await page.goto('/notifications');
+			await expect(control(a.plain)).toHaveText('All event types');
+			await expect(control(a.busy)).toHaveText('All event types');
+			await expect(control(other)).toHaveText('1 of 3 types');
+			await big(a.plain);
+
+			// It opens the ticks, all ticked; one unticked is saved at once.
+			await control(a.plain).click();
+			const sheet = page.getByRole('dialog', { name: `Event types: ${a.plain}` });
+			const ticks = sheet.getByTestId('notify-types').getByRole('checkbox');
+			await expect(ticks).toHaveCount(3);
+			for (const c of ['Structure fire', 'Grass fire', 'Medical']) await expect(sheet.getByRole('checkbox', { name: c })).toBeChecked();
+			await expect(sheet.getByText('A page with no event type, or one not in these, is always sent.')).toBeVisible();
+			await step('the ticks');
+			await sheet.getByRole('checkbox', { name: 'Medical' }).click();
+			await expect(sheet.getByRole('checkbox', { name: 'Medical' })).not.toBeChecked();
+			await expect(sheet.getByTestId('notify-types')).toContainText('2 of 3 types');
+			const box = await sheet.locator('label', { hasText: 'Medical' }).boundingBox();
+			expect(box?.height ?? 0, 'a tick and its label are a whole target').toBeGreaterThanOrEqual(44);
+			await step('one unticked');
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			await expect(control(a.plain)).toHaveText('2 of 3 types');
+			await expect(control(a.busy)).toHaveText('All event types');
+			await step('the list');
+
+			// As it was left, after a reload; Tick all puts every type back.
+			await page.reload();
+			await expect(control(a.plain)).toHaveText('2 of 3 types');
+			await expect(control(other)).toHaveText('1 of 3 types');
+			await control(other).click();
+			const two = page.getByRole('dialog', { name: `Event types: ${other}` });
+			await expect(two.getByRole('checkbox', { name: 'Medical' })).toBeChecked();
+			await expect(two.getByRole('checkbox', { name: 'Structure fire' })).not.toBeChecked();
+			await two.getByRole('button', { name: 'Tick all' }).click();
+			await expect(two.getByRole('checkbox', { name: 'Structure fire' })).toBeChecked();
+			await expect(two.getByRole('button', { name: 'Tick all' })).toHaveCount(0);
+			await two.getByRole('button', { name: 'Close' }).click();
+			await expect(control(other)).toHaveText('All event types');
+			await expect(control(a.plain)).toHaveText('2 of 3 types');
+			console.log(`A233 (${info.project.name}, ${width} px, ${colorScheme}): axe clean at ${steps.length} steps: ${steps.join(', ')}`);
 			await ctx.close();
 		});
 	}

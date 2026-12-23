@@ -893,6 +893,8 @@ export interface NotificationEntry {
 	range?: string;
 	per_day: number;
 	paused: boolean;
+	/** Its filter (R93j): the event categories unticked, of those offered. None: every page is sent. */
+	categories_off: string[];
 }
 
 export interface Notifications {
@@ -904,6 +906,8 @@ export interface Notifications {
 	large_events: boolean;
 	large_events_last_week: number;
 	entries: NotificationEntry[];
+	/** The network profile's event categories, which each entry's filter offers as ticks (R93j). */
+	categories: string[];
 	per_day: number;
 	/** Taken off because their alias was deleted. */
 	removed: string[];
@@ -992,8 +996,9 @@ export const api = {
 	// Notifications (R93-R93i).
 	notifications: () => get<Notifications>('/api/v1/notifications'),
 	findNotifications: (q: string) => get<NotificationSearch>(`/api/v1/notifications/search?q=${encodeURIComponent(q)}`),
-	addNotification: (e: { alias_id?: number; capcode?: string; paused?: boolean }) => request<{ id: number }>('POST', '/api/v1/notifications/entries', e),
+	addNotification: (e: { alias_id?: number; capcode?: string; paused?: boolean; categories_off?: string[] }) => request<{ id: number }>('POST', '/api/v1/notifications/entries', e),
 	pauseNotification: (id: number, paused: boolean) => request<void>('PATCH', `/api/v1/notifications/entries/${id}`, { paused }),
+	filterNotification: (id: number, categories_off: string[]) => request<void>('PATCH', `/api/v1/notifications/entries/${id}`, { categories_off }),
 	removeNotification: (id: number) => request<void>('DELETE', `/api/v1/notifications/entries/${id}`),
 	clearRemovedNotifications: () => request<void>('DELETE', '/api/v1/notifications/removed'),
 	setLargeEventNotifications: (on: boolean) => request<void>('PUT', '/api/v1/notifications/large-events', { on }),

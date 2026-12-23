@@ -293,6 +293,9 @@ type Entry struct {
 	Range  string  `json:"range,omitempty"`
 	PerDay float64 `json:"per_day"`
 	Paused bool    `json:"paused"`
+	// CategoriesOff are the event categories unticked in its filter (R93j),
+	// of those the network profile has now; none: it sends everything.
+	CategoriesOff []string `json:"categories_off"`
 }
 
 // Device is this session's phone or browser. Endpoint is the SHA-256 of the
@@ -305,15 +308,17 @@ type Device struct {
 
 // List is a person's Notifications page (R93a).
 type List struct {
-	Enabled      bool     `json:"enabled"`
-	PublicKey    string   `json:"public_key,omitempty"`
-	DelayMinutes int      `json:"delay_minutes"`
-	Device       Device   `json:"device"`
-	LargeEvents  bool     `json:"large_events"`
-	EventsWeek   int64    `json:"large_events_last_week"`
-	Entries      []Entry  `json:"entries"`
-	PerDay       float64  `json:"per_day"` // the whole list, each job once, with large events if they're on
-	Removed      []string `json:"removed"` // entries that went with their alias
+	Enabled      bool    `json:"enabled"`
+	PublicKey    string  `json:"public_key,omitempty"`
+	DelayMinutes int     `json:"delay_minutes"`
+	Device       Device  `json:"device"`
+	LargeEvents  bool    `json:"large_events"`
+	EventsWeek   int64   `json:"large_events_last_week"`
+	Entries      []Entry `json:"entries"`
+	// Categories are the ticks each entry's filter offers (R93j).
+	Categories []string `json:"categories"`
+	PerDay     float64  `json:"per_day"` // the whole list, each job once, with large events if they're on
+	Removed    []string `json:"removed"` // entries that went with their alias
 }
 
 func perDay(jobs int64) float64 { return float64(jobs) / (perDayWindow.Hours() / 24) }
@@ -321,7 +326,7 @@ func perDay(jobs int64) float64 { return float64(jobs) / (perDayWindow.Hours() /
 // List reads a person's page. session is the browser's session hash; nil for
 // a request that has none.
 func (s *Service) List(ctx context.Context, userID int64, session []byte) (List, error) {
-	out := List{Enabled: s.Enabled(), Entries: []Entry{}, Removed: []string{}}
+	out := List{Enabled: s.Enabled(), Entries: []Entry{}, Removed: []string{}, Categories: s.Categories()}
 	q := s.Store.Queries
 	fail := func(what string, err error) (List, error) { return List{}, store.SafeErr("notifications: "+what, err) }
 	var err error
@@ -380,7 +385,7 @@ func (s *Service) entries(ctx context.Context, q *db.Queries, userID int64, sinc
 	var aliases []int64
 	var capcodes []string
 	for _, r := range rows {
-		e := Entry{ID: r.ID, AliasID: r.AliasID, Agency: r.Agency, Paused: r.Paused}
+		e := Entry{ID: r.ID, AliasID: r.AliasID, Agency: r.Agency, Paused: r.Paused, CategoriesOff: s.stillOff(r.CategoriesOff)}
 		if r.AliasID != nil {
 			e.Name, e.Capcode = deref(r.Name), deref(r.Pattern)
 			aliases = append(aliases, *r.AliasID)
@@ -560,6 +565,8 @@ type Add struct {
 	AliasID *int64 `json:"alias_id"`
 	Capcode string `json:"capcode"`
 	Paused  bool   `json:"paused"` // Undo puts a paused entry back paused
+	// CategoriesOff is its filter (R93j): Undo puts it back as it was.
+	CategoriesOff []string `json:"categories_off"`
 }
 
 // AddEntry adds an alias or capcode to a person's list, for all their
@@ -568,8 +575,12 @@ func (s *Service) AddEntry(ctx context.Context, userID int64, a Add) (int64, err
 	if (a.AliasID == nil) == (a.Capcode == "") {
 		return 0, refuse(http.StatusUnprocessableEntity, "bad_entry", "Choose an alias or a capcode.")
 	}
+	off, err := s.validOff(a.CategoriesOff)
+	if err != nil {
+		return 0, err
+	}
 	var id int64
-	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+	err = s.Store.InTx(ctx, func(q *db.Queries) error {
 		if err := q.LockNotificationUser(ctx, userID); err != nil {
 			return store.SafeErr("lock list", err)
 		}
@@ -605,9 +616,9 @@ func (s *Service) AddEntry(ctx context.Context, userID int64, a Add) (int64, err
 		}
 		var err error
 		if alias != nil {
-			id, err = q.AddNotificationAlias(ctx, db.AddNotificationAliasParams{UserID: userID, AliasID: *alias, Paused: a.Paused})
+			id, err = q.AddNotificationAlias(ctx, db.AddNotificationAliasParams{UserID: userID, AliasID: *alias, Paused: a.Paused, CategoriesOff: off})
 		} else {
-			id, err = q.AddNotificationCapcode(ctx, db.AddNotificationCapcodeParams{UserID: userID, Capcode: capcode, Paused: a.Paused})
+			id, err = q.AddNotificationCapcode(ctx, db.AddNotificationCapcodeParams{UserID: userID, Capcode: capcode, Paused: a.Paused, CategoriesOff: off})
 		}
 		if err != nil {
 			return store.SafeErr("add to list", err)

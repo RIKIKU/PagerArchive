@@ -82,21 +82,39 @@ func (s *Server) addNotification(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, NotificationEntry{ID: id})
 }
 
-// notificationPause is an entry's switch.
-type notificationPause struct {
-	Paused bool `json:"paused"`
+// NotificationChange is a change to one entry: its switch, its filter by
+// event category (R93j), or both. What's left out stays as it is.
+type NotificationChange struct {
+	Paused        *bool     `json:"paused,omitempty"`
+	CategoriesOff *[]string `json:"categories_off,omitempty"`
 }
 
-func (s *Server) pauseNotification(w http.ResponseWriter, r *http.Request) {
+func (s *Server) changeNotification(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	var req notificationPause
+	var req NotificationChange
 	if !decodeIntegration(w, r, &req) {
 		return
 	}
-	n, err := s.Store.PauseNotificationEntry(r.Context(), db.PauseNotificationEntryParams{Paused: req.Paused, ID: id, UserID: currentUser(r).ID})
+	if req.Paused == nil && req.CategoriesOff == nil {
+		problem(w, http.StatusUnprocessableEntity, "Say what to change: paused or categories_off.")
+		return
+	}
+	user := currentUser(r).ID
+	if req.CategoriesOff != nil {
+		mine, err := s.Notifications.SetFilter(r.Context(), user, id, notify.Filter{CategoriesOff: *req.CategoriesOff})
+		var n int64
+		if mine {
+			n = 1
+		}
+		if err != nil || !mine || req.Paused == nil {
+			s.changedOne(w, r, "filter", n, err)
+			return
+		}
+	}
+	n, err := s.Store.PauseNotificationEntry(r.Context(), db.PauseNotificationEntryParams{Paused: *req.Paused, ID: id, UserID: user})
 	s.changedOne(w, r, "pause", n, err)
 }
 
