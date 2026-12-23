@@ -63,10 +63,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # R85 (ADR 0032): renovate.json5 holds every base image update, as
-      # Renovate can't date them; this lets through the ones whose registry
-      # says they're 3 days old, as package rules Renovate adds to its own.
-      - name: The base images that are 3 days old
+      # R85 (ADR 0032): renovate.json5 holds every base image update, and the
+      # monitoring images' patches, as Renovate can't date them; this lets
+      # through the ones whose registry says they're 3 days old, as package
+      # rules Renovate adds to its own.
+      - name: The base and monitoring images that are 3 days old
         id: hold
         run: echo "rules=$(sh scripts/ci/base-image-hold.sh)" >>"$GITHUB_OUTPUT"
       - uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
