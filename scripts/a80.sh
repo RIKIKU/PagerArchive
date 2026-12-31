@@ -192,7 +192,12 @@ echo "--- the check's container has no network: $net, interfaces: $ifaces"
 echo "=== A80: by the schedule: BACKUP_AT 2 minutes from now, and nothing else"
 # BACKUP_AT is a time of day: not across midnight.
 while [ "$(TZ=$TZ date +%H%M)" -ge 2350 ] || [ "$(TZ=$TZ date +%H%M)" -lt 0005 ]; do sleep 30; done
-stack_compose exec -T backup rm -f /status/status.json
+# The running service mustn't see the status go: with no night in it, its next
+# minute's tick would back up at once, by its old BACKUP_AT, while it's being
+# replaced, and the new one would then find tonight already done. So it stops
+# first, and the status goes with nothing running.
+stack_compose stop backup
+stack_compose run --rm --no-deps -T --entrypoint rm backup -f /status/status.json
 printf 'BACKUP_AT=%s\n' "$(TZ=$TZ date -d '+2 minutes' +%H:%M)" >"$WORK/vars"
 fill_env "$DIR/.env" "$WORK/vars"
 stack_compose up -d backup
