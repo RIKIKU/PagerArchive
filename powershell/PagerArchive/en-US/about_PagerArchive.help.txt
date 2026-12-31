@@ -105,6 +105,18 @@ LONG DESCRIPTION
         Import-Csv -Path aliases.csv | Import-PagerArchiveAlias -WhatIf |
             Where-Object -Property Result -EQ 'Different'
 
+  CHANGES THAT DELETE STORED PAGES
+    A template can have "Don't store pages" on. Adding an alias to such a
+    template, moving one onto it, or an import that does, deletes the
+    pages already stored for the capcodes it covers. New-, Set- and
+    Import-PagerArchiveAlias then ask first, as a ConfirmImpact High
+    command does, with the count ("This deletes 12 stored pages ...").
+    No changes nothing. -Force, -Confirm:$false or $ConfirmPreference
+    'None' goes ahead without asking; -WhatIf says the count and changes
+    nothing:
+
+        New-PagerArchiveAlias -Pattern 0200005 -Name 'Test pager five' -Template 'Test service' -WhatIf
+
   COMMON PIPELINES
     Messages to a group of aliases in the last week:
 
