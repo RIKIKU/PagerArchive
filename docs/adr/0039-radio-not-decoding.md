@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (2026-11-17). The owner: "add that alert ... let's start doing that now". SPEC.md R74b, with A119. On the branch `decode-alert` from main; the pull request is labelled `feature`. It adds to the telemetry decisions of ADR 0013 (R74a's "Radio stalled"). Amended 2026-11-19 (owner): the usual leaves the busiest of the 7 days out (the section of that date, on the branch `alert-tune`).
+Proposed (2026-11-17). The owner: "add that alert ... let's start doing that now". SPEC.md R74b, with A119. On the branch `decode-alert` from main; the pull request is labelled `feature`. It adds to the telemetry decisions of ADR 0013 (R74a's "Radio stalled"). Amended 2026-11-19 (owner): the usual leaves the busiest of the 7 days out (the section of that date, on the branch `alert-tune`). Amended 2027-01-01 (owner): compared with the other receivers too, and a 30-minute wait (the section of that date, on the branch `radio-not-decoding-quieter`, with A242 and A243).
 
 ## Context
 
@@ -93,6 +93,42 @@ Rejected, on the same backtest:
 **With fewer than two days** there's no usual: `count - 1` is 0, so `0 / 0` gives NaN, which `>= 20` drops. A new client is unwatched for two days, not one.
 
 A119 has two more made-up clients: one whose decoding collapses to 15 % of its usual (36 pages, its busier day's 48 left out), as the real one did, and fires; and one with a normal quiet half hour (30 pages) the day after a busy one (240, against 45 the day before), which the plain average (142.5) would fire on and this one (45) doesn't. A mutation (`scripts/mutation-checks.sh`) puts the plain average back, and A119 catches it.
+
+## Compared with the other receivers, and 30 minutes (owner, 2027-01-01)
+
+**Why.** In production the rule fired 24 times in 6 days, about 4 a day, and the owner had stopped reading it. Going through those firings (counts only): some came when *both* receivers were quiet at the same time (both at 18 pages in the half hour, or both at 4), which is the network being quiet, not a fault; half cleared within 15 minutes of firing, so within about 20 minutes of going under the line; and most of the rest were real, one receiver decoding far less than the other at the same moment (7 against 63, 1 against 32).
+
+The owner's decisions:
+
+1. **Compare with the other receivers.** A client counts as not decoding only if it is *also* well below what the other receivers decoded in the same 30 minutes.
+2. **Wait 30 minutes instead of 5** (`for: 30m`).
+3. Every other rule stays as it is.
+
+**The rule now.** Two tests, both of which must hold for 30 minutes:
+
+- **Against its usual** (unchanged): its last 30 minutes under a quarter of its usual for that half hour (the busiest of the 7 days left out, the floor of 20).
+- **Against the busiest receiver** (new): under a third of what the busiest receiver giving audio decoded in the same 30 minutes. `peer` is the client's count over the busiest one's, the client itself included: when the client is the busiest that's 1, never under the line, so it comes to the same as comparing with the busiest *other* receiver, and it needs no pairing of every client with every other in PromQL. When no receiver decoded anything at all, `peer` is 1 (a silent network). With **only one** receiver giving audio, `peer` is 0, so the usual alone decides, as before: a single-receiver install still gets the alert. A receiver whose radio has stalled, or that is switched off, has no audio and isn't one to compare with.
+- **One number for both**, so that one threshold with a recovery line can hold them (Grafana's recovery line is on a threshold of one expression): `score = max(4 × decoded / usual, 3 × peer)`, written `(a + b + abs(a - b)) / 2` because Grafana's math has `abs` but no `max`. Under 1 it fires (under both lines); over 2 it clears (back over twice either: half the usual, as before, or two thirds of the busiest).
+- `best`, the busiest receiver's count, is queried for the summary only: "..., and the busiest other receiver decoded 63". It's said only when the busiest is another receiver (`best` over `decoded`), which is always so when the rule fires with two or more.
+
+**Why a third.** The real faults in the evidence were at 0.11 and 0.03 of the other receiver; the quiet-network ones at about 1. Two receivers on one network but on different antennas or at different sites don't decode the same: one hearing half of what the other does is normal, so a half would fire on that; a third keeps that well clear and still catches the real faults with room to spare. A quarter, as for the usual, would also have caught both; a third leaves a little more room for a fault that is less complete than those two. Clearing at two thirds keeps the usual's hysteresis (twice the firing line).
+
+**Why both tests, not the comparison alone.** The comparison alone would fire on a receiver that always decodes less than another, for example on a weaker antenna or further from the transmitters: under a third of the other every day, normal for it. The usual test says the client has changed from its own normal; the comparison says the network hasn't. Each one alone gives the false alarms the other removes, so both must hold: fewer alerts, and truer ones. The cost is that a fault that only halves a receiver's decoding, or one hitting every receiver at once (a shared antenna, the same bad setting rolled out to all), isn't told of by this rule; "Client not receiving" still catches silence.
+
+**Why 30 minutes.** Half the production firings cleared within about 20 minutes of going under the line. The real ones lasted far longer. The rule now fires about an hour after a collapse (the 30-minute window must fall under the line, roughly 20 minutes, then the wait), against about 35 minutes before: the owner's choice, for alerts worth reading. The 2026-11-19 section rejected `for: 15m` because it lost the 2026-11-17 collapse, whose share only fell to 0.14 to 0.17 for 12 minutes before the client was restarted. That collapse would not be told of now either, unless it lasted 30 minutes; the owner chose fewer alerts knowing that a short collapse is missed.
+
+**On the dashboards.** The Clients chart has a dotted line, a third of the busiest receiver (with two or more giving audio), beside the dashed quarter of each client's usual: the rule fires when a client's line is under both for 30 minutes. The Failures square counts clients under both now (without the wait or the recovery line), as before.
+
+**Tests.** The rule waits 30 minutes; the checks would sit through half an hour for each case that fires and for each that shouldn't. Grafana's wait can't be sped up by back-dating samples, as A119 does with the window, because Grafana times it itself. So the checks' copy of the stack waits 2 minutes (`scripts/monitoring-checks.sh` changes the copy it installs, and checks it did), the checks read the wait from Grafana and test against that, and `TestA242ShippedRuleWaitsHalfAnHour` (a unit check, no stack) holds the shipped file to `for: 30m`, its score and its lines. A119 has a client whose decoding stops as A's does and comes back while the rule waits, which never fires. A242 has the cases where the other receivers matter: one receiver alone collapses and it fires; two fall together and it doesn't; one of them comes back and it fires for the other. A243 plays the rule's own queries from `rules.yaml` over a made-up week shaped like the evidence (Prometheus range queries at 1-minute steps over 6 days, the thresholds, recovery line and wait played over them in the test), for the rule before and after:
+
+| | Firings | Quiet network | Short dips (25 to 40 minutes) | Faults |
+|---|---|---|---|---|
+| Before (the usual alone, `for: 5m`) | 23 | 8 (4 spells, both receivers) | 10 | 5 |
+| **Now** | **5** | 0 | 0 | 5 |
+
+(cld01, 2027-01-01, a standalone Prometheus and Grafana of the stack's images: `A243: over the 6 days ..., before 2027-01-01 (the usual alone, 5 minutes): 23 firings (quiet network 8, short dips 10, faults 5, nothing 0)`; `now (and a third of the busiest receiver, 30m0s): 5 firings (quiet network 0, short dips 0, faults 5, nothing 0)`.) The week is made up; its dips and spells are shaped to the counts above, so it shows the rule does what it was changed to do, not how often production will fire.
+
+**Production.** Nothing to do by hand: an upgrade replaces `rules.yaml` and the dashboards, and Grafana reads them when it's recreated (the release's files carry new config hashes). A firing "Radio not decoding" re-evaluates under the new rule, and clears if the other receiver was quiet too.
 
 ## Consequences
 
