@@ -325,6 +325,10 @@ func (s *Server) createAlias(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.DryRun {
+		s.previewAlias(w, r, 0, in)
+		return
+	}
 	id, err := s.Catalog.CreateAlias(r.Context(), in, s.by(r))
 	if err != nil {
 		s.catalogError(w, r, "add alias", err)
@@ -344,6 +348,10 @@ func (s *Server) editAlias(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.DryRun {
+		s.previewAlias(w, r, id, in)
+		return
+	}
 	if err := s.Catalog.EditAlias(r.Context(), id, in, s.by(r)); err != nil {
 		s.catalogError(w, r, "edit alias", err)
 		return
@@ -351,6 +359,21 @@ func (s *Server) editAlias(w http.ResponseWriter, r *http.Request) {
 	s.Log.Info("alias changed", "alias", id, "by", currentUser(r).ID)
 	s.DontStore.Wake()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// AliasPreview answers an alias add's or edit's dry run (dry_run): nothing
+// changed, and how many stored pages the change would delete (R96e).
+type AliasPreview struct {
+	PagesToDelete int64 `json:"pages_to_delete"`
+}
+
+func (s *Server) previewAlias(w http.ResponseWriter, r *http.Request, id int64, in catalog.AliasInput) {
+	n, err := s.Catalog.PreviewAlias(r.Context(), id, in, s.by(r))
+	if err != nil {
+		s.catalogError(w, r, "alias dry run", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AliasPreview{PagesToDelete: n})
 }
 
 func (s *Server) deleteAlias(w http.ResponseWriter, r *http.Request) {

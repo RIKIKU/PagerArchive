@@ -19,8 +19,20 @@ function Set-PagerArchiveAlias {
     -WhatIf and the confirmation name each alias with its capcode or pattern,
     name and Id.
 
+    Moving an alias onto a template with "Don't store pages" on (R96e)
+    deletes the pages already stored for the capcodes it covers. Then it
+    asks first, as ConfirmImpact High does, with the count; No leaves that
+    alias as it was. -Force or -Confirm:$false goes ahead without asking,
+    and -WhatIf says the count and changes nothing.
+
     .EXAMPLE
     Set-PagerArchiveAlias -Pattern 0100004 -Template 'Example Rescue'
+
+    .EXAMPLE
+    Get-PagerArchiveAlias -Name 'Test pager*' | Set-PagerArchiveAlias -Template 'Test service' -Force
+
+    Moves the aliases onto a template whose pages aren't stored, deleting
+    their stored pages without asking.
 
     .EXAMPLE
     Get-PagerArchiveAlias -Name 'Station*' | Set-PagerArchiveAlias -Template 'Example Fire' -WhatIf
@@ -83,9 +95,16 @@ function Set-PagerArchiveAlias {
         [Nullable[bool]] $Ignored,
 
         # Output each changed alias. Off by default.
-        [switch] $PassThru
+        [switch] $PassThru,
+
+        # Delete the stored pages a new template with "Don't store pages"
+        # on covers without asking (R96e). Without it, that asks as
+        # ConfirmImpact High does, with the count, unless -Confirm:$false is
+        # given. Off by default.
+        [switch] $Force
     )
     begin {
+        $noAsk = $Force -and -not ($PSBoundParameters.ContainsKey('Confirm') -and $PSBoundParameters['Confirm'])
         if (-not $PSBoundParameters.ContainsKey('Template') -and $null -eq $Ignored) {
             $message = 'Nothing was changed: give -Template or -Ignored. To rename an alias, use Rename-PagerArchiveAlias.'
             $PSCmdlet.ThrowTerminatingError((New-PaErrorRecord -ErrorId 'nothing_to_change' -Category InvalidArgument -Message $message))
@@ -108,20 +127,27 @@ function Set-PagerArchiveAlias {
             return
         }
         foreach ($alias in $aliases) {
-            if (-not $PSCmdlet.ShouldProcess((Get-PaAliasTarget -Alias $alias), 'Change alias')) {
+            $target = Get-PaAliasTarget -Alias $alias
+            $path = "/api/v1/admin/aliases/$($alias.Id)"
+            if (-not $PSCmdlet.ShouldProcess($target, 'Change alias')) {
+                # -WhatIf also says how many stored pages a new template
+                # would delete.
+                if ($WhatIfPreference -and $templateId) {
+                    try {
+                        $pages = Get-PaAliasDryRun -Method PUT -Path $path -Body (Get-PaAliasBody -Path $path -TemplateId $templateId -Ignored $Ignored -SetTemplate)
+                        if ($pages -gt 0) { $null = Confirm-PaPageDeletion -Pages $pages -Target $target }
+                    } catch {
+                        $PSCmdlet.WriteError((Copy-PaErrorRecord -ErrorRecord $_ -TargetObject $alias))
+                    }
+                }
                 continue
             }
             try {
-                $current = Invoke-PaApi -Method GET -Path "/api/v1/admin/aliases/$($alias.Id)"
-                $body = @{
-                    pattern     = $current.pattern
-                    name        = $current.name
-                    template_id = $current.template_id
-                    ignored     = [bool]$current.ignored
+                $body = Get-PaAliasBody -Path $path -TemplateId $templateId -Ignored $Ignored -SetTemplate:($PSBoundParameters.ContainsKey('Template'))
+                $result = Invoke-PaAliasChange -Method PUT -Path $path -Body $body -Target $target -Force:$noAsk
+                if (-not $result.Done) {
+                    continue
                 }
-                if ($PSBoundParameters.ContainsKey('Template')) { $body.template_id = $templateId }
-                if ($null -ne $Ignored) { $body.ignored = [bool]$Ignored }
-                $null = Invoke-PaApi -Method PUT -Path "/api/v1/admin/aliases/$($alias.Id)" -Body $body
                 if ($PassThru) {
                     Get-PaAliasList -Search $alias.Pattern | Where-Object -FilterScript { $_.Id -eq $alias.Id }
                 }

@@ -510,6 +510,10 @@ type AliasInput struct {
 	// deletes, as it puts the alias on a template whose pages aren't stored
 	// (R96e), and goes ahead.
 	ConfirmDelete bool `json:"confirm_delete"`
+	// DryRun: change nothing, and say how many stored pages the change
+	// would delete (R96e), for the PowerShell module's -WhatIf. A change
+	// that's refused is refused as it would be for real.
+	DryRun bool `json:"dry_run"`
 }
 
 // CheckName validates an alias name entered in the browser: 1 to 100
@@ -581,6 +585,49 @@ func (c *Catalog) EditAlias(ctx context.Context, id int64, in AliasInput, by By)
 		return changeAlias(ctx, q, id, change{pattern: &pattern, name: &name, setTemplate: true, tplID: in.TemplateID, tplName: tplName, ignored: &in.Ignored}, by, rp)
 	})
 	return forAdmin(c.raced(ctx, pattern, err))
+}
+
+// PreviewAlias is an alias's dry run (in.DryRun): the add (id 0) or edit is
+// made, checked as it would be for real, counted (R96e) and rolled back. It
+// returns how many stored pages the change would delete. Nothing changes.
+func (c *Catalog) PreviewAlias(ctx context.Context, id int64, in AliasInput, by By) (int64, error) {
+	pattern, err := checkPattern(in.Pattern)
+	if err != nil {
+		return 0, err
+	}
+	name, err := CheckName(in.Name)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = c.inTx(ctx, func(q *db.Queries, rp reparses) error {
+		before, err := dontstore.Covered(ctx, q)
+		if err != nil {
+			return dbErr("covered capcodes", err)
+		}
+		tplName, err := templateName(ctx, q, in.TemplateID)
+		if err != nil {
+			return err
+		}
+		if id == 0 {
+			_, err = addAlias(ctx, q, settings{pattern: pattern, name: name, tplID: in.TemplateID, tplName: tplName, ignored: in.Ignored}, by, rp)
+		} else {
+			err = changeAlias(ctx, q, id, change{pattern: &pattern, name: &name, setTemplate: true, tplID: in.TemplateID, tplName: tplName, ignored: &in.Ignored}, by, rp)
+		}
+		if err != nil {
+			return err
+		}
+		n, err = dontstore.Guard(ctx, q, before, false, by.UserID)
+		var ce *dontstore.ConfirmError
+		if err != nil && !errors.As(err, &ce) {
+			return guardErr(err)
+		}
+		return errDryRun
+	})
+	if errors.Is(err, errDryRun) {
+		return n, nil
+	}
+	return 0, forAdmin(c.raced(ctx, pattern, err))
 }
 
 // RemoveAlias deletes an alias for an admin (R53, R55).

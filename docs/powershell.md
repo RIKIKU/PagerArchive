@@ -112,6 +112,27 @@ Alias names are unique, ignoring letter case (SPEC R27b): `New-` and `Rename-Pag
 
 `-WhatIf` and `-Confirm` work as for built-in commands. Removing asks for confirmation.
 
+### Changes that delete stored pages
+
+A template can have **Don't store pages** on (SPEC R96). Adding an alias to such a template, or moving one onto it, deletes the pages already stored for the capcodes it covers (R96e). `New-PagerArchiveAlias`, `Set-PagerArchiveAlias` and `Import-PagerArchiveAlias` then ask first, as a `ConfirmImpact` High command does, with the count:
+
+```text
+Delete stored pages
+This deletes 12 stored pages (0200005 (Test pager five)), as their template's pages aren't stored. Deleted pages can't be brought back; backups keep them until they age out. Go ahead?
+```
+
+- **No** changes nothing: the alias isn't added or moved.
+- `-Force`, `-Confirm:$false` or `$ConfirmPreference = 'None'` goes ahead without asking (`-Force -Confirm` still asks).
+- `-WhatIf` says the count and changes nothing: `What if: This deletes 12 stored pages (…)`. For `New-` and `Set-` it asks the server for a dry run of the change; the import's own dry run has the count.
+- A change that deletes no stored pages is asked about as before.
+
+```powershell
+New-PagerArchiveAlias -Pattern 0200005 -Name 'Test pager five' -Template 'Test service' -WhatIf
+Get-PagerArchiveAlias -Name 'Test pager*' | Set-PagerArchiveAlias -Template 'Test service' -Force
+```
+
+The pages are deleted in the background, as when the setting is turned on in the browser; the template's page in Administration shows the progress.
+
 ### Renaming several at once
 
 `Set-` doesn't rename: `Rename-PagerArchiveAlias` and `Rename-PagerArchiveTemplate` do. Their `-NewName` takes a script block, which works out each piped record's new name from the record (`$_`), so one line renames many:

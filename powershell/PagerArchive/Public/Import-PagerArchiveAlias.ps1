@@ -30,6 +30,12 @@ function Import-PagerArchiveAlias {
     even new capcodes, and every row's result is still output, with Applied
     $false, so you can filter the results before importing for real.
 
+    An import that puts aliases on a template with "Don't store pages" on
+    (R96e) deletes the pages already stored for the capcodes they cover.
+    Then it also asks, as ConfirmImpact High does, with the count; No
+    imports nothing. -Force or -Confirm:$false goes ahead without asking,
+    and -WhatIf says the count too.
+
     The CSV's columns bind by name: address, alias, agency, color and
     ignore. Other columns (an icon name, an export's id) are never read.
 
@@ -130,7 +136,13 @@ function Import-PagerArchiveAlias {
 
         # Apply differences to existing aliases (R58). Asks for
         # confirmation unless -Confirm:$false is given. Off by default.
-        [switch] $Update
+        [switch] $Update,
+
+        # Delete the stored pages the import brings under templates with
+        # "Don't store pages" on without asking (R96e). Without it, that
+        # asks as ConfirmImpact High does, with the count, unless
+        # -Confirm:$false is given. Off by default.
+        [switch] $Force
     )
     begin {
         # -Update counts as ConfirmImpact High (guidelines section 4): ask
@@ -187,11 +199,22 @@ function Import-PagerArchiveAlias {
             $action = if ($Update) { 'Import aliases and update existing ones' } else { 'Import aliases' }
             $applied = $false
             $changes = @($report.rows | Where-Object -FilterScript { $_.result -in @('added', 'updated') }).Count
-            if ($PSCmdlet.ShouldProcess($summary, $action)) {
+            # R96e: the stored pages it deletes, as it puts aliases on
+            # templates whose pages aren't stored; asked as ConfirmImpact
+            # High, and said under -WhatIf.
+            $pages = if ($report.PSObject.Properties['pages_to_delete']) { [long]$report.pages_to_delete } else { 0 }
+            $go = $PSCmdlet.ShouldProcess($summary, $action)
+            if ($pages -gt 0 -and ($go -or $WhatIfPreference)) {
+                $ask = @{ Pages = $pages; Target = $summary }
+                if ($Force -and -not ($PSBoundParameters.ContainsKey('Confirm') -and $PSBoundParameters['Confirm'])) { $ask.Confirm = $false }
+                $go = (Confirm-PaPageDeletion @ask) -and $go
+            }
+            if ($go) {
                 if ($changes -gt 0 -or @($report.templates_created).Count -gt 0) {
                     Write-Progress -Activity 'Importing aliases' -Status "Applying $($rows.Count) rows"
                     $request.dry_run = $false
                     $request.plan = $report.plan
+                    if ($pages -gt 0) { $request.confirm_delete = $true }
                     $report = Invoke-PaApi -Method POST -Path '/api/v1/admin/aliases/import' -Body $request -Accept 409
                     if ($report.PSObject.Properties['code']) {
                         throw (New-PaErrorRecord -ErrorId $report.code -Status 409 -Message $report.error)
