@@ -7,7 +7,9 @@
   extends: [],
   enabledManagers: ["dockerfile", "docker-compose", "gomod", "npm", "github-actions"],
   timezone: "Etc/UTC",
-  dependencyDashboard: false,
+  // No Dependency Dashboard issue. The object form: newer Renovate migrates
+  // the old boolean, and --strict validation fails until it is migrated.
+  dependencyDashboard: { enabled: false },
   prHourlyLimit: 0,
   prConcurrentLimit: 0,
   labels: ["maintenance"],

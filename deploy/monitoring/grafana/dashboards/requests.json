@@ -232,6 +232,54 @@
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+      },
+    {
+      "id": 24, "type": "stat", "title": "Don't store pages: deletion",
+      "description": "The deletion's state (R96c, R96d): when an admin turns a template's \"Don't store pages\" on, or puts an alias on such a template and confirms, the pages already stored for the capcodes it covers are deleted in the background, a batch at a time. Running; Paused or Stopped when an admin paused or stopped it (the template's page in Administration). A restart or upgrade carries a running one on from where it got to. Counts only: never a page or a capcode. Normal: Idle, or Running for a while after a change was confirmed. Worry: Paused or Stopped and forgotten: the pages it hasn't reached are still stored.",
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 120},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "instant": true, "expr": "max(pagerarchive_dont_store_state{job=\"pagerarchive\"})"}],
+      "fieldConfig": {"defaults": {"noValue": "The API isn't scraped", "mappings": [{"type": "value", "options": {"0": {"text": "Idle", "color": "green"}, "1": {"text": "Running", "color": "blue"}, "2": {"text": "Paused", "color": "yellow"}, "3": {"text": "Stopped", "color": "orange"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "blue", "value": 1}, {"color": "yellow", "value": 2}, {"color": "orange", "value": 3}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "id": 25, "type": "stat", "title": "Deletion progress",
+      "description": "How much of this deletion is done: pages deleted so far against the number it had to delete, counted when it started (or started again, when a later change covered more). It deletes only pages still covered when it reaches them, so turning the setting off part way ends it short of 100 %. Paused or stopped, it stays where it got to. Normal: climbing steadily. Worry: stuck at the same number for many minutes: the API's log has \"dont store deletion progress\" every 30 s (done, total, percent, per_minute, eta_seconds).",
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 120},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "instant": true, "expr": "clamp_max(100 * max(pagerarchive_dont_store_run_messages_done{job=\"pagerarchive\"}) / max(pagerarchive_dont_store_run_messages{job=\"pagerarchive\"} > 0), 100) and on() (max(pagerarchive_dont_store_state{job=\"pagerarchive\"}) > 0)"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "min": 0, "max": 100, "noValue": "Idle", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "id": 26, "type": "stat", "title": "Deleted per minute",
+      "description": "How fast this deletion is going: pages deleted a minute, over the last 5 minutes. Each batch deletes its pages with everything kept about them (receptions, deliveries, notifications, album and large-event entries). Normal: steady while it runs. Worry: falling towards 0 while the deletion says Running: something is holding it up (the database, or the host's disk).",
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 120},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "instant": true, "expr": "60 * sum(rate(pagerarchive_dont_store_messages_total{job=\"pagerarchive\"}[5m])) and on() (max(pagerarchive_dont_store_running{job=\"pagerarchive\"}) == 1)"}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "noValue": "Not running", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "id": 27, "type": "stat", "title": "Deletion time left",
+      "description": "About how long this deletion has left: the pages still to delete at the last 5 minutes' rate. Normal: going down. Worry: going up: it's slowing down (see Deleted per minute).",
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 120},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "instant": true, "expr": "clamp_min(max(pagerarchive_dont_store_run_messages{job=\"pagerarchive\"}) - max(pagerarchive_dont_store_run_messages_done{job=\"pagerarchive\"}), 0) / (sum(rate(pagerarchive_dont_store_messages_total{job=\"pagerarchive\"}[5m])) > 0) and on() (max(pagerarchive_dont_store_running{job=\"pagerarchive\"}) == 1)"}],
+      "fieldConfig": {"defaults": {"unit": "dtdurations", "noValue": "Not running", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "id": 28, "type": "timeseries", "title": "Don't store pages: pages to delete and deleted",
+      "description": "Each deletion's pages to delete (counted when it started) and deleted so far, over the dashboard's time range. While none runs, both stay at the last run's numbers. Normal: deleted climbing in a straight line up to to delete. Worry: deleted flat while the deletion says Running. A restart carries a run on from where it got to, so deleted doesn't drop then; a later change that covers more pages raises to delete and carries on; while Paused or Stopped, deleted stays flat.",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 125},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "max(pagerarchive_dont_store_run_messages{job=\"pagerarchive\"})", "legendFormat": "to delete"},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "prometheus"}, "expr": "max(pagerarchive_dont_store_run_messages_done{job=\"pagerarchive\"})", "legendFormat": "deleted"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
     }
   ]
 }

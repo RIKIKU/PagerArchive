@@ -111,7 +111,7 @@ services:
     # include.sh copies both into one provisioning folder, then starts Grafana.
     entrypoint: [/bin/sh, /etc/pagerarchive/include.sh, grafana, /run.sh]
     labels:
-      pagerarchive.config: "2619c5b13fb5e377"
+      pagerarchive.config: "f417f9d77149e254"
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
