@@ -149,7 +149,16 @@ func remoteWrite(prometheus, instance string, series map[string][][2]float64) er
 // half hour the day after a busy one (the usual leaves the busiest day out,
 // ADR 0039 of 2026-11-19). "Radio stalled" and "Client not receiving" don't
 // fire for them. Decoding back to over a third of the usual doesn't clear
-// it; over half does.
+// it; over half does. And (2027-01-01) a client whose decoding stops just
+// as A's did, but comes back while the rule is still waiting, never fires:
+// a dip shorter than the rule's wait.
+//
+// Every client here is on one network, so the one decoding as usual is the
+// others' busiest receiver: A and G are under a third of it too, as the
+// rule wants since 2027-01-01 (A242 has the cases where that matters). The
+// rule waits 30 minutes before it fires; the checks' copy of the stack
+// waits 2 (scripts/monitoring-checks.sh), and the test reads the wait from
+// Grafana.
 //
 // The clients are the test's own: it writes their numbers into Prometheus
 // as Alloy would (the test stack's Prometheus takes samples up to 9 days
@@ -166,8 +175,9 @@ func TestA119ToldWhenARadioStopsDecoding(t *testing.T) {
 
 	run := time.Now().Format("150405")
 	a, b, c, d, e := "dec-a-"+run, "dec-b-"+run, "dec-c-"+run, "dec-d-"+run, "dec-e-"+run
-	f, g := "dec-f-"+run, "dec-g-"+run
-	all := []string{a, b, c, d, e, f, g}
+	f, g, h := "dec-f-"+run, "dec-g-"+run, "dec-h-"+run
+	all := []string{a, b, c, d, e, f, g, h}
+	wait := s.decodeWait(t)
 	// The server has heard from each of them (a garbled page now and then
 	// does that), so "Client not receiving" has nothing to say.
 	for _, id := range all {
@@ -239,6 +249,12 @@ func TestA119ToldWhenARadioStopsDecoding(t *testing.T) {
 			}
 			return 0.18, true // about 5 pages in 30 minutes against a usual of 36
 		}},
+		{id: h, plan: func(at time.Time) (float64, bool) { // stops decoding as A did; comes back while the rule waits (below)
+			if at.Before(stoppedAt) {
+				return usual, true
+			}
+			return 0, true
+		}},
 	}
 	// History, oldest first (each series in time order).
 	for _, cl := range clients {
@@ -288,28 +304,45 @@ func TestA119ToldWhenARadioStopsDecoding(t *testing.T) {
 	}()
 	defer func() { close(stop); wg.Wait() }()
 
+	// H stops decoding just as A did, so it goes under the lines (Pending)
+	// about 2.5 minutes after the test starts. Its decoding comes back as
+	// soon as Grafana says so (a busy half hour's worth: 150 pages, well
+	// over half the usual), long before the rule's wait is over: a dip.
+	var dipAt time.Time
+	if !waitFor(8*time.Minute, func() bool {
+		state, _ := s.ruleState(t, "Radio not decoding", h)
+		return state == "Pending"
+	}) {
+		t.Errorf("\"Radio not decoding\" never went Pending for %s, whose decoding stopped as %s's did", h, a)
+	} else {
+		dipAt = time.Now()
+		clients[7].add(150)
+		t.Logf("A119: %s under the lines (Pending) %v after the test started; its decoding comes back now", h, dipAt.Sub(t0).Round(time.Second))
+	}
+
 	// Fires for A: its 30 minutes fall below a quarter of the usual about
 	// 2.5 minutes after the test starts (10 minutes of decoding left in
-	// them, then 7.5), then 5 minutes below the line.
+	// them, then 7.5), and under a third of B's 180 sooner; then the
+	// rule's wait under the lines.
 	firedAt, fired := time.Time{}, false
-	if !waitFor(13*time.Minute, func() bool { firedAt, fired = hook.find(t0, "Radio not decoding", "firing", a); return fired }) {
-		t.Fatalf("no \"Radio not decoding\" alert for %s within 13 minutes; got %d notifications", a, len(hook.got))
+	if !waitFor(8*time.Minute+wait, func() bool { firedAt, fired = hook.find(t0, "Radio not decoding", "firing", a); return fired }) {
+		t.Fatalf("no \"Radio not decoding\" alert for %s within %v; got %d notifications", a, 8*time.Minute+wait, len(hook.got))
 	}
-	if since := firedAt.Sub(t0); since < 6*time.Minute+30*time.Second {
-		t.Errorf("\"Radio not decoding\" fired for %s %v after the test started: before its 30 minutes fell below a quarter of the usual and stayed there for 5 minutes", a, since.Round(time.Second))
+	if since := firedAt.Sub(t0); since < wait+90*time.Second {
+		t.Errorf("\"Radio not decoding\" fired for %s %v after the test started: before its 30 minutes fell below a quarter of the usual and stayed there for the rule's %v", a, since.Round(time.Second), wait)
 	}
 	t.Logf("A119: \"Radio not decoding\" fired for %s %v after the test started (%v after it stopped decoding)", a,
 		firedAt.Sub(t0).Round(time.Second), firedAt.Sub(stoppedAt).Round(time.Second))
 
 	// Fires for G, whose decoding fell to 15 % of its usual (36, the busier
 	// day's 48 left out), not to nothing: its 30 minutes fall below a
-	// quarter about 1.5 minutes after the test starts, then 5 minutes (so
-	// never sooner than those 5).
+	// quarter about 1.5 minutes after the test starts, then the rule's wait
+	// (so never sooner than that).
 	gAt, gFired := time.Time{}, false
 	if !waitFor(5*time.Minute, func() bool { gAt, gFired = hook.find(t0, "Radio not decoding", "firing", g); return gFired }) {
 		t.Errorf("no \"Radio not decoding\" alert for %s, whose decoding collapsed to 15 %% of its usual", g)
-	} else if since := gAt.Sub(t0); since < 5*time.Minute {
-		t.Errorf("\"Radio not decoding\" fired for %s %v after the test started: before its 30 minutes fell below a quarter of the usual and stayed there for 5 minutes", g, since.Round(time.Second))
+	} else if since := gAt.Sub(t0); since < wait {
+		t.Errorf("\"Radio not decoding\" fired for %s %v after the test started: before its 30 minutes fell below a quarter of the usual and stayed there for the rule's %v", g, since.Round(time.Second), wait)
 	} else {
 		t.Logf("A119: \"Radio not decoding\" fired for %s %v after the test started (%v after its decoding collapsed)", g,
 			since.Round(time.Second), gAt.Sub(collapsedAt).Round(time.Second))
@@ -392,8 +425,17 @@ func TestA119ToldWhenARadioStopsDecoding(t *testing.T) {
 	if !waitFor(3*time.Minute, func() bool { _, ok := hook.find(back, "Radio not decoding", "resolved", g); return ok }) {
 		t.Errorf("\"Radio not decoding\" for %s didn't resolve within 3 minutes of its decoding coming back", g)
 	}
+	// H's dip: long enough past it that the rule would have fired by now.
+	if !dipAt.IsZero() {
+		if rest := wait + time.Minute - time.Since(dipAt); rest > 0 {
+			time.Sleep(rest)
+		}
+		if at, ok := hook.find(t0, "Radio not decoding", "firing", h); ok {
+			t.Errorf("\"Radio not decoding\" fired for %s %v after the test started: its decoding came back before the rule's %v were over", h, at.Sub(t0).Round(time.Second), wait)
+		}
+	}
 	if !t.Failed() {
-		t.Logf("A119: fired for %s and %s only; not for %s (as usual), %s (radio stalled: \"Radio stalled\" did), %s (no history), %s (too quiet to tell) or %s (a quiet half hour after a busy day); no \"Client not receiving\"",
-			a, g, b, c, d, e, f)
+		t.Logf("A119: fired for %s and %s only; not for %s (as usual), %s (radio stalled: \"Radio stalled\" did), %s (no history), %s (too quiet to tell), %s (a quiet half hour after a busy day) or %s (a dip shorter than the rule's %v); no \"Client not receiving\"",
+			a, g, b, c, d, e, f, h, wait)
 	}
 }

@@ -376,8 +376,15 @@ groups:
       # each of the 7 days before (the days it has), so it follows a
       # network's quiet nights and busy days with no number about the
       # network in it. Pages are counted as the client decoded them, garbled
-      # ones too (ADR 0039). One alert per client; it clears when decoding
-      # is back above half the usual.
+      # ones too (ADR 0039). Since 2027-01-01 (ADR 0039, that date's
+      # section) it also compares the client with the other receivers that
+      # give audio: it fires only if the client is also under a third of
+      # what the busiest of them decoded in the same 30 minutes, so a quiet
+      # network (every receiver down together) isn't a fault. With no other
+      # receiver giving audio, the usual alone decides, as before. Both
+      # must hold for 30 minutes. One alert per client; it clears when
+      # decoding is back above half the usual, or above two thirds of the
+      # busiest other receiver's.
       - uid: pa-radio-not-decoding
         title: Radio not decoding
         condition: down
@@ -392,9 +399,9 @@ groups:
               refId: decoded
               instant: true
               range: false
-              # THE THRESHOLD SETTING (1 of 3): the window, 30m here and in
-              # each of usual's 21 lines (7 in each of its 3 parts); change
-              # them together.
+              # THE THRESHOLD SETTING (1 of 3): the window, 30m here, in
+              # each of usual's 21 lines (7 in each of its 3 parts) and in
+              # peer's and best's 7; change them together.
               expr: >-
                 sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
                 and on (client)
@@ -449,50 +456,115 @@ groups:
                     or label_replace(sum by (instance) (increase(pagerarchive_client_pages_decoded_total[30m] offset 7d)), "day", "7", "", ""),
                     "client", "$1", "instance", "(.*)")) - 1)
                 >= 20
-          - refId: share
+          # What the client decoded against the busiest receiver giving
+          # audio (decoded's numbers, every client's), the client itself
+          # included: when it's the busiest that's 1, never under the line,
+          # so it comes to the same as against the busiest *other* one. When
+          # none of them decoded anything (a silent network), 1 too. With
+          # only one receiver giving audio there's no other to compare with:
+          # 0, so the usual alone decides, and a single-receiver install
+          # still gets the alert.
+          - refId: peer
+            relativeTimeRange: {from: 1800, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: peer
+              instant: true
+              range: false
+              expr: >-
+                (
+                  (
+                    (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                      and on (client)
+                      (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000))
+                    / on () group_left ()
+                    (max (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                      and on (client)
+                      (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000)) > 0)
+                    or 0 * (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                      and on (client)
+                      (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000)) + 1
+                  )
+                  and on ()
+                  (count (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                    and on (client)
+                    (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000)) > 1)
+                )
+                or 0 * (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                  and on (client)
+                  (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000))
+          # The busiest receiver's count, for the alert's text only.
+          - refId: best
+            relativeTimeRange: {from: 1800, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: best
+              instant: true
+              range: false
+              expr: >-
+                0 * (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                  and on (client)
+                  (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000))
+                + on () group_left ()
+                max (sum by (client) (label_replace(increase(pagerarchive_client_pages_decoded_total[30m]), "client", "$1", "instance", "(.*)"))
+                  and on (client)
+                  (sum by (client) (label_replace(rate(pagerarchive_client_radio_audio_bytes_total[5m]), "client", "$1", "instance", "(.*)")) > 40000))
+          # Both tests in one number, so that one threshold with a recovery
+          # line holds them: each share over its own line (4 for a quarter
+          # of the usual, 3 for a third of the busiest receiver), and the
+          # larger of the two ((a + b + |a - b|) / 2 is max(a, b)). Under 1,
+          # the client is under both lines; over 2, it's over twice one of
+          # them.
+          - refId: score
             datasourceUid: __expr__
             model:
-              refId: share
+              refId: score
               type: math
-              expression: $decoded / $usual
+              # THE THRESHOLD SETTING (3 of 3, with the lines below): 4 is
+              # a quarter of the usual, 3 a third of the busiest receiver.
+              expression: (($decoded / $usual) * 4 + $peer * 3 + abs(($decoded / $usual) * 4 - $peer * 3)) / 2
           - refId: down
             datasourceUid: __expr__
             model:
               refId: down
               type: threshold
-              expression: share
+              expression: score
               conditions:
                 - evaluator:
                     type: lt
-                    # THE THRESHOLD SETTING (3 of 3): it fires below a
-                    # quarter of the usual (0.25) and clears above half
-                    # (0.5), so a client hovering near one line doesn't
-                    # fire and clear over and over. Change them here and
-                    # restart Grafana (docs/monitoring.md).
-                    params: [0.25]
+                    # THE THRESHOLD SETTING (3 of 3): it fires under 1 (under
+                    # a quarter of the usual and, with other receivers, under
+                    # a third of the busiest) and clears over 2 (over half
+                    # the usual, or over two thirds of the busiest), so a
+                    # client hovering near a line doesn't fire and clear
+                    # over and over. Change them here and restart Grafana
+                    # (docs/monitoring.md).
+                    params: [1]
                   unloadEvaluator:
                     type: gt
-                    params: [0.5]
-        # No share: no client gives audio with a usual worth comparing (a new
+                    params: [2]
+        # No score: no client gives audio with a usual worth comparing (a new
         # client, a quiet network, a stalled radio, or a client that's off):
         # each is another rule's job, or nobody's.
         noDataState: OK
         execErrState: Error
-        # 5 minutes below the line before it fires: a short lull isn't a fault.
-        for: 5m
+        # 30 minutes under the lines before it fires (owner, 2027-01-01: at
+        # 5 minutes, half its alerts cleared within 15 minutes of firing).
+        for: 30m
         labels:
           severity: warning
         annotations:
-          summary: "Client {{ $labels.client }} decoded {{ printf \"%.0f\" $values.decoded.Value }} pages in the last 30 minutes; it usually decodes {{ printf \"%.0f\" $values.usual.Value }} then"
+          summary: "Client {{ $labels.client }} decoded {{ printf \"%.0f\" $values.decoded.Value }} pages in the last 30 minutes; it usually decodes {{ printf \"%.0f\" $values.usual.Value }} then{{ if gt $values.best.Value $values.decoded.Value }}, and the busiest other receiver decoded {{ printf \"%.0f\" $values.best.Value }}{{ end }}"
           description: >-
-            The radio gives audio, so the dongle works, but far fewer pages
-            come out of it than usual for this time of day. Look at the
+            The radio gives audio, so the dongle works, but for 30 minutes far
+            fewer pages have come out of it than usual for this time of day,
+            and far fewer than the busiest other receiver giving audio (if
+            there is one), so it isn't the network being quiet. Look at the
             "Clients" dashboard (in the PagerArchive folder): its audio level
             and "Pages decoded: the last 30 minutes against the usual".
             Usually the signal: the antenna and its cable, RADIO_GAIN (a
             fixed gain set too low or too high) and RADIO_PPM. A restart of
-            the client (docker restart) is worth a try. If another receiver
-            hears the network as quiet too, it's the network.
+            the client (docker restart) is worth a try.
 
       # R76: the API can't be scraped: it's down, or unreachable from Alloy.
       - uid: pa-api-unreachable

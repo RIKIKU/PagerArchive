@@ -80,7 +80,7 @@ mutate() {
 	mon:*)
 		out=$(PA_MON_RUN="${test#mon:}" sh scripts/monitoring-checks.sh -o "$work/mon-results" 2>&1)
 		# What failed, not the steps that passed before it (their lines say "A65:", "A67:" or "A119:").
-		printf '%s\n' "$out" | grep -E '^\s+a(6[57]|80|119)_test.go:[0-9]+: ' | grep -vE ': A(6[57]|80|119): ' | head -4
+		printf '%s\n' "$out" | grep -E '^\s+a(6[57]|80|119|24[23])_test.go:[0-9]+: ' | grep -vE ': A(6[57]|80|119|24[23]): ' | head -4
 		;;
 	stack:*)
 		out=$(PA_STACK_PART=accounts sh scripts/stack-checks.sh -run "TestA23FirstAdmin|${test#stack:}" 2>&1)
@@ -451,6 +451,13 @@ if command -v docker >/dev/null; then
 	mutate "the \"radio not decoding\" alert rule back on the plain average (the busiest day counted)" deploy/monitoring/grafana/provisioning/alerting/rules.yaml mon:TestA119 \
 		'- max by (client) (label_replace(' '- 0 * max by (client) (label_replace(' \
 		deploy/monitoring/grafana/provisioning/alerting/rules.yaml '"(.*)")) - 1)' '"(.*)")) - 0)'
+	# 2027-01-01 (A242, A243): compared with the other receivers, except with one receiver only, and its 30-minute wait.
+	mutate "the \"radio not decoding\" alert rule not compared with the other receivers" deploy/monitoring/grafana/provisioning/alerting/rules.yaml mon:TestA242NotTold \
+		'expression: (($decoded / $usual) * 4 + $peer * 3 + abs(($decoded / $usual) * 4 - $peer * 3)) / 2' 'expression: ($decoded / $usual) * 4'
+	mutate "the \"radio not decoding\" alert rule comparing a single receiver with itself" deploy/monitoring/grafana/provisioning/alerting/rules.yaml mon:TestA242NotTold \
+		'"(.*)")) > 40000)) > 1)' '"(.*)")) > 40000)) > 0)'
+	mutate "the \"radio not decoding\" alert rule back on a 5-minute wait" deploy/monitoring/grafana/provisioning/alerting/rules.yaml unit:internal/monitortest:TestA242ShippedRuleWaitsHalfAnHour \
+		'        for: 30m' '        for: 5m'
 else
 	echo "=== the alert rules' and dashboard's mutations skipped: no Docker"
 fi

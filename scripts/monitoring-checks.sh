@@ -1,5 +1,5 @@
 #!/bin/sh
-# A65, A67, A80's alert, A83's alert, A90's Grafana part, A113, A115, A119, A122's Grafana part, A123's and A124's stack parts, A145, A175, A193 and A241 against the example
+# A65, A67, A80's alert, A83's alert, A90's Grafana part, A113, A115, A119, A122's Grafana part, A123's and A124's stack parts, A145, A175, A193, A241, A242 and A243 against the example
 # monitoring stack itself (deploy/monitoring): the API, its database, Authentik
 # and the backup services from the compose file at the top, joined to the
 # stack's `monitoring` and `monitoring-authentik` networks by the override
@@ -294,6 +294,16 @@ cp deploy/monitoring/test/compose.yaml "$MONDIR/compose.override.yaml"
 mkdir -p "$MONDIR/test"
 cp deploy/monitoring/test/alerting-test.yaml deploy/monitoring/test/prometheus-test.yml "$MONDIR/test/"
 chmod -R a+rX "$MONDIR/test"
+# A119, A242: "Radio not decoding" waits 30 minutes under its lines before
+# it fires. The checks' copy waits 2 instead, so they don't sit through
+# half an hour each time it should fire (and again for each case that
+# shouldn't); TestA242ShippedRuleWaitsHalfAnHour holds the shipped file to
+# 30m, and the checks read the wait they test from Grafana.
+RULES=$MONDIR/grafana/provisioning/alerting/rules.yaml
+sed -i '/uid: pa-radio-not-decoding/,/^        for: 30m$/ s/^        for: 30m$/        for: 2m/' "$RULES"
+awk '/uid: pa-radio-not-decoding/ { on = 1 } on && /^        for: / { print $2; exit }' "$RULES" | grep -qx 2m ||
+	{ echo "FAIL: couldn't shorten \"Radio not decoding\"'s wait in the checks' copy" >&2; exit 1; }
+chmod a+r "$RULES"
 cat >"$MONROOT/vars" <<VARS
 ALLOY_OTLP_BIND=127.0.0.1:14319
 PA_ALERT_WEBHOOK_URL=http://host.docker.internal:$WEBHOOK_PORT/alert
@@ -398,7 +408,7 @@ PA_MON_REQUIRE=1 PA_MON_API_URL=http://127.0.0.1:18091 PA_MON_GRAFANA_URL=http:/
 	PA_MON_OTLP_URL=http://127.0.0.1:14319 \
 	PA_MON_STOP_AUTHENTIK="docker compose -p $P --project-directory $PWD $APP_FILES stop authentik-server" \
 	PA_MON_START_AUTHENTIK="docker compose -p $P --project-directory $PWD $APP_FILES start authentik-server" \
-	go test -count=1 -timeout 60m -v -run "${PA_MON_RUN:-TestA65|TestA67|TestA80|TestA83|TestA90|TestA113|TestA115|TestA119|TestA122|TestA123|TestA124|TestA157|TestA193|TestA241}" ./internal/monitortest/ || status=1
+	go test -count=1 -timeout 65m -v -run "${PA_MON_RUN:-TestA65|TestA67|TestA80|TestA83|TestA90|TestA113|TestA115|TestA119|TestA122|TestA123|TestA124|TestA157|TestA193|TestA241|TestA242|TestA243}" ./internal/monitortest/ || status=1
 echo "--- disk use under Docker's data after the checks: $(disk_used)%"
 
 if [ -n "$SHOTS" ]; then
