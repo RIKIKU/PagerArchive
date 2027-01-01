@@ -2109,14 +2109,20 @@ for (const width of [1280, 375]) {
 			await page.keyboard.press('ArrowRight');
 		}
 		await expect(years.getByRole('gridcell', { name: String(y), exact: true })).toBeFocused();
+		// April must be in the past to be picked: before April, use last year.
+		const ky = m >= 4 ? y : y - 1;
+		if (ky < y) {
+			await page.keyboard.press('ArrowLeft');
+			await expect(years.getByRole('gridcell', { name: String(ky), exact: true })).toBeFocused();
+		}
 		await page.keyboard.press('Enter');
-		const again = calendar.getByRole('grid', { name: String(y) });
-		await expect(again.getByRole('gridcell', { name: monthYear(y, 1) })).toBeFocused();
+		const again = calendar.getByRole('grid', { name: String(ky) });
+		await expect(again.getByRole('gridcell', { name: monthYear(ky, 1) })).toBeFocused();
 		await page.keyboard.press('ArrowDown'); // 3 a row: April
-		await expect(again.getByRole('gridcell', { name: monthYear(y, 4) })).toBeFocused();
+		await expect(again.getByRole('gridcell', { name: monthYear(ky, 4) })).toBeFocused();
 		await page.keyboard.press('Enter');
-		await expect(calendar.getByRole('heading')).toHaveText(monthYear(y, 4));
-		await expect(calendar.getByRole('grid', { name: monthYear(y, 4) }).locator('[tabindex="0"]')).toBeFocused();
+		await expect(calendar.getByRole('heading')).toHaveText(monthYear(ky, 4));
+		await expect(calendar.getByRole('grid', { name: monthYear(ky, 4) }).locator('[tabindex="0"]')).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(calendar).toBeHidden();
 
