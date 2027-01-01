@@ -7,7 +7,7 @@
 	let { icon, warn = false, children }: { icon: IconName; warn?: boolean; children: Snippet } = $props();
 </script>
 
-<div class="callout" class:warn>
+<div class={['callout', { warn }]}>
 	<Icon name={icon} />
 	<p>{@render children()}</p>
 </div>

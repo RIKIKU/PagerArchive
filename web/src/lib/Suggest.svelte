@@ -216,7 +216,7 @@
 						id="{uid}-opt-{i}"
 						role="option"
 						aria-selected={i === active}
-						class:active={i === active}
+						class={{ active: i === active }}
 						onmousedown={(e) => e.preventDefault()}
 						onclick={() => pick(o)}
 					>

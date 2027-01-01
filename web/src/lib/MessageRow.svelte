@@ -41,7 +41,7 @@
 <!-- R35d: the whole row opens the detail view (the text's link stretches over
      it); the alias and job links, and the radio chips (R92a, R92f), sit above it. R31: priority, date and time,
      the template's icon and the alias (R66), call sign and job, then the text. -->
-<article class="row {priority}" class:fresh class:selected aria-labelledby="m{m.id}-who" data-message-id={m.id}>
+<article class={['row', priority, { fresh, selected }]} aria-labelledby="m{m.id}-who" data-message-id={m.id}>
 	<header>
 		<PriorityBadge priority={m.priority} heartbeat={m.heartbeat} noise={m.probably_noise} />
 		<time datetime={isoAttr(m.sent_at)}>

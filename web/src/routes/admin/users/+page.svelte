@@ -94,7 +94,7 @@
 
 <ul class="cards">
 	{#each users as u (u.id)}
-		<li class:off={u.status === 'deactivated'}>
+		<li class={{ off: u.status === 'deactivated' }}>
 			<div class="head">
 				<a class="who" href="/admin/users/{u.id}">{label(u)}</a>
 				{#if u.service_account}<span class="tag" data-testid="service-account">Service account</span>{/if}

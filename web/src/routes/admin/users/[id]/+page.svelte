@@ -165,7 +165,7 @@
 					<li data-testid="admin-integration">
 						<span class="name">{i.name}</span>
 						<span class="muted">{kindLabels[i.kind]}</span>
-						<span class="state" class:paused={i.status === 'paused'}>{statusLabel(i)}</span>
+						<span class={['state', { paused: i.status === 'paused' }]}>{statusLabel(i)}</span>
 						<span class="muted when"
 							>Last delivered: {#if i.last_delivered_at}<time datetime={isoAttr(i.last_delivered_at)}>{dateTime(i.last_delivered_at, tz)}</time
 								>{:else}never{/if}</span

@@ -19,7 +19,7 @@
 	onMount(() => dialog.showModal());
 </script>
 
-<dialog bind:this={dialog} class:full aria-labelledby="{uid}-title" {onclose}>
+<dialog bind:this={dialog} class={{ full }} aria-labelledby="{uid}-title" {onclose}>
 	<div class="inner">
 		<div class="head">
 			<h2 id="{uid}-title">{title}</h2>

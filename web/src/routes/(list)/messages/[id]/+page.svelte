@@ -73,7 +73,7 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if m && m.id === Number(id)}
 	<div class="frame">
-		<article class="detail" class:located={!!m.location}>
+		<article class={['detail', { located: !!m.location }]}>
 			<div class="lead">
 				<header>
 					{#if m.icon}<AgencyIcon src={m.icon} alt={m.agency ?? ''} large />{/if}
@@ -129,7 +129,7 @@
 					</dd>
 					<!-- R88b: the area of each layer it's in, worked out from where it was placed (not a field, P3). -->
 					{#each m.areas ?? [] as a (a.layer)}
-						{@const l = meta?.areas?.find((x) => x.id === a.layer)}
+						{const l = $derived(meta?.areas?.find((x) => x.id === a.layer))}
 						{#if l}<dt>{l.label}</dt>
 							<dd data-testid="area">{areaName(meta, a)}</dd>{/if}
 					{/each}
@@ -156,7 +156,7 @@
 					<thead><tr><th scope="col">Receiver</th><th scope="col">Received</th></tr></thead>
 					<tbody>
 						{#each m.receptions ?? [] as r, i (i)}
-							<tr class:heard={r.text != null}><td>{r.client}</td><td><time datetime={isoAttr(r.received_at)}>{dateTime(r.received_at, tz)}</time></td></tr>
+							<tr class={{ heard: r.text != null }}><td>{r.client}</td><td><time datetime={isoAttr(r.received_at)}>{dateTime(r.received_at, tz)}</time></td></tr>
 							<!-- R19a: a copy that differed a little from the message, as this receiver heard it, where it differs marked. -->
 							{#if r.text != null}
 								<tr class="variant">

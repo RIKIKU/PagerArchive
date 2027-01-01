@@ -44,7 +44,7 @@
 </script>
 
 {#if radio && l}
-	<p class="listen" class:spaced>
+	<p class={['listen', { spaced }]}>
 		<a href={listenHref(radio, l)} target="_blank" rel="noopener" aria-label={listenName(l)} title={listenChannels(l)} data-testid={testid}
 			><Icon name="radio" /><span class="label">Listen</span>{' '}<span class="which">{listenChannels(l)}</span></a
 		>

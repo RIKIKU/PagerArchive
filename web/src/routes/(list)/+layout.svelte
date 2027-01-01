@@ -30,14 +30,14 @@
 	});
 </script>
 
-<div class="messages" class:split>
+<div class={['messages', { split }]}>
 	{#if onList || split}
 		<div class="list">
 			<MessageList {query} remember selected={id} keepScroll={screen.wide} mapHref={list.query ? `/map?${list.query}` : '/map'} />
 		</div>
 	{/if}
 	{#if id !== undefined}
-		<section class="pane" class:beside={split} aria-label="Message" bind:this={pane}>
+		<section class={['pane', { beside: split }]} aria-label="Message" bind:this={pane}>
 			{#if split}
 				<div class="bar"><a class="button ghost" href={listHref()} data-sveltekit-reset="false">Close</a></div>
 			{/if}

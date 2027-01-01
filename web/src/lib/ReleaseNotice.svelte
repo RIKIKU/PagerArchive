@@ -179,8 +179,7 @@
 	{#if version}
 		<!-- svelte-ignore a11y_no_static_element_interactions (the pointer and focus only hold its time; what it does is its link's and its close button's) -->
 		<div
-			class="notice"
-			class:shrunk={menu.shrunk}
+			class={['notice', { shrunk: menu.shrunk }]}
 			data-testid="release-notice"
 			bind:this={box}
 			onpointerenter={() => hold({ pointer: true })}

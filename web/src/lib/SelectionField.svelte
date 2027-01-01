@@ -133,7 +133,7 @@
 				id={optionId(i)}
 				role="option"
 				aria-selected={i === active}
-				class:active={i === active}
+				class={{ active: i === active }}
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => choose(s)}
 			>

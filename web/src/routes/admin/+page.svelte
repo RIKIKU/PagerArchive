@@ -82,14 +82,14 @@
 		{#if href === '/admin/templates' && sameName > 0}<span class="tag" data-testid="case-tag">{sameName} named alike, ignoring case</span>{/if}
 		{#if href === '/admin/server#clients' && quiet > 0}<span class="tag">{quiet} not receiving</span>{/if}
 		{#if href === '/admin/archive#backups' && (backup?.state === 'failed' || backup?.state === 'overdue')}<span class="tag">{backup.state}</span>{/if}
-		{#if href === '/admin/server#upgrades' && upgrade && upgrade.state !== 'ok'}<span class="tag" class:off={upgrade.state === 'off'} data-testid="upgrade-tag">{upgradeTag[upgrade.state]}</span>{/if}
-		{#if href === '/admin/archive#reparse' && reparse && reparse.state !== 'idle'}<span class="tag" class:off={reparse.state === 'running'} data-testid="reparse-tag"
+		{#if href === '/admin/server#upgrades' && upgrade && upgrade.state !== 'ok'}<span class={['tag', { off: upgrade.state === 'off' }]} data-testid="upgrade-tag">{upgradeTag[upgrade.state]}</span>{/if}
+		{#if href === '/admin/archive#reparse' && reparse && reparse.state !== 'idle'}<span class={['tag', { off: reparse.state === 'running' }]} data-testid="reparse-tag"
 				>{reparse.state === 'running' ? `running, ${reparse.percent} %` : reparse.state}</span
 			>{/if}
-		{#if href === '/admin/archive#redaction' && redaction && redaction.state !== 'idle'}<span class="tag" class:off={redaction.state === 'running'} data-testid="redaction-tag"
+		{#if href === '/admin/archive#redaction' && redaction && redaction.state !== 'idle'}<span class={['tag', { off: redaction.state === 'running' }]} data-testid="redaction-tag"
 				>{redaction.state === 'running' ? `running, ${redaction.percent} %` : redaction.state}</span
 			>{/if}
-		{#if href === '/admin/noise' && noise}<span class="tag" class:off={!noise.discard || noise.total === 0} data-testid="noise-tag"
+		{#if href === '/admin/noise' && noise}<span class={['tag', { off: !noise.discard || noise.total === 0 }]} data-testid="noise-tag"
 				>{noise.discard ? `${noise.total} in quarantine` : 'off'}</span
 			>{/if}
 		{#if href === '/admin/requests' && waiting.count > 0}<span class="tag" data-testid="waiting-tag">{waiting.count} waiting</span>{/if}

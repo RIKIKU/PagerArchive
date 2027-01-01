@@ -150,7 +150,7 @@
 					<p class="muted" id="find-hint-{f.key}">Admins always count among the testers, so they aren't offered.</p>
 					{#if peopleFailed}<p class="error" role="alert">{peopleFailed}</p>{/if}
 					{#if find[f.key]?.trim()}
-						{@const found = matches(f, find[f.key])}
+						{const found = $derived(matches(f, find[f.key]))}
 						{#if found.length > 0}
 							<ul class="found" aria-label="People found">
 								{#each found as u (u.id)}

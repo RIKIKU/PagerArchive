@@ -7,7 +7,7 @@
 	let { trail, listHref }: { trail: Crumb[]; listHref: string } = $props();
 </script>
 
-<nav class="crumbs" class:deep={trail.length > 1} aria-label="Breadcrumb">
+<nav class={['crumbs', { deep: trail.length > 1 }]} aria-label="Breadcrumb">
 	<ol>
 		{#each trail as c, i (i)}
 			<li>

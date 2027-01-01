@@ -276,12 +276,11 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the calendar, and hides the tooltip: WCAG 1.4.13) -->
 <div class="dates" bind:this={wrap} onkeydown={keydown}>
-	<span class="has-tip" class:tip-off={tipOff || open} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
+	<span class={['has-tip', { 'tip-off': tipOff || open }]} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
 	<button
 		bind:this={button}
 		type="button"
-		class="secondary when"
-		class:set={!!label}
+		class={['secondary when', { set: !!label }]}
 		aria-label={label ? `Dates: ${label}` : 'Dates'}
 		aria-haspopup="dialog"
 		aria-expanded={open}
@@ -318,9 +317,7 @@
 								<button
 									type="button"
 									role="gridcell"
-									class="cell"
-									class:picked={monthIn(view.y, m)}
-									class:now={ym(view.y, m) === thisMonth}
+									class={['cell', { picked: monthIn(view.y, m), now: ym(view.y, m) === thisMonth }]}
 									data-month={m}
 									aria-label={monthLabel(view.y, m)}
 									aria-selected={monthIn(view.y, m)}
@@ -342,9 +339,7 @@
 								<button
 									type="button"
 									role="gridcell"
-									class="cell"
-									class:picked={yearIn(y)}
-									class:now={y === Number(today.slice(0, 4))}
+									class={['cell', { picked: yearIn(y), now: y === Number(today.slice(0, 4)) }]}
 									data-year={y}
 									aria-label={String(y)}
 									aria-selected={yearIn(y)}
@@ -363,8 +358,7 @@
 			</div>
 			<!-- svelte-ignore a11y_interactive_supports_focus (each day is a button; one of them is in the tab order) -->
 			<div
-				class="days"
-				class:previewing={pending && !!hover && hover !== start}
+				class={['days', { previewing: pending && !!hover && hover !== start }]}
 				role="grid"
 				aria-labelledby="{uid}-month"
 				tabindex="-1"
@@ -375,17 +369,21 @@
 				{#each weeks as week (week[0])}
 					<div role="row">
 						{#each week as d (d)}
-							{@const inRange = !!drawn && d >= drawn.a && d <= drawn.b}
+							{const inRange = $derived(!!drawn && d >= drawn.a && d <= drawn.b)}
 							<button
 								type="button"
 								role="gridcell"
-								class="day"
-								class:out={!inView(d)}
-								class:today={d === today}
-								class:in={inRange}
-								class:first={inRange && d === drawn?.a}
-								class:last={inRange && d === drawn?.b}
-								class:picked={d === start || (!pending && d === end)}
+								class={[
+									'day',
+									{
+										out: !inView(d),
+										today: d === today,
+										in: inRange,
+										first: inRange && d === drawn?.a,
+										last: inRange && d === drawn?.b,
+										picked: d === start || (!pending && d === end)
+									}
+								]}
 								data-day={d}
 								aria-label={long.format(day(d))}
 								aria-selected={inRange}
