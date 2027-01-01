@@ -347,16 +347,21 @@ func TestA242NotToldWhenTheNetworkIsQuiet(t *testing.T) {
 	t.Logf("A242: %s and %s, both down to 18 pages in 30 minutes since %s", p, q, t1.Add(-30*time.Minute).Format("15:04:05"))
 	time.Sleep(wait + 90*time.Second)
 	got := s.values(t, receiversGivingAudio, "instance")
+	quiet := true
 	for _, id := range []string{p, q} {
 		if at, ok := hook.find(t1, "Radio not decoding", "firing", id); ok {
+			quiet = false
 			t.Errorf("\"Radio not decoding\" fired for %s %v after both receivers fell quiet together: the network is quiet", id, at.Sub(t1).Round(time.Second))
 		}
 		if st, _ := s.ruleState(t, "Radio not decoding", id); st == "Pending" || st == "Alerting" {
+			quiet = false
 			t.Errorf("\"Radio not decoding\" is %s for %s, with both receivers quiet together", st, id)
 		}
 	}
-	t.Logf("A242: %v after both fell quiet, nothing for either: last 30 minutes %s %.0f, %s %.0f (usual 180, a quarter 45)",
-		time.Since(t1).Round(time.Second), p, got[p], q, got[q])
+	if quiet {
+		t.Logf("A242: %v after both fell quiet, nothing for either: last 30 minutes %s %.0f, %s %.0f (usual 180, a quarter 45)",
+			time.Since(t1).Round(time.Second), p, got[p], q, got[q])
+	}
 
 	// 3. P decodes as usual again (its half hour's worth comes back); Q
 	// doesn't: Q is now under a third of P.
