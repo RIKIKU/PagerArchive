@@ -40,7 +40,7 @@
 </script>
 
 {#snippet person(n: TreeNode)}
-	<li class="person" class:off={n.status !== 'active'} data-testid="tree-person" data-person={n.label}>
+	<li class={['person', { off: n.status !== 'active' }]} data-testid="tree-person" data-person={n.label}>
 		<div class="row">
 			{#if ticks}
 				<input

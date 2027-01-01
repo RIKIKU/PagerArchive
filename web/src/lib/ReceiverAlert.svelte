@@ -8,7 +8,7 @@
 	const receivers = $derived(`${quiet} ${quiet === 1 ? 'receiver' : 'receivers'}`);
 </script>
 
-<div class="tipped" class:shrunk>
+<div class={['tipped', { shrunk }]}>
 	<a class="item alert" href="/admin/server#clients" aria-label={shrunk ? `${receivers} not receiving` : undefined}
 		><Icon name="warning" /><span class="label" data-testid="not-receiving">{receivers} not receiving</span></a
 	>

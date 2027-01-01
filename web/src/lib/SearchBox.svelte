@@ -129,7 +129,7 @@
 	<div class="controls">
 		<!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the help, and hides the tooltip: WCAG 1.4.13) -->
 		<div class="help" bind:this={helpWrap} onkeydown={helpKey}>
-			<span class="has-tip" class:tip-off={helpTipOff || help} onpointerleave={() => (helpTipOff = false)} onfocusout={() => (helpTipOff = false)}>
+			<span class={['has-tip', { 'tip-off': helpTipOff || help }]} onpointerleave={() => (helpTipOff = false)} onfocusout={() => (helpTipOff = false)}>
 			<button type="button" class="ghost icon-button" aria-label="Search help" aria-expanded={help} aria-controls="{uid}-help" onclick={() => (help = !help)}
 				><Icon name="help" /></button
 			>
@@ -158,9 +158,7 @@
 		<DateRange {from} {to} {timeZone} {firstPage} {lastPage} onchange={(f, t) => run({ from: f, to: t })} />
 		<!-- svelte-ignore a11y_no_static_element_interactions (Escape hides the tooltip: WCAG 1.4.13) -->
 		<div
-			class="has-tip clear"
-			class:hidden={!set}
-			class:tip-off={clearTipOff}
+			class={['has-tip clear', { hidden: !set, 'tip-off': clearTipOff }]}
 			onkeydown={(e) => e.key === 'Escape' && (clearTipOff = true)}
 			onpointerleave={() => (clearTipOff = false)}
 			onfocusout={() => (clearTipOff = false)}

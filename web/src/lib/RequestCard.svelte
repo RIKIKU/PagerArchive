@@ -52,7 +52,7 @@
 		<svelte:element this={`h${level}`} class="title">
 			{#if r.alias_id}<a href="/aliases/{r.alias_id}">{title}</a>{:else}{title}{/if}
 		</svelte:element>
-		<span class="tag" class:warn={r.status === 'rejected'} data-testid="request-status">{statusText[r.status]}</span>
+		<span class={['tag', { warn: r.status === 'rejected' }]} data-testid="request-status">{statusText[r.status]}</span>
 		{#if r.changed_since_requested}<span class="tag warn">Changed since requested</span>{/if}
 	</div>
 	{#if r.now_aliased_as}
@@ -63,7 +63,7 @@
 		<thead><tr><th scope="col">Field</th><th scope="col">Current</th><th scope="col">Proposed</th></tr></thead>
 		<tbody>
 			{#each rows as row (row.field)}
-				<tr class:changed={row.changed}>
+				<tr class={{ changed: row.changed }}>
 					<th scope="row">{row.field}</th>
 					<td>{row.cur || '—'}</td>
 					<td>{row.changed ? row.next : 'Unchanged'}</td>

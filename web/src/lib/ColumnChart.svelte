@@ -37,12 +37,12 @@
 
 <div class="wrap" bind:clientWidth={width} data-testid="chart">
 	{#if layout}
-		{@const base = layout.top + layout.plot}
+		{const base = $derived(layout.top + layout.plot)}
 		<svg class="chart" width={width} height={layout.height} viewBox="0 0 {width} {layout.height}" role="img" aria-label={label}>
 			<line class="axis" x1="0" x2={width} y1={base} y2={base} />
 			{#each columns as c, i (i)}
-				{@const h = (layout.plot * c.value) / layout.max}
-				{@const x = i * layout.step}
+				{const h = $derived((layout.plot * c.value) / layout.max)}
+				{const x = $derived(i * layout.step)}
 				{#if c.value > 0}
 					<rect class="bar" x={x + (layout.step - layout.bar) / 2} y={base - Math.max(h, 2)} width={layout.bar} height={Math.max(h, 2)} />
 					{#if layout.valueFits}

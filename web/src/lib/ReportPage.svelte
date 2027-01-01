@@ -193,7 +193,7 @@
 		{#if loading}Counting…{:else if data}{saved}{/if}
 	</p>
 	{#if data && meta}
-		{@const d = data as T & { building?: boolean; pending?: number }}
+		{const d = $derived(data as T & { building?: boolean; pending?: number })}
 		{#if d.building}
 			<p class="warn" data-testid="report-building">The counts are being made for the first time, or for a new time zone: these numbers are incomplete until that's done.</p>
 		{:else if (d.pending ?? 0) > 0}
@@ -207,7 +207,7 @@
 				<button type="button" onclick={downloadChart}><Icon name="image" /> Download chart</button>
 				{#if copyable}<button type="button" onclick={copyChart}><Icon name="copy" /> Copy chart</button>{/if}
 			</div>
-			<div class="results" class:stacked bind:this={results} data-testid="report">
+			<div class={['results', { stacked }]} bind:this={results} data-testid="report">
 				{@render body(data, meta)}
 			</div>
 		{/if}

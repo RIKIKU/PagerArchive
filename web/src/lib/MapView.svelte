@@ -902,12 +902,10 @@
 <svelte:window onclick={layersOutside} onfocusin={layersOutside} />
 
 <!-- R35f: the slot keeps the map's room on the page while the overlay is away at the end of the body. -->
-<div class="slot" class:away={overlay} class:small={single} bind:this={slot}>
+<div class={['slot', { away: overlay, small: single }]} bind:this={slot}>
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions (Escape closes the overlay and hides the tooltip: WCAG 1.4.13) -->
 	<div
-		class="frame"
-		class:open
-		class:overlay
+		class={['frame', { open, overlay }]}
 		bind:this={frame}
 		role={open ? 'dialog' : undefined}
 		aria-modal={open ? 'true' : undefined}
@@ -919,9 +917,7 @@
 		{#if open}<p class="strip" id="{uid}-strip" data-testid="map-strip">{strip || 'Map'}</p>{/if}
 		<div class="stage">
 			<div
-				class="map"
-				class:unavailable
-				class:single
+				class={['map', { unavailable, single }]}
 				bind:this={container}
 				role="region"
 				aria-label={variant === 'heat'
@@ -946,12 +942,11 @@
 				{/if}
 			</div>
 			{#if ready}
-				<span class="fs has-tip" class:tip-off={tipOff || open} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
+				<span class={['fs has-tip', { 'tip-off': tipOff || open }]} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
 					<button
 						bind:this={button}
 						type="button"
-						class="secondary"
-						class:icon-button={!open}
+						class={['secondary', { 'icon-button': !open }]}
 						aria-label={open ? 'Exit full screen' : 'Full screen map'}
 						onclick={() => (open ? exit() : enter())}
 						><Icon name={open ? 'exitfullscreen' : 'fullscreen'} />{#if open}Exit full screen{/if}</button
@@ -962,8 +957,7 @@
 					<!-- svelte-ignore a11y_no_static_element_interactions (Escape closes the panel and hides the tooltip: WCAG 1.4.13) -->
 					<div class="layers" bind:this={layersBox} onkeydown={layersKey}>
 						<span
-							class="layers-control has-tip"
-							class:tip-off={layersTipOff || layersOpen}
+							class={['layers-control has-tip', { 'tip-off': layersTipOff || layersOpen }]}
 							onpointerleave={() => (layersTipOff = false)}
 							onfocusout={() => (layersTipOff = false)}
 						>

@@ -89,8 +89,8 @@
 	the person who asked. Requests can't be edited here; only the person who made one can change it.
 </p>
 <div class="tabs" role="group" aria-label="Show">
-	<button type="button" class:secondary={tab !== 'waiting'} aria-pressed={tab === 'waiting'} onclick={() => ((tab = 'waiting'), (notice = ''))}>Waiting</button>
-	<button type="button" class:secondary={tab !== 'closed'} aria-pressed={tab === 'closed'} onclick={() => ((tab = 'closed'), (notice = ''))}>Recently closed</button>
+	<button type="button" class={{ secondary: tab !== 'waiting' }} aria-pressed={tab === 'waiting'} onclick={() => ((tab = 'waiting'), (notice = ''))}>Waiting</button>
+	<button type="button" class={{ secondary: tab !== 'closed' }} aria-pressed={tab === 'closed'} onclick={() => ((tab = 'closed'), (notice = ''))}>Recently closed</button>
 </div>
 <div aria-live="polite">
 	{#if notice}<p class="ok" role="status">{notice}</p>{/if}

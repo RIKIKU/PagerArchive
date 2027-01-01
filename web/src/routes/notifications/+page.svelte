@@ -99,7 +99,7 @@
 
 {#snippet filter(e: NotificationEntry)}
 	{#if list && list.categories.length > 0}
-		<button type="button" class="types" class:some={e.categories_off.length > 0} disabled={working} aria-label="{types(e.categories_off, list.categories)}, {e.name}"
+		<button type="button" class={['types', { some: e.categories_off.length > 0 }]} disabled={working} aria-label="{types(e.categories_off, list.categories)}, {e.name}"
 			onclick={() => (filterId = e.id)}><Icon name="filter" />{types(e.categories_off, list.categories)}</button
 		>
 	{/if}
@@ -128,9 +128,9 @@
 				<button type="button" class="secondary" disabled={working} onclick={() => act(() => api.clearRemovedNotifications())}>OK</button>
 			</div>
 		{/if}
-		<div class="undo" class:visually-hidden={!removed}>
+		<div class={['undo', { 'visually-hidden': !removed }]}>
 			<p role="status">{removed ? `Removed ${removed.name}.` : status}</p>
-			{#if removed}{@const e = removed}<button type="button" class="secondary" disabled={working} onclick={() => undo(e)}>Undo</button>{/if}
+			{#if removed}{const e = $derived(removed)}<button type="button" class="secondary" disabled={working} onclick={() => undo(e)}>Undo</button>{/if}
 		</div>
 
 		<div class="box row">
@@ -215,8 +215,8 @@
 		onclose={() => (sheet = undefined)}
 	/>
 {:else if filtering && list}
-	{@const e = filtering}
-	{@const all = list.categories}
+	{const e = $derived(filtering)}
+	{const all = $derived(list.categories)}
 	<Sheet title="Event types: {e.name}" onclose={() => (filterId = undefined)}>
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		<fieldset class="ticks" data-testid="notify-types">
@@ -233,7 +233,7 @@
 		</div>
 	</Sheet>
 {:else if open}
-	{@const e = open}
+	{const e = $derived(open)}
 	<Sheet title={e.name} onclose={() => (openId = undefined)}>
 		{#if busy(e.per_day)}
 			<Callout icon="warning" warn><strong>This one is busy.</strong> For fewer, add only the brigades you need, then remove this one.</Callout>

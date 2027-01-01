@@ -59,8 +59,8 @@
 				<text class="label" x={layout.x0 + size.bar + size.gap} y={size.row * 1.5} dominant-baseline="central">{legend.previous}</text>
 			{/if}
 			{#each bars as b, i (i)}
-				{@const y = layout.legendH + i * size.row}
-				{@const mid = y + size.row / 2}
+				{const y = $derived(layout.legendH + i * size.row)}
+				{const mid = $derived(y + size.row / 2)}
 				<text class="label" x={layout.labelW} y={mid} text-anchor="end" dominant-baseline="central">{layout.fit(b.label)}</text>
 				<line class="axis" x1={layout.x0} x2={layout.x0} y1={y} y2={y + size.row} />
 				{#if b.range}

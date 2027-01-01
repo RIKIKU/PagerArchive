@@ -524,7 +524,7 @@
 {@render children?.()}
 <div class="visually-hidden" aria-live="polite">{announce}</div>
 
-<div class="body" class:scrubbed={scrubbed && !screen.touch} bind:this={bodyEl}>
+<div class={['body', { scrubbed: scrubbed && !screen.touch }]} bind:this={bodyEl}>
 	<div class="rows">
 		{#if newer}
 			<div class="newer" bind:this={topSentinel}>

@@ -676,8 +676,7 @@
 {#if touch}
 	<!-- svelte-ignore a11y_no_static_element_interactions (the tab within is the control) -->
 	<div
-		class="rail"
-		class:shown={railShown}
+		class={['rail', { shown: railShown }]}
 		bind:this={root}
 		style:top="{top}px"
 		style:right="{right}px"
@@ -689,13 +688,12 @@
 		onkeydown={(e) => e.key !== 'Escape' && (focused = true)}
 	>
 		{#if steps.length > 0}
-			{@const showing = chosenStep ?? restStep}
+			{const showing = $derived(chosenStep ?? restStep)}
 			<div class="tab-place" style:top="{tabTop}px" data-steps={steps.length}>
-				{#if chosenStep}<span class="tab-bubble" class:low={tabTop < 48} aria-hidden="true">{chosenStep.label}</span>
+				{#if chosenStep}<span class={['tab-bubble', { low: tabTop < 48 }]} aria-hidden="true">{chosenStep.label}</span>
 				{:else if pastRail && railShown}<span class="tab-bubble quiet" aria-hidden="true">{pastRail}</span>{/if}
 				<div
-					class="tab"
-					class:held={dragging}
+					class={['tab', { held: dragging }]}
 					bind:this={track}
 					role="slider"
 					tabindex="0"
@@ -720,10 +718,7 @@
 {:else}
 <!-- svelte-ignore a11y_no_static_element_interactions (shows it while the pointer is over it, or a key is pressed in it) -->
 <div
-	class="scrubber"
-	class:zoomed={!!zoom}
-	class:hideable
-	class:shown={visible || !hideable}
+	class={['scrubber', { zoomed: !!zoom, hideable, shown: visible || !hideable }]}
 	bind:this={root}
 	style:top="{top}px"
 	style:right="{right}px"
@@ -739,16 +734,16 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions (Escape hides the tooltips: WCAG 1.4.13) -->
 	<div class="tools" onkeydown={(e) => e.key === 'Escape' && (tipOff = true)} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
 		{#if zoom}
-			<span class="has-tip" class:tip-off={tipOff}>
+			<span class={['has-tip', { 'tip-off': tipOff }]}>
 				<button type="button" class="ghost icon-button" aria-label="Back to the days" onclick={() => (zoom = undefined)}><Icon name="zoomout" /></button>
 				<span class="tooltip" aria-hidden="true">Back to the days</span>
 			</span>
-			<span class="has-tip" class:tip-off={tipOff}>
+			<span class={['has-tip', { 'tip-off': tipOff }]}>
 				<button type="button" class="ghost icon-button" aria-label="The hour after" disabled={!later} onclick={() => later && loadZoom(later)}><Icon name="later" /></button>
 				<span class="tooltip" aria-hidden="true">The hour after</span>
 			</span>
 		{:else if zoomable}
-			<span class="has-tip" class:tip-off={tipOff}>
+			<span class={['has-tip', { 'tip-off': tipOff }]}>
 				<button type="button" class="ghost icon-button" aria-label="Zoom into {name(zoomable)}, by 5 minutes" onclick={() => loadZoom(zoomable.start)}
 					><Icon name="zoomin" /></button
 				>
@@ -777,8 +772,8 @@
 		onlostpointercapture={() => dragging && cancel()}
 	>
 		{#each marks as m, i (m.start)}
-			{@const l = label(m, i)}
-			<div class="mark {m.kind}" class:current={i === shown} data-count={m.count} data-kind={m.kind} data-start={m.start}>
+			{const l = $derived(label(m, i))}
+			<div class={['mark', m.kind, { current: i === shown }]} data-count={m.count} data-kind={m.kind} data-start={m.start}>
 				{#if l}<span class="label" aria-hidden="true">{l}</span>{/if}
 				<span class="dots" aria-hidden="true">{#each { length: dots(m) } as _, k (k)}<span class="dot"></span>{/each}</span>
 			</div>
@@ -791,7 +786,7 @@
 	{#if zoom}
 		<!-- svelte-ignore a11y_no_static_element_interactions (Escape hides the tooltips: WCAG 1.4.13) -->
 	<div class="tools" onkeydown={(e) => e.key === 'Escape' && (tipOff = true)} onpointerleave={() => (tipOff = false)} onfocusout={() => (tipOff = false)}>
-			<span class="has-tip" class:tip-off={tipOff}>
+			<span class={['has-tip', { 'tip-off': tipOff }]}>
 				<button type="button" class="ghost icon-button" aria-label="The hour before" disabled={!earlier} onclick={() => earlier && loadZoom(earlier)}
 					><Icon name="earlier" /></button
 				>

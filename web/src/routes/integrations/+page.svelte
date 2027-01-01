@@ -131,7 +131,7 @@
 
 <ul class="cards">
 	{#each list as i (i.id)}
-		{@const on = i.status === 'active'}
+		{const on = $derived(i.status === 'active')}
 		<li data-testid="integration">
 			{#if meta && editing === i.id}
 				<IntegrationForm existing={i} {meta} onsaved={saved} oncancel={() => (editing = undefined)} />
@@ -152,7 +152,7 @@
 							><span class="knob" aria-hidden="true"></span><span data-testid="integration-status">{statusLabel(i)}</span></button
 						>
 					{:else}
-						<span class="state" class:paused={i.status === 'paused'} data-testid="integration-status">{statusLabel(i)}</span>
+						<span class={['state', { paused: i.status === 'paused' }]} data-testid="integration-status">{statusLabel(i)}</span>
 					{/if}
 				</div>
 				<dl>
@@ -200,7 +200,7 @@
 					{/if}
 				</div>
 				{#if tests[i.id]}
-					{@const t = tests[i.id]}
+					{const t = $derived(tests[i.id])}
 					<div class="answer" role="status" data-testid="test-answer">
 						{#if 'took_ms' in t}
 							<p>
@@ -213,7 +213,7 @@
 					</div>
 				{/if}
 				{#if open[i.id]}
-					{@const ds = open[i.id] ?? []}
+					{const ds = $derived(open[i.id] ?? [])}
 					<h3 class="visually-hidden">Recent deliveries of {i.name}</h3>
 					{#if ds.length === 0}
 						<p class="status">No pages yet.</p>

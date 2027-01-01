@@ -95,7 +95,7 @@
 							<td><time datetime={isoAttr(h.at)}>{dateTime(h.at, tz)}</time></td>
 							<td>{h.from}</td>
 							<td>{h.to}</td>
-							<td class:warn={h.result !== 'upgraded'}>{results[h.result] ?? h.result}</td>
+							<td class={{ warn: h.result !== 'upgraded' }}>{results[h.result] ?? h.result}</td>
 						</tr>
 					{/each}
 				</tbody>

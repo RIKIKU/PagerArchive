@@ -43,7 +43,7 @@
 			{#each rows as c (c.id)}
 				<tr>
 					<td class="name">{c.name} <span class="id">({c.id})</span></td>
-					<td class:warn={!c.receiving || c.clock_ahead} data-label="Status"><span data-testid="status-{c.id}">{status(c)}</span></td>
+					<td class={{ warn: !c.receiving || c.clock_ahead }} data-label="Status"><span data-testid="status-{c.id}">{status(c)}</span></td>
 					<td data-label="Last page">
 						{#if c.last_seen}<time datetime={isoAttr(c.last_seen)}>{dateTime(c.last_seen, meta?.time_zone ?? 'UTC')}</time>
 						{:else}Never{/if}

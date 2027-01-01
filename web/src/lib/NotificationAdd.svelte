@@ -81,7 +81,7 @@
 
 <Sheet title="Add notifications" full {onclose}>
 	{#snippet action(close)}
-		<button type="button" class:secondary={added.length === 0} onclick={close}>Done</button>
+		<button type="button" class={{ secondary: added.length === 0 }} onclick={close}>Done</button>
 	{/snippet}
 	<form
 		onsubmit={(e) => {
@@ -112,7 +112,7 @@
 	{#if found && found.results.length > 0}
 		<ul data-testid="notify-found">
 			{#each found.results as f (key(f))}
-				{@const k = key(f)}
+				{const k = $derived(key(f))}
 				<li>
 					<div class="what">
 						<strong>{f.name}</strong>

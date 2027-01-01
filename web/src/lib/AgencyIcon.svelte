@@ -9,7 +9,7 @@
 	let { src, alt, large = false }: { src: string; alt: string; large?: boolean } = $props();
 </script>
 
-<span class="tile" class:large><img {src} {alt} decoding="async" /></span>
+<span class={['tile', { large }]}><img {src} {alt} decoding="async" /></span>
 
 <style>
 	.tile {
