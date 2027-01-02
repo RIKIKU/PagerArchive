@@ -72,7 +72,7 @@ jobs:
         run: echo "rules=$(sh scripts/ci/base-image-hold.sh)" >>"$GITHUB_OUTPUT"
       - uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
         with:
-          renovate-version: 45.60.9
+          renovate-version: 45.61.2
           token: ${{ steps.app.outputs.token }}
         env:
           RENOVATE_PACKAGE_RULES: ${{ steps.hold.outputs.rules }}
